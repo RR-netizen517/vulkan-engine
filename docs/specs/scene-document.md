@@ -443,10 +443,13 @@ the painted SDF turf (raised line SDF boxes removed; white markings come from
 `sceneConfiguration.pitchGrass`), two-tier rounded bowl, facade, acrylic-plated
 cantilever roof (base 99 procedural panel profile with `surfaceOpacity = 0.66`
 and panel seam/bump relief), concrete supports/ribs/columns, under-roof lamps,
-aisle stairs and exterior paving; the entrances model carves the main entrance
-corridor plus two secondary interior wing tunnels, exit tunnels, interiors
-staircases and ENTRANCE doors; the seats model emits 6,000 real SDF seats and
-6,000 impostor instances on the id-25 `Seats` layer (one 12x4
+aisle stairs and exterior paving; the entrances model carves the open main entrance
+corridor (blocking doors removed) plus six ground-level perimeter
+seat-access entrances, three upper-tier stair-top portals, two secondary
+interior wing tunnels, exit tunnels, interior staircases and concrete portal
+frames; the seats model emits 6,000 real SDF seats and 6,000 impostor
+instances on the id-25 `Seats` layer (6.4 m gap at the main corridor and
+4.0 m gaps at the centre/side access aisles) (one 12x4
 `LayerImpostorAtlas`, 19,922,944 bytes, 15 m near hand-off); the remaining
 models add goals/nets, advertising boards/ribbons, scoreboards/info sign,
 facilities, floodlights/broadcast gantry and deterministic landscaping. The
@@ -456,7 +459,10 @@ displacement and legacy tessellation while enabling SDF vegetation
 shadows/reflections/refractions/GI/clouds and live procedural shading on.
 `MyApp::syncSdfVegetationScene()` builds, merges and uploads the pitch scene
 independently of biome vegetation samples, gated by the document's
-`sceneConfiguration.pitchGrass` block plus `settings.sdfVegetation.enabled`,
+`sceneConfiguration.pitchGrass` block plus `settings.sdfVegetation.enabled`
+(when the dedicated pitch is active it also skips generic source material 3
+and sets SDF grass `flowerProbability = 0` so no meadow flowers appear on the
+field; pitch blades use a per-blade jittered mini-grid),
 clears it on settings/scene/tab resets and logs `pitchPatches` in the
 `[sdf-veg]` status line. Scene lights are toned down and focused on the pitch
 (roof lamps <= 3.2 intensity/78 m range, tighter attenuation, retained
