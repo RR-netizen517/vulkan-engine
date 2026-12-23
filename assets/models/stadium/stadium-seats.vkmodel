@@ -3,18 +3,18 @@
   "version": 1,
   "metadata": {
     "name": "Stadium Seats",
-    "description": "Individual two-tier stadium seats (6,620 real SDF seats) with one shared seat impostor definition.",
+    "description": "Individual two-tier stadium seats (6,000+ real SDF seats) with entrance/aisle gaps aligned to the main corridor and perimeter entrances, plus one shared seat impostor definition.",
     "engineVersion": "0.1.0",
     "createdUtc": "2026-12-22T00:00:00Z"
   },
   "comments": [
     "Seat rows: lower and upper tier composite stadium-seat rows following the rounded bowl contour.",
     "Seat families: home red, away blue, neutral white and VIP gold finish material assignments.",
-    "Impostor definition: canonical composite stadium-seat model, bounds, atlas seed and near hand-off distance for 6,620 billboard instances."
+    "Impostor definition: canonical composite stadium-seat model, bounds, atlas seed and near hand-off distance for 6,000 billboard instances."
   ],
   "modelType": "stadium-seats",
   "dimensions": {
-    "seatCount": 6620,
+    "seatCount": 6000,
     "seatSpacing": 1.25
   },
   "bounds": {
@@ -1120,6 +1120,7 @@
           "g1",
           "g2",
           "gw",
+          "gwMid",
           "m",
           "tint"
         ],
@@ -1137,10 +1138,10 @@
                 "expr": "g0 + 0.5 * gw"
               },
               "g1a": {
-                "expr": "g1 - 0.5 * gw"
+                "expr": "g1 - 0.5 * gwMid"
               },
               "g1b": {
-                "expr": "g1 + 0.5 * gw"
+                "expr": "g1 + 0.5 * gwMid"
               },
               "g2a": {
                 "expr": "g2 - 0.5 * gw"
@@ -1413,52 +1414,59 @@
               -22,
               0,
               22,
-              1.8,
+              4.0,
+              6.4,
               "topFinish.m",
               "topFinish.tint"
             ]
           },
           {
             "op": "call",
-            "name": "side2",
+            "name": "side3",
             "args": [
               "vec2(0.0, -(innerHalfZ + rowOffset))",
               "vec2(0.0, -1.0)",
               "2.0 * sx",
               "rowTopY",
-              -22,
-              22,
-              1.8,
+              -22.0,
+              0.0,
+              22.0,
+              4.0,
+              6.4,
               "fRed.m",
               "fRed.tint"
             ]
           },
           {
             "op": "call",
-            "name": "side2",
+            "name": "side3",
             "args": [
               "vec2(innerHalfX + rowOffset, 0.0)",
               "vec2(1.0, 0.0)",
               "2.0 * sz",
               "rowTopY",
-              -12,
-              12,
-              1.8,
+              -12.0,
+              0.0,
+              12.0,
+              4.0,
+              6.4,
               "fBlue.m",
               "fBlue.tint"
             ]
           },
           {
             "op": "call",
-            "name": "side2",
+            "name": "side3",
             "args": [
               "vec2(-(innerHalfX + rowOffset), 0.0)",
               "vec2(-1.0, 0.0)",
               "2.0 * sz",
               "rowTopY",
-              -12,
-              12,
-              1.8,
+              -12.0,
+              0.0,
+              12.0,
+              4.0,
+              6.4,
               "fWhite.m",
               "fWhite.tint"
             ]

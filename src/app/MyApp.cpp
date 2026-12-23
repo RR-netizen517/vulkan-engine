@@ -1398,9 +1398,19 @@ void MyApp::syncSdfVegetationScene() {
         const uint64_t sig = sdfGrassSceneSignature();
         if (!sdfGrassSceneBuilt_ || sig != sdfGrassSceneSig_) {
             const auto start = std::chrono::steady_clock::now();
+            SdfVegetationSettings grassSettings = settings.sdfVegetation;
+            int skipGrassMaterial = -1;
+            if (sdfPitchActive) {
+                // The dedicated pitch turf already supplies the mown blades
+                // and painted markings; drop the generic meadow/flower scatter
+                // (material 3 = stadium grassPitch) and keep the apron
+                // flower-free so no flowers appear on the football field.
+                grassSettings.flowerProbability = 0.0f;
+                skipGrassMaterial = 3;
+            }
             sdfGrassScene_ = sdfGrassSceneReady() && raymarchSamples_
                 ? app::SdfVegetationSceneBuilder::buildGrassScene(
-                      *raymarchSamples_, settings.sdfVegetation)
+                      *raymarchSamples_, grassSettings, skipGrassMaterial)
                 : sdf_gpu::SdfScene{};
             sdfGrassSceneSig_ = sig;
             sdfGrassSceneBuilt_ = true;

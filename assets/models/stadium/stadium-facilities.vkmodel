@@ -3,7 +3,7 @@
   "version": 1,
   "metadata": {
     "name": "Stadium Facilities",
-    "description": "Press, broadcast, hospitality, dugout, bench, gate, turnstile and service-room objects around and inside the stadium.",
+    "description": "Press, broadcast, hospitality, dugout, bench, open gate, turnstile and service-room objects around and inside the stadium.",
     "engineVersion": "0.1.0",
     "createdUtc": "2026-12-22T00:00:00Z"
   },
@@ -2115,37 +2115,43 @@
             }
           },
           {
-            "op": "for",
-            "var": "i",
-            "from": 0,
-            "to": 12,
-            "step": 1,
-            "body": [
+            "op": "if",
+            "cond": "gi != 0",
+            "then": [
               {
-                "op": "let",
-                "vars": {
-                  "topY": {
-                    "expr": "(i + 1.0) * rise"
-                  },
-                  "dist": {
-                    "expr": "start + 0.5 * run + (11 - i) * run"
-                  },
-                  "center": {
-                    "expr": "axis * dist + vec3(0, 0.5 * topY, 0)"
-                  }
-                }
-              },
-              {
-                "op": "call",
-                "name": "boxY",
-                "args": [
-                  "center",
-                  "vec3(5.2, 0.5 * topY, 0.5 * run)",
+                "op": "for",
+                "var": "i",
+                "from": 0,
+                "to": 12,
+                "step": 1,
+                "body": [
                   {
-                    "value": "concrete"
+                    "op": "let",
+                    "vars": {
+                      "topY": {
+                        "expr": "(i + 1.0) * rise"
+                      },
+                      "dist": {
+                        "expr": "start + 0.5 * run + (11 - i) * run"
+                      },
+                      "center": {
+                        "expr": "axis * dist + vec3(0, 0.5 * topY, 0)"
+                      }
+                    }
                   },
-                  1.6,
-                  "yaw"
+                  {
+                    "op": "call",
+                    "name": "boxY",
+                    "args": [
+                      "center",
+                      "vec3(5.2, 0.5 * topY, 0.5 * run)",
+                      {
+                        "value": "concrete"
+                      },
+                      1.6,
+                      "yaw"
+                    ]
+                  }
                 ]
               }
             ]
@@ -2208,77 +2214,50 @@
             ]
           },
           {
-            "op": "for",
-            "var": "si",
-            "from": 0,
-            "to": 2,
-            "step": 1,
-            "body": [
+            "op": "if",
+            "cond": "gi != 0",
+            "then": [
               {
-                "op": "let",
-                "vars": {
-                  "sideSign": {
-                    "expr": "si == 0 ? -1.0 : 1.0"
+                "op": "for",
+                "var": "t",
+                "from": -1,
+                "to": 2,
+                "step": 1,
+                "body": [
+                  {
+                    "op": "let",
+                    "vars": {
+                      "p": {
+                        "expr": "gateCenter + tng * (t * 1.7) + axis * 2.2 + vec3(0, 0.55, 0)"
+                      }
+                    }
                   },
-                  "p": {
-                    "expr": "gateCenter + tng * (sideSign * 1.5) + vec3(0, 1.9, 0)"
+                  {
+                    "op": "call",
+                    "name": "boxY",
+                    "args": [
+                      "p",
+                      "vec3(0.28, 0.55, 0.42)",
+                      {
+                        "value": "metal"
+                      },
+                      0.7,
+                      "yaw"
+                    ]
+                  },
+                  {
+                    "op": "call",
+                    "name": "capsule",
+                    "args": [
+                      "p + vec3(0, 0.55, 0)",
+                      "p + vec3(0, 1.25, 0)",
+                      0.055,
+                      {
+                        "value": "darkSteel"
+                      },
+                      0.6
+                    ]
                   }
-                }
-              },
-              {
-                "op": "call",
-                "name": "boxY",
-                "args": [
-                  "p",
-                  "vec3(1.35, 1.9, 0.20)",
-                  {
-                    "value": "darkSteel"
-                  },
-                  0.9,
-                  "yaw"
-                ]
-              }
-            ]
-          },
-          {
-            "op": "for",
-            "var": "t",
-            "from": -1,
-            "to": 2,
-            "step": 1,
-            "body": [
-              {
-                "op": "let",
-                "vars": {
-                  "p": {
-                    "expr": "gateCenter + tng * (t * 1.7) + axis * 2.2 + vec3(0, 0.55, 0)"
-                  }
-                }
-              },
-              {
-                "op": "call",
-                "name": "boxY",
-                "args": [
-                  "p",
-                  "vec3(0.28, 0.55, 0.42)",
-                  {
-                    "value": "metal"
-                  },
-                  0.7,
-                  "yaw"
-                ]
-              },
-              {
-                "op": "call",
-                "name": "capsule",
-                "args": [
-                  "p + vec3(0, 0.55, 0)",
-                  "p + vec3(0, 1.25, 0)",
-                  0.055,
-                  {
-                    "value": "darkSteel"
-                  },
-                  0.6
                 ]
               }
             ]

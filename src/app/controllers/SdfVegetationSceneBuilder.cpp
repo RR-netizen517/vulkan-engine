@@ -227,7 +227,8 @@ glm::vec3 paletteColor(int palette) {
 
 sdf_gpu::SdfScene SdfVegetationSceneBuilder::buildGrassScene(
         const std::vector<VegetationBucket>& buckets,
-        const SdfVegetationSettings& rawSettings) {
+        const SdfVegetationSettings& rawSettings,
+        int skipMaterial) {
     sdf_gpu::SdfScene scene;
     if (!rawSettings.enabled || buckets.empty()) return scene;
     SdfVegetationSettings settings = rawSettings;
@@ -247,6 +248,9 @@ sdf_gpu::SdfScene SdfVegetationSceneBuilder::buildGrassScene(
         const size_t n = data.positions.size();
         if (data.normals.size() != n || data.brushes.size() != n) continue;
         for (size_t i = 0; i < n; ++i) {
+            if (skipMaterial >= 0 &&
+                static_cast<int>(data.brushes[i]) == skipMaterial)
+                continue;
             const glm::vec3 p = data.positions[i];
             const glm::vec3 nrm = data.normals[i];
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))

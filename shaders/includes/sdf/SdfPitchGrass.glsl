@@ -221,11 +221,14 @@ float sdPitchGrassPatch(vec3 p, vec4 p0, vec4 p1, float seed, float time,
                 bladeKeep = smoothstep(0.0, 0.18, keep);
             }
             if (bladeKeep <= 0.002) continue;
-            // Low-discrepancy sequence fills the cell evenly with
-            // deterministic per-cell/per-blade variation (no visible grid).
-            vec2 seq = fract(vec2(float(i) * 0.61803398875,
-                                  float(i) * 0.32471795724) +
-                             hRoot * 0.37 + g * vec2(0.173, 0.311));
+            // Fill the cell with a jittered mini-grid: every blade gets its
+            // own deterministic shift inside its slot so neighbouring blades
+            // never line up in rows, while coverage stays even.
+            float side = max(ceil(sqrt(float(count))), 1.0);
+            vec2 slot = vec2(mod(float(i), side), floor(float(i) / side));
+            vec2 jitter = fract(vec2(hRoot.x * 1.31 + hShape.y * 0.17,
+                                     hRoot.y * 1.57 + hShape.x * 0.29));
+            vec2 seq = clamp((slot + jitter) / side, vec2(0.0), vec2(1.0));
             vec2 rootXZ = (seq * 2.0 - 1.0) * rootMax;
             vec3 root = vec3(rootXZ.x, 0.0, rootXZ.y);
             float bladeH =

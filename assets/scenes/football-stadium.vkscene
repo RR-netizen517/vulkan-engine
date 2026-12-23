@@ -4,7 +4,7 @@
   "version": 1,
   "metadata": {
     "name": "Football Stadium",
-    "description": "Complete procedural SDF/octree football stadium with acrylic-plated roof over concrete support structure and under-roof lamps, focused pitch lights, open main entrance corridor, interior aisle stairs, two-tier bowl seats, goals, boards, facilities and night flyby support.",
+    "description": "Complete procedural SDF/octree football stadium with acrylic-plated roof over concrete support structure and under-roof lamps, focused pitch lights, open main entrance corridor, perimeter seat-access entrances, interior aisle stairs, two-tier bowl seats, goals, boards, facilities and night flyby support.",
     "engineVersion": "0.1.0",
     "createdUtc": "2026-12-21T00:00:00Z"
   },
@@ -462,7 +462,8 @@
       "interior-seat-aisle-stairs",
       "secondary-interior-tunnel-entrances",
       "interior-tunnel-stairs",
-      "acrylic-panel-roof"
+      "acrylic-panel-roof",
+      "perimeter-seat-access-entrances"
     ],
     "modelPrograms": true,
     "models": [

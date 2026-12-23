@@ -24,7 +24,8 @@ class SdfVegetationSceneBuilder {
 public:
     static sdf_gpu::SdfScene buildGrassScene(
         const std::vector<VegetationBucket>& buckets,
-        const SdfVegetationSettings& settings);
+        const SdfVegetationSettings& settings,
+        int skipMaterial = -1);
 
     static sdf_gpu::SdfScene buildLeafScene(
         const Scene* scene,

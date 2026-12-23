@@ -445,8 +445,8 @@ cantilever roof (base 99 procedural panel profile with `surfaceOpacity = 0.66`
 and panel seam/bump relief), concrete supports/ribs/columns, under-roof lamps,
 aisle stairs and exterior paving; the entrances model carves the main entrance
 corridor plus two secondary interior wing tunnels, exit tunnels, interiors
-staircases and ENTRANCE doors; the seats model emits 6,620 real SDF seats and
-6,620 impostor instances on the id-25 `Seats` layer (one 12x4
+staircases and ENTRANCE doors; the seats model emits 6,000 real SDF seats and
+6,000 impostor instances on the id-25 `Seats` layer (one 12x4
 `LayerImpostorAtlas`, 19,922,944 bytes, 15 m near hand-off); the remaining
 models add goals/nets, advertising boards/ribbons, scoreboards/info sign,
 facilities, floodlights/broadcast gantry and deterministic landscaping. The
@@ -664,7 +664,7 @@ glyphs, shadow maps, topology or GPU state.
   required model comments/procedural materials, acrylic roof material,
   secondary tunnels/stairs, toned lights, `pitchGrass` enablement,
   `SceneProgramScene` octree population and 7,340,032-node budget,
-  unused-layer clearing, 6,620 real/impostor seats with one shared
+  unused-layer clearing, 6,000 real/impostor seats with one shared
   19,922,944-byte atlas at 15 m hand-off, far-distance stadium impostor bound
   to the Opaque layer, and deterministic regeneration.
 - `tests/football_stadium_pitch_test.cpp` /

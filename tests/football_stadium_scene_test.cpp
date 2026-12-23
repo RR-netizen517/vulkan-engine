@@ -336,8 +336,8 @@ int main() {
               std::to_string(totalNodes) + ")");
     check(first.bindingCount == 2u && first.bindingLayerIndex == 3u,
           "model programs bind stadium + seat impostors (one per layer)");
-    check(first.instances.size() == 6620u,
-          "Seats layer has 6620 individual impostor/real-SDF instances (" +
+    check(first.instances.size() == 6000u,
+          "Seats layer has 6000 individual impostor/real-SDF instances (" +
               std::to_string(first.instances.size()) + ")");
     check(first.impostorDistance > 5.0f && first.impostorDistance <= 150.0f,
           "Seats impostor hand-off uses the authored near/far distance");
