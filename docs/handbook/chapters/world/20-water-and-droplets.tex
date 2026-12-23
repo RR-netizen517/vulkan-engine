@@ -428,9 +428,22 @@ the extended \code{tests/weather_water_test.cpp} reports \textbf{260 checks, 0
 failures}. \code{scripts/test_water_environment.sh} runs the CPU contracts,
 glslc syntax checks and (unless \code{WATER_ENVIRONMENT_SKIP_GPU=1})
 Maximum-quality captures of the nine views with validation-log scanning under
-\fpath{logs/water-overhaul/}. No new GPU visual/performance results are claimed
-here; the integration report \fpath{docs/water_rendering_overhaul.tex} contains
-the CPU/microbenchmark measurements and the validation commands.
+\fpath{logs/water-overhaul/}. The integrated debug build ran the script with
+\code{VULKAN_GRAPHICS_QUALITY=maximum} and \code{WATER_ENVIRONMENT_FRAMES=4}:
+all nine views plus the storm/rain waterfall view completed (exit 0) with
+validation-clean logs and ten captures under
+\fpath{logs/water-overhaul/gpu/} (contact sheet
+\fpath{logs/water-overhaul/gpu/contact_sheet2.jpg}). The first capture pass
+showed two scene-authoring defects: the thin water boxes aligned with the
+octree lattice lacked sign-changing corners and the rock objects used the dark
+Sci-fi armor brush. The scene was corrected to thick water volumes offset from
+the lattice, rough-rock base 7, a deeper sandy slope and a vertical waterfall
+sheet, and the full GPU pass was repeated. Waves, shoreline foam, sky/light
+reflections, storm rain and waterfall/rapids geometry are visible; the
+validation scene remains an abstract engineering layout of authored boxes and
+rocks rather than a photorealistic coast. The integration report
+\fpath{docs/water_rendering_overhaul.tex} contains the CPU/microbenchmark
+measurements, GPU validation details and commands.
 
 Documented limits: the compact/water-only secondary solid hit path uses the
 flat deep-field normal and \code{waterParams[0]} rather than a per-layer

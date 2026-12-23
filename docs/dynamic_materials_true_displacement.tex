@@ -819,11 +819,32 @@ large trace shader (segfault in the local optimizer) is not used by the
 Makefile rules (generic rule has empty opt); no new warning appeared in C++
 syntax checks of changed translation units.
 
-\subsection{Validation presets and instructions for the main agent}
+\subsection{Validation presets and integrated verification}
 
-The main agent is expected to run the real app/GPU validation in
-\textbf{Maximum} graphics mode (\texttt{VULKAN\_GRAPHICS\_QUALITY=maximum}).
-No scene asset was modified by this work item. Recommended runs:
+The integration pass ran the CPU contract suites under Maximum configuration
+and attempted the GPU validation in \textbf{Maximum} graphics mode
+(\texttt{VULKAN\_GRAPHICS\_QUALITY=maximum}) with the final debug build.
+CPU results after integration: \texttt{test\_procedural\_materials.sh} CPU
+sections report 2534 and 2056 checks with 0 failures;
+\texttt{test\_procedural\_texture\_lab.sh} reports 2660 checks with 0
+failures; \texttt{test\_procedural\_materials.sh} also compiles and validates
+all material shader files. The real Maximum-mode app build compiles the flat
+trace/shade/water pipelines and renders with validation-clean logs. On the
+development AMD Radeon 680M (Mesa 25.2.8 RADV, Vulkan 1.4), asynchronous
+compilation of the procedural solid-shading pipeline
+(\texttt{trace=procedural shade=procedural}) reproducibly segfaults the RADV
+driver inside \texttt{libvulkan\_radeon.so} after roughly 5\,GB RSS growth
+during pipeline creation; \texttt{RADV\_DEBUG=noopt}, an LLVM backend attempt and
+SPIR-V \texttt{DontInline} probing did not yield a stable procedural-shading
+pipeline. No validation error is reported by the engine because the failure is
+inside the driver compiler before pipeline creation returns. This is the same
+class of RADV compile-budget limitation recorded in the handbook performance
+chapter: the procedural water/solid modules are
+SPIR-V-valid and size-checked (511--740\,kB trace guard; 1.55--1.74\,MB solid
+shade modules) but the full procedural shading pipeline cannot be exercised on
+this RADV host with the current driver. The flat variants and Graph runtime
+remain hot and validated. Recommended GPU checks once a driver/pipeline split
+is available:
 \begin{enumerate}[nosep]
 \item Run \texttt{scripts/test\_procedural\_materials.sh} (GPU) and
   \texttt{tests/sdf\_lipschitz\_gpu\_test.cpp} after a debug build; both CPU
@@ -902,11 +923,18 @@ Local coordinates & any rock/masonry recipe & set Local space, frequency 2,
 \subsection{Remaining limitations}
 
 \begin{itemize}[nosep]
-\item \textbf{No app build, GPU render or validation-layer run was executed
-  by this work item} (per the work-item boundary); verification here consists
-  of CPU contract tests, C++ syntax checks and standalone shader compilation.
-  The main agent must still run the Maximum-preset GPU validation, performance
-  benchmarks and validation layers.
+\item \textbf{Procedural-shading GPU path not runnable on the reference RADV
+  host.} The integrated debug build, Maximum-preset CPU contract suites, shader
+  compilation, flat GPU pipeline validation and the full CPU validation of the
+  procedural material library are clean (details in the validation section).
+  The procedural solid-shading pipeline triggers a reproducible RADV compiler
+  segfault on the reference Mesa 25.2.8 Radeon 680M driver, so interactive/
+  movie validation of the full procedural-shading visual presets, shadow/
+  reflection consistency under live displacement and GPU timing benchmarks
+  remain unverified on this host. The flat fallback stays available and
+  validation-clean; the procedural trace/shader modules are SPIR-V-valid and
+  within the documented size budgets. GPU-assisted validation layers could not
+  be meaningfully run against the driver-crashing proc-shade pipeline.
 \item \textbf{Live base path vs generator path.} Base procedural octree
   variants define \texttt{OCTREE\_NO\_LEGACY\_PROCEDURAL=1}, so live geometry/
   shading use the Graph interpreter plus shared displacement/subtype-detail/

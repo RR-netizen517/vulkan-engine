@@ -612,8 +612,25 @@ and run under \fpath{logs/water-overhaul/tests/}:
         \code{Proc3Material*.glsl} includes, so empty stub leaf files under
         \fpath{logs/water-overhaul/stub/materials/} were supplied only for this
         standalone syntax check; no repository shader was stubbed or modified
-        for it. A real Maximum-mode shader build must be run after all
-        concurrent agents finish.
+        for it. The final integrated Maximum-mode debug build compiled the
+        real categorized material library and all flat/procedural shader
+        variants cleanly.
+  \item \textbf{Maximum GPU validation (integrated):} the final debug build
+        ran \fpath{scripts/test_water_environment.sh} with
+        \code{VULKAN_GRAPHICS_QUALITY=maximum} and
+        \code{WATER_ENVIRONMENT_FRAMES=4}; all nine environment views plus the
+        thunderstorm/rain waterfall view completed with exit status 0, clean
+        validation logs and ten PNG captures under
+        \fpath{logs/water-overhaul/gpu/}. The first capture pass exposed two
+        scene-authoring defects (thin water boxes aligned to the octree lattice
+        had no sign-changing sample corners, and rock objects used the dark
+        \code{Sci-fi_Armor_001} brush); the scene was corrected to thick water
+        volumes offset from the lattice, rough-rock base 7, a deeper sandy
+        slope and a vertical waterfall sheet, and the complete GPU pass was
+        repeated. Water surfaces, multi-scale waves, reflections, foam,
+        shoreline interaction, storm rain and waterfall/rapids geometry are
+        visible across the captures; the validation scene remains an abstract
+        boxed test layout rather than a photorealistic landscape.
 \end{itemize}
 The GPU validation script \fpath{scripts/test_water_environment.sh} (run with
 the app built and Maximum preset, e.g. \code{make -j8 debug} then the script)
@@ -631,14 +648,12 @@ View/profile mapping: 0 \code{sandy-beach}/\code{coastal}+\code{sandy};
 7 \code{lagoon}/\code{lagoon}; 8 \code{waterfall-rapids}/\code{waterfall}.
 Use \code{VULKAN_CAMERA} override or the document camera for extra close-ups.
 
-\subsection{Integration hooks for the main agent}
-Because the procedural-material agent owns \code{RaymarchShadeBody.glsl} and
-\code{RaymarchField/Shadow/etc}, those files were not edited. The existing
-call graph already compiles and exercises the new parameter fields, foam,
-optics column, reflection/refraction wrappers (roughness/quality thickness),
-LOD and flow. The exact minimal hook snippets are in
+\subsection{Integration hooks (applied)}
+The hooks below were applied centrally by the shared-shader integration
+commit \code{a442f788} after the procedural-material work landed; the
+remaining limitations are listed afterward. The exact snippets remain in
 \fpath{shaders/includes/octree/API.md} section ``Water rendering overhaul
-integration hooks'' and summarized here:
+integration hooks''.
 \begin{enumerate}
   \item In \code{rmShadeResolvedHit} water branch: select
         \code{waterParams[clamp(nearestBrush,0,len-1)]}, call
@@ -669,13 +684,13 @@ integration hooks'' and summarized here:
 
 \subsection{Honest limitations and notes}
 \begin{itemize}
-  \item \textbf{GPU visual validation pending.} Per task constraints the
-        subagent did not run \code{make -j8 debug}, \code{bin/app} or GPU
-        captures; the hooks above must be applied by the integrating agent and
-        all nine Maximum-mode views rendered/inspected for validation
-        cleanliness, shader link/build and visual tuning (camera framing,
-        heights, scene object placement may need minor tuning after first
-        render).
+  \item \textbf{Validation-scene visual character.} The nine-environment
+        document is composed from simple authored boxes/rocks on an open plane
+        with no surrounding terrain; while the water surfaces, waves, foam,
+        optics and storm response visibly differ and validate cleanly, the
+        scene is an abstract engineering validation lay-out rather than a
+        photorealistic coastal landscape. Camera framing and some rock/ridge
+        placement could be art-directed further.
   \item \textbf{Primary-vs-secondary ordering.} The measured refracted depth is
         only known after the refraction lobe; without the depth-feedback hook
         the primary normal/reflection distortion use the deep-field wave while
@@ -691,13 +706,12 @@ integration hooks'' and summarized here:
         \code{abs(dot(rd,N)) > 0.12} guard and clamped to the authored
         amplitude bound). SDF shadows start from the accepted flat hit unless
         the hook passes \code{displacedHit} into the body.
-  \item \textbf{Caustics/glitter require the hook.} \code{waterCausticFocus}/
-        \code{waterGlitterSpecular} are implemented in \code{WaterOptics.glsl}
-        and wired into the caustic column overload/API, but the current
-        unedited \code{RaymarchShadeBody.glsl} does not call the caustic
-        overload or glitter helper yet; the integrating hook activates them.
-        Reflection/refraction quality still drive thickness scale, distance
-        caps and (for reflection) quality-gated far fallback without the hook;
+  \item \textbf{Caustics/glitter hook.} \code{waterCausticFocus}/
+        \code{waterGlitterSpecular} are wired through the applied caustic
+        overload and glitter hook in \code{RaymarchShadeBody.glsl};
+        reflection/refraction quality still drive thickness scale and distance
+        caps, with the documented displaced-hit and measured-depth limitations
+        above.
         full step-budget scaling needs the budget hook.
   \item \textbf{Approximations.} Shoreline depth comes from the refracted
         column at the shaded pixel (no screen-space depth-gradient field);

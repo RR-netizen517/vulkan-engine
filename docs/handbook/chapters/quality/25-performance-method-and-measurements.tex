@@ -676,9 +676,9 @@ appearance requests to stay within RADV/Rembrandt ACO compile limits.
   enlarge y limits=0.08,
 ]
 \addplot[fill=accent!65,draw=accent!85!black] coordinates {
-  (561.816,TF) (687.496,TP) (1369.780,SF) (1560.356,SP)
-  (1245.916,WF) (1476.580,WP) (647.684,MF) (773.396,MP)
-  (713.260,VT) (1.628,VD)
+  (555.412,TF) (681.108,TP) (1403.948,SF) (1594.524,SP)
+  (1295.880,WF) (1526.528,WP) (649.536,MF) (775.248,MP)
+  (715.112,VT) (1.548,VD)
 };
 \end{axis}
 \end{tikzpicture}%
@@ -688,10 +688,10 @@ telemetry and experimental virtual-SVSO modules in kilobytes (1000 bytes)
 after the true-displacement/material-library update (standalone
 \texttt{glslc} syntax check; see
 \fpath{docs/dynamic_materials_true_displacement.tex}). Exact bytes are
-561{,}816 flat trace; 687{,}496 procedural trace; 1{,}369{,}780 flat and
-1{,}560{,}356 procedural solid shade; 1{,}245{,}916 flat and 1{,}476{,}580
-procedural water shade; 647{,}684 flat and 773{,}396 procedural telemetry;
-713{,}260 virtual trace; and 1{,}628 virtual debug passthrough. Data from the
+555{,}412 flat trace; 681{,}108 procedural trace; 1{,}403{,}948 flat and
+1{,}594{,}524 procedural solid shade; 1{,}295{,}880 flat and 1{,}526{,}528
+procedural water shade; 649{,}536 flat and 775{,}248 procedural telemetry;
+715{,}112 virtual trace; and 1{,}548 virtual debug passthrough. Data from the
 compiled modules and the 600/740\,kB guards.}
 \label{fig:shader-module-sizes}
 \end{figure}
@@ -706,12 +706,19 @@ bound until publication. The warm pipeline cache removes driver compilation on
 subsequent runs (11.9\,ms for 38 calls after an 8.43\,MB cache load), but it
 does not make a first cold compile fast or interruptible; closing the app
 while a driver compile is in flight waits for that single call to finish. The
-Surface Effects field-core update grew the procedural solid-shading module to
-1{,}510{,}784\,B: on the RADV 680M debug host a cold compile took 123.4\,s and
-reached about 11\,GB RSS (flat solid shade compiled cold in 53.2\,s), while
-warm-cache procedural creation measured 5--10\,ms. This is why the procedural
+Surface Effects field-core update grew the procedural solid-shading module:
+on the RADV 680M debug host (Mesa 25.2.8, Vulkan 1.4) a cold flat solid-shade
+compile measured 81.3\,s and flat water-shade 68.3\,s, and the attempted cold
+compile of the 1{,}594{,}524\,B procedural solid-shading pipeline grew to
+about 5\,GB RSS and reproducibly segfaulted inside
+\code{libvulkan\_radeon.so} during pipeline creation; \code{RADV\_DEBUG=noopt},
+an LLVM-backend attempt and SPIR-V \code{DontInline} probing did not produce a
+stable procedural-shading pipeline (the latter created a pipeline that caused
+a GPU context soft-recovery). Earlier builds also recorded a 123.4\,s
+procedural cold compile reaching about 11\,GB RSS. This is why the procedural
 shading variant remains lazily compiled with the flat variant bound until
-publication.
+publication and why the flat variants are the validated hot path on this
+host.
 
 \section{Measurement pitfalls and reproducibility checklist}
 

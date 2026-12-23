@@ -508,8 +508,12 @@ the main application's document/autotest wiring.
 \section{Validation and testing}
 \label{sec:validation}
 
-All validation is CPU-only under \fpath{logs/human-anatomy/}; GPU renders
-remain owned by the main integration pass. Tests cover:
+CPU validation runs under \fpath{logs/human-anatomy/} and the Maximum-quality
+GPU validation autotest produced eleven 1280$\times$720 PNG frames
+(\fpath{logs/human-anatomy/validation/frame_000000.png}--\code{frame_000010.png},
+\fpath{manifest.json}, \fpath{human_anatomy_validation.vkanim} and a
+validation-clean \fpath{run.log}); a contact sheet is at
+\fpath{logs/human-anatomy/validation/contact_sheet.jpg}. Tests cover:
 \begin{itemize}
 \item stable bone/region ids, key round-trips, backward compatibility of the
 first 18 bones and 17 regions, joint limits and independent finger
@@ -563,9 +567,12 @@ approximations rather than articulatory simulation.
 \item \textbf{GPU cost}: dynamic bodies remain linearly scanned; the raised
 capacity and mode filtering keep the studio character usable but a future
 BVH/LOD GPU path is needed for crowds.
-\item \textbf{Integration}: scene/autotest/MP4 wiring of the new validation
-views and extended gait tracks is completed by the main integration pass;
-this report and the CPU tests document the anatomy subsystem itself.
+\item \textbf{Validation scope}: the validation scene/autotest and 4\,s walk
+project wiring are integrated in \code{MyApp} and the scene catalogue, and
+the GPU autotest checked eleven representative 1280$\times$720 frames in
+Maximum quality with validation-clean logs. The validation film is a
+fixed-camera inspection montage of the anatomy presets/views, not an
+animation of every one of the 133 bones or 133 muscles individually.
 \end{itemize}
 
 \section{Implementation file map}
@@ -656,9 +663,12 @@ profile/pose state.
   incremental dirty-region rebuilds, breathing, instance/library anatomy
   integration and extended 4\,s gait.
 \item \fpath{scripts/test_human_character.sh}:
-  \code{tests/human_character_test.cpp} reports \textbf{847 checks, 0
-  failures}, preserving the original geometry/COW/refcount/SDF/gait/walking
-  project contracts plus new registry channels.
+  \code{tests/human_character_test.cpp} reports \textbf{1702 checks, 0
+  failures} after the integration pass, preserving the original
+  geometry/COW/refcount/SDF/gait/walking project contracts plus new registry
+  channels; \code{tests/human_anatomy_validation_test.cpp} separately reports
+  \textbf{170 checks, 0 failures} for the validation scene, view catalogue and
+  project wiring.
 \end{itemize}
 Both scripts compile with zero warnings under \code{-Wall -Wextra}.
 
