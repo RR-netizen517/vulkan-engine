@@ -14,7 +14,7 @@ available for image overlay layers and static branding.
 |---|---|
 | `logo.png` | Production logo: 512x512 RGBA PNG with a transparent background, translucent cube/glow artwork, an organically feathered outer alpha and a tightly cropped emblem that fills the frame edge-to-edge vertically; also used by the README and image overlay layers. |
 | `logo-master.webp` | 1600x1600 RGB AI-generated master image (`opencode/muse-image-2.0`), preserved as the source for deterministic post-processing. The master carries the emblem on a navy backdrop; the final logo removes it. |
-| `developed-by-banner.webm` | Default Animation Studio animated 3D branding banner: 1280x720, 30 FPS, 120 frames / 4 s seamless VP9 loop with `yuva420p` straight alpha (encoded with `-auto-alt-ref 0`), transparent outside the bottom-left ROI. Bottom-left shows a smooth wobbly 3D sphere-traced SDF blob as blue frosted glass with reflections, a surface-following plasma Voronoi texture and camera-view-generated plasma pulse lines, an extra-soft wide ray-carved tunnel healed over the loop, and a subtle emissive lens flare at the SDF-centre focus modulated by text-ray arrival pulses (no orb); a morphing adaptive octree whose nodes subdivide/deform with the carved SDF, retract around the tunnel, and illuminate/warm at cube edges and vertices crossed by the wordmark rays (warm ray-light glow plus haloed white-hot node glints); a bold rounded Russo One raymarched 3D SDF wordmark "developed by" / "hdlopesrocha" (colonless) with smooth rounded-extrusion normals, procedural volumetric material, raymarched volumetric lightning and adaptive octree cubes on the text, plus SDF contour rings and intense comet-like plasma rays emitted from behind "hdlopesrocha" that arc into the subtle SDF-centre lens flare with the wordmark composited on top. Animation Studio's default overlay is this transparent Video layer with `chromaKey=false`. |
+| `developed-by-banner.webm` | Default Animation Studio animated 3D branding banner: 1280x720, 30 FPS, 120 frames / 4 s seamless VP9 loop with `yuva420p` straight alpha (encoded with `-auto-alt-ref 0`), transparent outside the bottom-left ROI. Bottom-left shows a smooth wobbly 3D sphere-traced SDF blob as blue frosted glass with reflections, a surface-following plasma Voronoi texture and camera-view-generated plasma pulse lines, an extra-soft wide ray-carved tunnel healed over the loop, and a subtle emissive lens flare at the SDF-centre focus modulated by text-ray arrival pulses (no orb); a morphing adaptive octree whose nodes subdivide/deform with the carved SDF, retract around the tunnel, and illuminate/warm at cube edges and vertices crossed by the wordmark rays (warm ray-light glow plus haloed white-hot node glints); a bold rounded Russo One raymarched 3D SDF wordmark "developed by" / "hdlopesrocha" (colonless) with smooth rounded-extrusion normals, procedural volumetric material, raymarched volumetric lightning, adaptive wireframe octree cubes and outward-cycling SDF contour ripples around the glyphs, plus outward-cycling SDF ripple rings around the shape and intense comet-like plasma rays emitted from behind "hdlopesrocha" that arc into the subtle SDF-centre lens flare with the wordmark composited on top. Animation Studio's default overlay is this transparent Video layer with `chromaKey=false`. |
 | `developed-by-banner.mp4` | Legacy green-screen H.264 version of the same 1280x720, 30 FPS, 120 frames / 4 s seamless banner on a pure `#00FF00` chroma-key field, kept for older projects and optional green-screen workflows (generated only on request via `--output ...mp4`). Older Animation Studio projects with the exact legacy default overlay (MP4, green key, similarity 0.60, smoothness 0.20) auto-migrate on load to the WebM with `chromaKey=false`. |
 
 ## Design
@@ -127,7 +127,9 @@ on request via `--output ...mp4`:
   octree is rebuilt from the carved SDF corner signs each frame: surface cells
   subdivide, interior-solid nodes are skipped, cube corners deform along the
   SDF gradient, and nodes along the current laser tunnel shrink/retract or
-  disappear according to the local removal amount.
+  disappear according to the local removal amount. SDF-like ripple rings are
+  emitted from the shape and cycle outward across the octree cluster twice per
+  4 s loop, fading as they expand.
 - **Real smoothed 3D SDF text with procedural volumetric material** —
   "developed by" and "hdlopesrocha" use the smooth rounded Russo One font
   (no drop shadow, no dark keyline, no stacked slices): each frame's exact 2D
@@ -143,7 +145,8 @@ on request via `--output ...mp4`:
   warped text SDF, deform along its gradient, and surround/overlay the glyphs
   as transparent wireframe cubes (cube faces are left unfilled and patch
   borders feather to zero, so the alpha output stays free of translucent
-  rectangular blocks over light footage).
+  rectangular blocks over light footage), while SDF iso-contour ripples around
+  each glyph cycle outward four times per loop.
 - **Ray animation** — the standalone laser beam and the glowing orb are both
   gone. 26 intense comet-like plasma rays are emitted from behind the
   "hdlopesrocha" wordmark glyphs (cool-white source glints, white-hot cores

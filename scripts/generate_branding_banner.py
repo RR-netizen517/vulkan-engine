@@ -11,8 +11,9 @@ as an actual 3D scene:
   is sphere-traced as blue frosted glass with blurred internal glow, Fresnel
   sky/light reflections and broad soft specular highlights, carrying a
   surface-following 3D plasma Voronoi texture (F2-F1 cell borders + cell tones
-  with plasma domain warp) and plasma pulsed wavefront/ring lines generated
-  from the camera view direction. An extra-soft, wide tunnel aligned with the
+  with plasma domain warp), plasma pulsed wavefront/ring lines generated from
+  the camera view direction, and SDF-like ripple rings cycling outward from the
+  shape across the octree cluster. An extra-soft, wide tunnel aligned with the
   active laser ray is smoothly carved out of the blob and heals over the loop
   (amber-heated emissive smooth tunnel walls, raised cosine carve progress).
   Around it an adaptive octree is rebuilt every frame from the carved SDF
@@ -817,15 +818,18 @@ def render_logo_scene(ph):
     add_flare(np.array([1.00, 0.95, 0.82], dtype=np.float32), core_inner * (0.28 + 0.20 * flare_carve))
     base = over_layer(base, flare)
 
-    # Expanding SDF-like iso-contour rings around the octree cluster.
+    # SDF-like ripple rings emitted from the shape and cycling outward across
+    # the octree cluster (two seamless outward cycles per 4 s loop).
     cx, cy = LOGO_CX, LOGO_CY
     theta = np.arctan2(yy + 0.5 - cy, xx + 0.5 - cx)
     rr = np.hypot(xx + 0.5 - cx, yy + 0.5 - cy)
+    ripple_cycles = 2.0
     rings_rgb = np.zeros_like(base)
     for i in range(3):
-        u = (ph / (2.0 * math.pi) + i / 3.0) % 1.0
-        radius = 132.0 + 44.0 * u + 5.0 * np.sin(3.0 * theta + ph + i * 2.1)
-        band = np.exp(-((rr - radius) / 1.8) ** 2) * (1.0 - u) ** 1.5 * 0.78
+        u = (ripple_cycles * ph / (2.0 * math.pi) + i / 3.0) % 1.0
+        radius = 96.0 + 72.0 * u + 5.0 * np.sin(3.0 * theta + 1.4 * ph + i * 2.1)
+        fade = smoothstep(0.0, 0.08, u) * (1.0 - u) ** 1.5
+        band = np.exp(-((rr - radius) / 1.9) ** 2) * fade * 0.82
         ring_color = (CYAN * (1.0 - u) + TEAL * u).astype(np.float32)
         ring = np.zeros_like(base)
         ring[..., :3] = ring_color
@@ -1267,6 +1271,7 @@ TEXT_BIG = dict(
     ray_skew_x=-0.32,
     ray_skew_y=0.22,
     ring_wl=13.5,
+    ring_cycles=4.0,
     ring_alpha=0.88,
     ring_falloff=44.0,
     glow_near=11.0,
@@ -1306,6 +1311,7 @@ TEXT_SMALL = dict(
     ray_skew_x=-0.32,
     ray_skew_y=0.22,
     ring_wl=9.0,
+    ring_cycles=4.0,
     ring_alpha=0.72,
     ring_falloff=23.0,
     glow_near=8.0,
@@ -1484,8 +1490,12 @@ def render_text_3d(cfg, sdf_base: np.ndarray, ph: float, t: float) -> np.ndarray
     glow += np.exp(-outside / cfg["glow_far"]) * (1.0 - glyph) * cfg["glow_a2"]
     canvas.over(CYAN, glow.astype(np.float32))
 
-    # Traveling SDF iso-contour rings.
-    rings = np.power(0.5 + 0.5 * np.cos(2.0 * math.pi * sdf / cfg["ring_wl"] - ph), 8.0)
+    # SDF iso-contour ripples cycling outward from the glyphs (integer cycles
+    # per loop keep the 4 s clip seamless).
+    rings = np.power(
+        0.5 + 0.5 * np.cos(2.0 * math.pi * sdf / cfg["ring_wl"] - cfg["ring_cycles"] * ph),
+        8.0,
+    )
     ring_band = smoothstep(0.0, 2.4, sdf) * np.exp(-outside / cfg["ring_falloff"]) * cfg["ring_alpha"]
     canvas.over(CYAN, (rings * ring_band).astype(np.float32))
 
