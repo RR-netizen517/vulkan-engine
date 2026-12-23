@@ -618,6 +618,22 @@ void writeOverlayLayers(JsonWriter& w, const std::vector<OverlayLayer>& layers) 
     w.endArray();
 }
 
+bool isLegacyDefaultBrandingBanner(const OverlayLayer& layer) {
+    if (layer.type != OverlayLayerType::Video ||
+        layer.id != "branding-banner" ||
+        layer.videoPath != "assets/branding/developed-by-banner.mp4" ||
+        !layer.chromaKey)
+        return false;
+    const auto near = [](float a, float b) {
+        return std::fabs(a - b) <= 1.0e-4f;
+    };
+    return near(layer.chromaKeyColor.x, 0.0f) &&
+           near(layer.chromaKeyColor.y, 1.0f) &&
+           near(layer.chromaKeyColor.z, 0.0f) &&
+           near(layer.chromaKeySimilarity, 0.60f) &&
+           near(layer.chromaKeySmoothness, 0.20f);
+}
+
 bool readOverlayLayers(const geojson::Value* node, std::vector<OverlayLayer>& out,
                        std::string* error) {
     if (!node || !node->isArray()) {
@@ -680,6 +696,13 @@ bool readOverlayLayers(const geojson::Value* node, std::vector<OverlayLayer>& ou
         getFloat("lineHeight", layer.lineHeight);
         layer.color = readVec4(ln.find("color"), 4, layer.color);
         getBool("shadow", layer.shadow);
+        // Migrate the legacy default green-screen H.264 MP4 branding overlay
+        // to the transparent VP9-alpha WebM clip. Customized layers keep their
+        // authored path and chroma-key settings.
+        if (isLegacyDefaultBrandingBanner(layer)) {
+            layer.videoPath = "assets/branding/developed-by-banner.webm";
+            layer.chromaKey = false;
+        }
         out.push_back(std::move(layer));
     }
     return true;

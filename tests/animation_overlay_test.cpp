@@ -1,7 +1,7 @@
-// Automated CPU test for Animation Studio 2D overlay layers: default animated
-// video banner branding, chroma-key green removal, PNG logo compositing,
-// two-line 32 px text rasterization, opacity blending and layer ordering.
-// Build/run via scripts/test_animation_studio.sh.
+// Automated CPU test for Animation Studio 2D overlay layers: default
+// transparent VP9-alpha video banner branding, optional chroma-key green
+// removal validation, PNG logo compositing, two-line 32 px text rasterization,
+// opacity blending and layer ordering. Build/run via scripts/test_animation_studio.sh.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -72,19 +72,20 @@ void testBrandingDefaults() {
         const OverlayLayer& banner = layers[0];
         check(banner.type == OverlayLayerType::Video && banner.enabled,
               "branding default is an enabled video layer");
-        check(banner.videoPath == "assets/branding/developed-by-banner.mp4",
-              "branding default points at the animated banner clip");
+        check(banner.videoPath == "assets/branding/developed-by-banner.webm",
+              "branding default points at the transparent VP9-alpha banner clip");
         check(banner.videoLoop && banner.videoStartSeconds == 0.0f,
               "branding video loops from timeline time zero");
         check(banner.x == 0.0f && banner.y == 0.0f && banner.width == 0.0f &&
                   banner.height == 480.0f,
               "branding video is bottom-left anchored at 480 px height with proportional width");
-        check(banner.chromaKey, "branding video enables chroma key");
+        check(!banner.chromaKey,
+              "branding video does not enable chroma key by default");
         check(banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
-              "branding video keys green");
+              "branding video retains default green key colour for optional use");
         check(std::abs(banner.chromaKeySimilarity - 0.60f) < 1.0e-5f &&
                   std::abs(banner.chromaKeySmoothness - 0.20f) < 1.0e-5f,
-              "branding video uses default green-key matte ramps");
+              "branding video retains default key matte ramps for optional use");
         check(banner.validate(nullptr), "branding banner layer validates");
     }
 
@@ -92,6 +93,7 @@ void testBrandingDefaults() {
     missingVideo.type = OverlayLayerType::Video;
     std::string err;
     check(!missingVideo.validate(&err), "video overlay without path rejected");
+    // Validation checks the chroma fields even when chroma key is disabled.
     OverlayLayer badKey = layers.empty() ? OverlayLayer{} : layers[0];
     badKey.chromaKeySmoothness = 2.0f;
     check(!badKey.validate(&err), "chroma key smoothness > 1 rejected");
@@ -117,23 +119,23 @@ void testBrandingVideoComposite() {
     // The default banner is 480 px tall with proportional width (853.333 px
     // for the 1280x720 clip), anchored bottom-left. In this 640x360 frame the
     // visible banner box maps source x = 1.5*frameX, source y = 180 +
-    // 1.5*frameYFromTop (1.5x uniform scale). Pure green backdrop maps to base
-    // pixels, proving the chroma key removes it.
+    // 1.5*frameYFromTop (1.5x uniform scale). The VP9-alpha backdrop is
+    // transparent, so it leaves base pixels untouched without chroma keying.
     check(equalsBase(pixelAt(frame, 600, 10)),
-          "green backdrop in banner upper area is keyed out");
+          "transparent banner backdrop in upper area leaves base pixels");
     check(equalsBase(pixelAt(frame, 600, 350)),
-          "green backdrop in banner lower-right is keyed out");
+          "transparent banner backdrop in lower-right leaves base pixels");
 
     // Logo blob region (frame box 126..346 x 220..286) and the visible
     // "hdlopesrocha" wordmark region (frame box 480..640 x 236..310, clipped
-    // by the 640 px frame) contain composited non-green pixels.
+    // by the 640 px frame) contain composited foreground pixels.
     const int logoDiff = boxDifferenceCount(frame, base, 126, 220, 346, 286);
     const int textDiff = boxDifferenceCount(frame, base, 480, 236, 640, 310);
     check(logoDiff > 800, "animated 3D logo octree composites over the frame");
     check(textDiff > 600, "3D developed-by/hdlopesrocha text composites over the frame");
 
     // No surviving pixel in the content boxes may be strongly green-dominant:
-    // the chroma key and spill suppression must leave clean foreground.
+    // transparent alpha compositing must leave clean foreground.
     int greenDominant = 0;
     for (int y = 40; y < 350; ++y) {
         for (int x = 0; x < static_cast<int>(kWidth); ++x) {
@@ -142,7 +144,8 @@ void testBrandingVideoComposite() {
             if (p[1] > other * 5 / 4 + 20) ++greenDominant;
         }
     }
-    check(greenDominant == 0, "chroma key removes green and suppresses edge spill");
+    check(greenDominant == 0,
+          "transparent banner leaves no green-dominant foreground spill");
 
     // Video animation advances with timeline time and wraps on loop.
     auto frameT1 = makeBaseFrame();
@@ -175,7 +178,7 @@ void testBrandingVideoComposite() {
 
     // Missing video files fail clearly during prepare.
     OverlayLayer missing = layers.empty() ? OverlayLayer{} : layers[0];
-    missing.videoPath = "assets/branding/__missing_banner__.mp4";
+    missing.videoPath = "assets/branding/__missing_banner__.webm";
     OverlayCompositor bad({missing});
     err.clear();
     check(!bad.prepare(&err) && !err.empty(),

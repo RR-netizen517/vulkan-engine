@@ -1901,10 +1901,10 @@ void AnimationStudioWidget::renderOverlaysSection(bool locked) {
         layer.id = uniqueId("video");
         layer.name = "Video";
         layer.type = OverlayLayerType::Video;
-        layer.videoPath = "assets/branding/developed-by-banner.mp4";
+        layer.videoPath = "assets/branding/developed-by-banner.webm";
         layer.videoLoop = true;
         layer.videoStartSeconds = 0.0f;
-        layer.chromaKey = true;
+        layer.chromaKey = false;
         layer.chromaKeyColor = glm::vec3(0.0f, 1.0f, 0.0f);
         layer.chromaKeySimilarity = 0.60f;
         layer.chromaKeySmoothness = 0.20f;
@@ -1915,7 +1915,7 @@ void AnimationStudioWidget::renderOverlaysSection(bool locked) {
         layer.opacity = 1.0f;
         seq.overlayLayers.push_back(std::move(layer));
         selectedOverlay_ = static_cast<int>(seq.overlayLayers.size()) - 1;
-        localStatus_ = "Added video overlay layer (green-screen keyed)";
+        localStatus_ = "Added video overlay layer (transparent WebM VP9 alpha)";
         localStatusError_ = false;
     }
     ImGui::SameLine();
@@ -2005,7 +2005,7 @@ void AnimationStudioWidget::renderOverlaysSection(bool locked) {
         ImGui::DragFloat("Start (s)", &layer.videoStartSeconds, 0.05f, 0.0f, 86400.0f, "%.2f");
         ImGui::DragFloat("Width (px, 0=auto)", &layer.width, 0.5f, 0.0f, 16384.0f, "%.1f");
         ImGui::DragFloat("Height (px, 0=auto)", &layer.height, 0.5f, 0.0f, 16384.0f, "%.1f");
-        ImGui::TextDisabled("MP4 decoded with FFmpeg at sequence-local time (e.g. assets/branding/developed-by-banner.mp4).");
+        ImGui::TextDisabled("Transparent WebM (VP9 alpha) or MP4 via FFmpeg at sequence-local time (e.g. assets/branding/developed-by-banner.webm).");
     } else {
         std::vector<char> textBuf(std::max<size_t>(256, layer.text.size() + 256), 0);
         std::memcpy(textBuf.data(), layer.text.data(),
@@ -2034,7 +2034,7 @@ void AnimationStudioWidget::renderOverlaysSection(bool locked) {
             }
             ImGui::DragFloat("Key Similarity", &layer.chromaKeySimilarity, 0.01f, 0.0f, 1.0f, "%.2f");
             ImGui::DragFloat("Key Smoothness", &layer.chromaKeySmoothness, 0.01f, 0.0f, 1.0f, "%.2f");
-            ImGui::TextDisabled("Keyed pixels become transparent with spill suppression, so final exports ignore the green.");
+            ImGui::TextDisabled("For green-screen footage: keyed pixels become transparent with spill suppression, so final exports ignore the green.");
         }
     }
     ImGui::PopID();

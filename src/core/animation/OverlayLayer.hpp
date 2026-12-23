@@ -13,12 +13,13 @@
 // edge (pixels). Image layers sample their PNG/RGBA asset into the x/y/width/
 // height box (width/height <= 0 derives that axis from the intrinsic aspect;
 // both 0 keeps the intrinsic image size). Video
-// layers decode an MP4 sequentially at the sequence-local timeline time and
-// loop/hold it in the same rectangle. Text layers rasterize `text` with
-// stb_truetype using `fontPath`, `fontSize` and `lineHeight` in output pixels;
-// their box is the rasterized text bounds. Image and video layers can remove
-// a dominant key colour (green screen by default) with a smooth matte before
-// alpha blending, so final exports ignore the keyed backdrop.
+// layers decode a transparent VP9-alpha WebM or MP4 clip sequentially at the
+// sequence-local timeline time and loop/hold it in the same rectangle. Text
+// layers rasterize `text` with stb_truetype using `fontPath`, `fontSize` and
+// `lineHeight` in output pixels; their box is the rasterized text bounds.
+// Image and video layers can optionally remove a dominant key colour (green
+// screen by default) with a smooth matte before alpha blending, so final
+// exports ignore the keyed backdrop.
 struct OverlayLayer {
     std::string id;
     std::string name;
@@ -57,10 +58,10 @@ struct OverlayLayer {
     bool validate(std::string* error = nullptr) const;
 
     // Default branding overlay added to every new/legacy animation sequence:
-    // the animated green-screen banner video (logo + "developed by" /
-    // "hdlopesrocha") composited with its green backdrop keyed out. The layer
-    // is anchored at the bottom-left origin with height 480 px and width 0, so
-    // the compositor derives the proportional width (853.333 px) from the
-    // clip's 1280x720 intrinsic aspect ratio.
+    // the animated transparent VP9-alpha WebM banner video (logo +
+    // "developed by" / "hdlopesrocha") composited over the frame without
+    // chroma keying. The layer is anchored at the bottom-left origin with
+    // height 480 px and width 0, so the compositor derives the proportional
+    // width (853.333 px) from the clip's 1280x720 intrinsic aspect ratio.
     static std::vector<OverlayLayer> brandingDefaults();
 };

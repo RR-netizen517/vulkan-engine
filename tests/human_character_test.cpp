@@ -699,11 +699,11 @@ static void testWalkingProject() {
     check(seq.overlayLayers.size() == 1 &&
               seq.overlayLayers[0].id == "branding-banner" &&
               seq.overlayLayers[0].type == OverlayLayerType::Video &&
-              seq.overlayLayers[0].chromaKey &&
+              !seq.overlayLayers[0].chromaKey &&
               seq.overlayLayers[0].height == 480.0f &&
               seq.overlayLayers[0].videoPath ==
-                  "assets/branding/developed-by-banner.mp4",
-          "walking project keeps the default branding banner overlay");
+                  "assets/branding/developed-by-banner.webm",
+          "walking project keeps the default transparent VP9-alpha banner overlay");
     check(seq.tracks.size() == 150,
           "walking project has 150 tracks (full skeleton + anatomy channels + camera/env)");
 

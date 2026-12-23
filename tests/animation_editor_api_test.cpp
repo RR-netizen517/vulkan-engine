@@ -303,9 +303,10 @@ int main() {
                 const auto& banner = rovl->items().front();
                 check(banner.getString("id") == "branding-banner" &&
                       banner.getString("videoPath") ==
-                          "assets/branding/developed-by-banner.mp4" &&
+                          "assets/branding/developed-by-banner.webm" &&
+                      !banner.getBool("chromaKey", true) &&
                       banner.getNumber("height", 0.0) == 480.0,
-                      "real brick project uses the 480 px green-keyed banner");
+                      "real brick project migrates to the 480 px transparent banner");
             }
             check(rp && rp->getNumber("duration", 0.0) == 12.0,
                   "real brick project has a 12 s timeline");

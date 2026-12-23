@@ -66,8 +66,10 @@ bool OverlayLayer::validate(std::string* error) const {
 
 std::vector<OverlayLayer> OverlayLayer::brandingDefaults() {
     std::vector<OverlayLayer> layers;
-    // Animated 3D octree/SDF logo + "developed by" / "hdlopesrocha" banner on a
-    // green screen; the chroma key removes the backdrop in final exports.
+    // Animated 3D octree/SDF logo + "developed by" / "hdlopesrocha" banner
+    // with a transparent VP9-alpha WebM backdrop, so no chroma key is needed.
+    // The chroma fields stay initialized for optional green-screen footage
+    // keying in the editor UI.
     OverlayLayer banner;
     banner.id = "branding-banner";
     banner.name = "Developed By Banner";
@@ -78,10 +80,10 @@ std::vector<OverlayLayer> OverlayLayer::brandingDefaults() {
     banner.y = 0.0f;
     banner.width = 0.0f;   // proportional width from height + 1280x720 aspect
     banner.height = 480.0f; // bottom-left 480 px tall banner (853.333 px wide)
-    banner.videoPath = "assets/branding/developed-by-banner.mp4";
+    banner.videoPath = "assets/branding/developed-by-banner.webm";
     banner.videoLoop = true;
     banner.videoStartSeconds = 0.0f;
-    banner.chromaKey = true;
+    banner.chromaKey = false;
     banner.chromaKeyColor = glm::vec3(0.0f, 1.0f, 0.0f);
     banner.chromaKeySimilarity = 0.60f;
     banner.chromaKeySmoothness = 0.20f;

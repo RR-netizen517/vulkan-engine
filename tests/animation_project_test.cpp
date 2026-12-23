@@ -710,16 +710,17 @@ void testOverlayLayers() {
     if (defaults.size() == 1) {
         const OverlayLayer& banner = defaults[0];
         check(banner.type == OverlayLayerType::Video && banner.enabled &&
-              banner.videoPath == "assets/branding/developed-by-banner.mp4",
-              "branding banner is an enabled video overlay");
+              banner.videoPath == "assets/branding/developed-by-banner.webm",
+              "branding banner is an enabled transparent video overlay");
         checkNear(banner.x, 0.0f, 1e-5f, "branding banner x 0");
         checkNear(banner.y, 0.0f, 1e-5f, "branding banner y 0");
         checkNear(banner.width, 0.0f, 1e-5f, "branding banner proportional width sentinel");
         checkNear(banner.height, 480.0f, 1e-5f, "branding banner 480 px height");
         check(banner.videoLoop && banner.videoStartSeconds == 0.0f,
               "branding banner loops from timeline zero");
-        check(banner.chromaKey && banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
-              "branding banner keys green by default");
+        check(!banner.chromaKey &&
+              banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
+              "branding banner is alpha-transparent with green key fields retained");
         checkNear(banner.chromaKeySimilarity, 0.60f, 1e-5f, "banner key similarity 0.60");
         checkNear(banner.chromaKeySmoothness, 0.20f, 1e-5f, "banner key smoothness 0.20");
         check(banner.validate(nullptr), "branding banner layer validates");
@@ -766,10 +767,10 @@ void testOverlayLayers() {
           "overlayLayers serialized into project JSON");
     check(json.find("\"type\": \"video\"") != std::string::npos,
           "video overlay type serialized");
-    check(json.find("\"videoPath\": \"assets/branding/developed-by-banner.mp4\"") != std::string::npos,
+    check(json.find("\"videoPath\": \"assets/branding/developed-by-banner.webm\"") != std::string::npos,
           "video overlay path serialized");
-    check(json.find("\"chromaKey\": true") != std::string::npos,
-          "chroma key settings serialized");
+    check(json.find("\"chromaKey\": false") != std::string::npos,
+          "transparent video overlay chroma key setting serialized");
     AnimationProject round;
     check(round.deserialize(json, &err), "overlay project deserializes");
     check(round.activeSequence().overlayLayers.size() == 2,
@@ -778,14 +779,15 @@ void testOverlayLayers() {
         const OverlayLayer& banner = round.activeSequence().overlayLayers[0];
         const OverlayLayer& text = round.activeSequence().overlayLayers[1];
         check(banner.type == OverlayLayerType::Video &&
-              banner.videoPath == "assets/branding/developed-by-banner.mp4",
+              banner.videoPath == "assets/branding/developed-by-banner.webm",
               "video overlay path round-trips");
         checkNear(banner.opacity, 0.5f, 1e-5f, "overlay opacity round-trips");
         check(!banner.videoLoop, "video loop setting round-trips");
         checkNear(banner.chromaKeySimilarity, 0.42f, 1e-5f,
                   "chroma key similarity round-trips");
-        check(banner.chromaKey && banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
-              "chroma key settings round-trip");
+        check(!banner.chromaKey &&
+              banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
+              "chroma key fields round-trip without enabling keying");
         check(text.text == "line one\nline two", "overlay text round-trips");
         checkNear(text.lineHeight, 32.0f, 1e-5f, "overlay font metrics round-trip");
     }
@@ -827,6 +829,119 @@ void testOverlayLayers() {
               "project with empty overlayLayers loads");
         check(cleared.activeSequence().overlayLayers.empty(),
               "explicit empty overlayLayers array is preserved");
+    }
+
+    // Legacy default green-keyed MP4 branding overlays migrate on load to the
+    // transparent VP9-alpha WebM banner; customized layers stay untouched.
+    auto overlayLayerObject = [](geojson::Value& document) -> geojson::Value* {
+        geojson::Value* seqs = animationJsonMutableMember(document, "sequences");
+        if (!seqs || !seqs->isArray() || seqs->array.empty()) return nullptr;
+        geojson::Value* layers =
+            animationJsonMutableMember(seqs->array[0], "overlayLayers");
+        if (!layers || !layers->isArray() || layers->array.empty()) return nullptr;
+        return &layers->array[0];
+    };
+    auto setJsonString = [](geojson::Value& object, const char* key,
+                            const std::string& value) {
+        geojson::Value valueNode;
+        valueNode.type = geojson::Value::Type::String;
+        valueNode.string = value;
+        animationJsonSetMember(object, key, std::move(valueNode));
+    };
+    auto setJsonBool = [](geojson::Value& object, const char* key, bool value) {
+        geojson::Value valueNode;
+        valueNode.type = geojson::Value::Type::Bool;
+        valueNode.boolean = value;
+        animationJsonSetMember(object, key, std::move(valueNode));
+    };
+    auto setJsonNumber = [](geojson::Value& object, const char* key,
+                            double value) {
+        geojson::Value valueNode;
+        valueNode.type = geojson::Value::Type::Number;
+        valueNode.number = value;
+        animationJsonSetMember(object, key, std::move(valueNode));
+    };
+    geojson::Value legacyBannerDoc = doc;
+    if (geojson::Value* layer = overlayLayerObject(legacyBannerDoc)) {
+        setJsonString(*layer, "videoPath",
+                      "assets/branding/developed-by-banner.mp4");
+        setJsonBool(*layer, "chromaKey", true);
+        animationJsonSetMember(*layer, "chromaKeyColor",
+                               animationJsonVec3(glm::vec3(0.0f, 1.0f, 0.0f)));
+        setJsonNumber(*layer, "chromaKeySimilarity", 0.60f);
+        setJsonNumber(*layer, "chromaKeySmoothness", 0.20f);
+        AnimationProject migrated;
+        check(migrated.deserialize(animationJsonString(legacyBannerDoc), &err),
+              "legacy branding overlay project loads");
+        check(migrated.activeSequence().overlayLayers.size() == 2,
+              "legacy branding overlay layer count preserved");
+        if (!migrated.activeSequence().overlayLayers.empty()) {
+            const OverlayLayer& banner =
+                migrated.activeSequence().overlayLayers[0];
+            check(banner.videoPath ==
+                      "assets/branding/developed-by-banner.webm" &&
+                      !banner.chromaKey,
+                  "legacy default branding overlay migrates to transparent WebM");
+            check(banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
+                  "legacy branding migration keeps chroma fields for manual use");
+        }
+    } else {
+        check(false, "legacy branding overlay fixture layer present");
+    }
+    auto checkNotMigrated = [&](const char* what, auto&& mutate) {
+        geojson::Value customDoc = legacyBannerDoc;
+        geojson::Value* layer = overlayLayerObject(customDoc);
+        check(layer != nullptr,
+              "customized branding overlay fixture layer present");
+        if (!layer) return;
+        mutate(*layer);
+        AnimationProject customProject;
+        std::string customError;
+        check(customProject.deserialize(animationJsonString(customDoc),
+                                        &customError),
+              "customized branding overlay project loads");
+        const auto& customLayers = customProject.activeSequence().overlayLayers;
+        check(!customLayers.empty() &&
+                  customLayers[0].videoPath ==
+                      "assets/branding/developed-by-banner.mp4" &&
+                  customLayers[0].chromaKey,
+              what);
+    };
+    checkNotMigrated("custom chroma similarity is not migrated",
+                     [&](geojson::Value& layer) {
+                         setJsonNumber(layer, "chromaKeySimilarity", 0.42f);
+                     });
+    checkNotMigrated("custom chroma smoothness is not migrated",
+                     [&](geojson::Value& layer) {
+                         setJsonNumber(layer, "chromaKeySmoothness", 0.35f);
+                     });
+    checkNotMigrated("custom chroma key colour is not migrated",
+                     [&](geojson::Value& layer) {
+                         animationJsonSetMember(
+                             layer, "chromaKeyColor",
+                             animationJsonVec3(glm::vec3(0.0f, 0.0f, 1.0f)));
+                     });
+    checkNotMigrated("custom layer id is not migrated",
+                     [&](geojson::Value& layer) {
+                         setJsonString(layer, "id", "custom-banner");
+                     });
+    {
+        geojson::Value disabledKeyDoc = legacyBannerDoc;
+        if (geojson::Value* layer = overlayLayerObject(disabledKeyDoc)) {
+            setJsonBool(*layer, "chromaKey", false);
+            AnimationProject customProject;
+            std::string customError;
+            check(customProject.deserialize(animationJsonString(disabledKeyDoc),
+                                            &customError),
+                  "disabled-key branding overlay project loads");
+            const auto& customLayers =
+                customProject.activeSequence().overlayLayers;
+            check(!customLayers.empty() &&
+                      customLayers[0].videoPath ==
+                          "assets/branding/developed-by-banner.mp4" &&
+                      !customLayers[0].chromaKey,
+                  "layer with chroma key already off is not migrated");
+        }
     }
     std::string badJson = json;
     const size_t typePos = badJson.find("\"type\": \"video\"");
@@ -965,8 +1080,9 @@ void testSceneReferenceAndProjectPaths() {
                   "tracked .vkanim sourceScene matches scene.path");
             if (std::string(name) != "brick_text_v050.vkanim") {
                 // Legacy v0.5.0 brick project remains preserved as-is; every
-                // other tracked animation uses the single 480 px green-keyed
-                // bottom-left branding banner overlay.
+                // other tracked animation uses the single 480 px transparent
+                // VP9-alpha branding banner overlay (migrated from the legacy
+                // green-keyed MP4 on load).
                 const AnimationSequence& first = tracked.sequences.front();
                 check(first.overlayLayers.size() == 1 &&
                       first.overlayLayers[0].id == "branding-banner" &&
@@ -975,10 +1091,10 @@ void testSceneReferenceAndProjectPaths() {
                       first.overlayLayers[0].y == 0.0f &&
                       first.overlayLayers[0].width == 0.0f &&
                       std::abs(first.overlayLayers[0].height - 480.0f) < 1.0e-5f &&
-                      first.overlayLayers[0].chromaKey &&
+                      !first.overlayLayers[0].chromaKey &&
                       first.overlayLayers[0].videoPath ==
-                          "assets/branding/developed-by-banner.mp4",
-                      "tracked .vkanim carries the 480 px branding banner overlay");
+                          "assets/branding/developed-by-banner.webm",
+                      "tracked .vkanim carries the migrated transparent 480 px branding banner overlay");
             }
         } else {
             check(false, "tracked .vkanim loads");

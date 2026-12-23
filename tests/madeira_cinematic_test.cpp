@@ -474,13 +474,13 @@ void testProject(const SceneDocument& document) {
               seq.overlayLayers[0].width == 0.0f &&
               seq.overlayLayers[0].height == 480.0f &&
               seq.overlayLayers[0].videoPath ==
-                  "assets/branding/developed-by-banner.mp4" &&
-              seq.overlayLayers[0].chromaKey &&
+                  "assets/branding/developed-by-banner.webm" &&
+              !seq.overlayLayers[0].chromaKey &&
               seq.overlayLayers[0].chromaKeyColor ==
                   glm::vec3(0.0f, 1.0f, 0.0f) &&
               nearf(seq.overlayLayers[0].chromaKeySimilarity, 0.60f) &&
               nearf(seq.overlayLayers[0].chromaKeySmoothness, 0.20f),
-          "sequence carries the bottom-left 480 px green-keyed branding banner");
+          "sequence carries the bottom-left 480 px transparent VP9-alpha branding banner");
     check(seq.overlayLayers[0].validate(&error),
           "branding overlay validates: " + error);
 

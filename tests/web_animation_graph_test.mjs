@@ -165,10 +165,10 @@ test('default overlay layers match the engine video banner branding', () => {
   const banner = layers[0];
   assert.equal(banner.id, 'branding-banner');
   assert.equal(banner.type, 'video');
-  assert.equal(banner.videoPath, 'assets/branding/developed-by-banner.mp4');
+  assert.equal(banner.videoPath, 'assets/branding/developed-by-banner.webm');
   assert.equal(banner.videoLoop, true);
   assert.equal(banner.videoStartSeconds, 0);
-  assert.equal(banner.chromaKey, true);
+  assert.equal(banner.chromaKey, false);
   assert.deepEqual(banner.chromaKeyColor, [0, 1, 0]);
   assert.equal(banner.chromaKeySimilarity, 0.6);
   assert.equal(banner.chromaKeySmoothness, 0.2);
