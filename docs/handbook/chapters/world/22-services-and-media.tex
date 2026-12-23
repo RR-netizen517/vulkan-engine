@@ -610,7 +610,8 @@ SDF Wall Destruction section. \code{VULKAN_ANIMATION_AUTOTEST=wall_destruction}
 renders 120 frames at 30\,FPS (4\,s) in Maximum graphics quality into
 \code{brick_wall_destruction.mp4}; temporal sub-samples never advance physics.
 Its sequence carries \code{OverlayLayer::brandingDefaults()} (the 480 px
-green-keyed banner) and exports to \code{brick_wall_destruction_banner.mp4},
+transparent VP9-alpha WebM \code{branding-banner}) and exports to
+\code{brick_wall_destruction_banner.mp4},
 and authors the improved warm-key / cool-fill / cool-rim / floor-bounce /
 impact-fill rig, low-density volumetric ground dust, dark sky and opt-in ACES
 exposure 0.68; the shared dynamic shader adds cavity/edge/contact AO,
@@ -823,23 +824,32 @@ is emitted, \code{OverlayCompositor} composites the sequence's editable 2D
 frame timestamp through \code{OverlayVideoDecoder} on the optional FFmpeg
 dependency, and \code{stb\_truetype} multiline text; bottom-left pixel
 coordinates, per-layer opacity, optional drop shadow) over the final sRGB
-frame. Image and video layers may apply a dominant-channel chroma key
-(\code{chromaKey}, key colour, similarity and smoothness) that turns keyed
-pixels transparent, un-premultiplies partially keyed edges against the key
-colour and suppresses spill, removing green-screen backdrops in final exports.
-Every sequence defaults to the branding overlay
-\code{OverlayLayer::brandingDefaults()}: a single enabled, looping green-keyed
-\code{Video} layer id \code{branding-banner} at \code{x=0, y=0} with
-\code{width=0} (proportional from the 1280$\times$720 source aspect:
+frame. Video layers decode top-down RGBA8 frames with alpha preserved:
+\code{OverlayVideoDecoder} forces the \code{libvpx-vp9} decoder for VP9 WebM
+alpha (native \code{vp9} drops alpha) and also accepts MP4 fallback input.
+Image and video layers use the decoded frame alpha and may optionally apply a
+dominant-channel chroma key (\code{chromaKey}, key colour, similarity and
+smoothness) that turns keyed pixels transparent, un-premultiplies partially
+keyed edges against the key colour and suppresses spill; chroma key is applied
+only when the layer enables it and remains a general tool for green-screen
+footage. Every sequence defaults to the branding overlay
+\code{OverlayLayer::brandingDefaults()}: a single enabled, looping
+transparent \code{Video} layer id \code{branding-banner} at \code{x=0, y=0}
+with \code{width=0} (proportional from the 1280$\times$720 source aspect:
 853.333 px wide at \code{height=480}), \code{videoLoop=true},
-\code{videoStartSeconds=0}, \code{chromaKeySimilarity=0.60},
-\code{chromaKeySmoothness=0.20}, key colour \code{(0,1,0)} and asset
-\code{assets/branding/developed-by-banner.mp4}. It is applied to every
-sequence/preset (the web graph-editor dist was rebuilt accordingly), and all
-11 tracked banner projects carry that layer plus a \code{*_banner.mp4}
-\code{videoPath}: \code{brick_text_v051} (new v0.5.1 sign with glyph \code{1},
-64 cells/128 bodies, finish about 2.79 s; v0.5.0 assets are preserved as
-legacy), \code{procedural_biomes}, \code{matrix_sphere},
+\code{videoStartSeconds=0}, \code{chromaKey=false} and asset
+\code{assets/branding/developed-by-banner.webm} (1280$\times$720, 30\,FPS,
+120 frames / 4\,s seamless loop, VP9 \code{yuva420p} straight alpha encoded
+with \code{-auto-alt-ref 0}). Projects whose \code{branding-banner} overlay
+exactly matches the legacy default green-keyed MP4 layer (similarity
+0.60/smoothness 0.20, \code{assets/branding/developed-by-banner.mp4})
+auto-migrate on load to the WebM and \code{chromaKey=false}; the legacy MP4
+remains for older projects. It is applied to every sequence/preset (the web
+graph-editor dist was rebuilt accordingly), and all 11 tracked banner projects
+carry the branding banner (stored legacy defaults migrate on load) plus a
+\code{*_banner.mp4} \code{videoPath}: \code{brick_text_v051} (new v0.5.1 sign
+with glyph \code{1}, 64 cells/128 bodies, finish about 2.79 s; v0.5.0 assets
+are preserved as legacy), \code{procedural_biomes}, \code{matrix_sphere},
 \code{main_grass_forest_4s}, \code{football_stadium_spring_flyby},
 \code{football_stadium_night_flyby}, \code{human_walk_4s},
 \code{human_walk_in_place_4s}, \code{brick_wall_destruction},
@@ -847,14 +857,15 @@ legacy), \code{procedural_biomes}, \code{matrix_sphere},
 clean MP4s remain preserved under \fpath{output/animations/}; new exports use
 the \code{*_banner.mp4} names. The dedicated clean anatomy validation stills
 project is the deliberate exception with empty overlays. The banner itself is a procedurally
-rendered 3D octree/SDF logo (smooth wobbly smooth-union SDF blob as blue frosted
-glass with reflections, a surface-following 3D plasma Voronoi texture and
-camera-view-generated plasma pulse lines, an extra-soft wide laser-carved
-tunnel, a subtle emissive lens flare at the SDF-centre focus modulated by
-text-ray arrival pulses, and an intensified flare/spike/ember burst around it)
+rendered straight-alpha 3D octree/SDF logo (smooth wobbly smooth-union SDF
+blob as blue frosted glass with reflections, a surface-following 3D plasma
+Voronoi texture and camera-view-generated plasma pulse lines, an extra-soft
+wide laser-carved tunnel, and a subtle emissive lens flare at the SDF-centre
+focus modulated by text-ray arrival pulses; frames are transparent outside the
+bottom-left ROI so no green-screen keying is needed)
 and smooth rounded Russo One raymarched
-3D SDF blob-animated ``developed by'' / ``hdlopesrocha'' wordmark (real
-rounded-extrusion 3D SDF normals and lighting, procedural 3D material with
+3D SDF blob-animated ``developed by'' / ``hdlopesrocha'' wordmark (colonless,
+real rounded-extrusion 3D SDF normals and lighting, procedural 3D material with
 raymarched volumetric lightning, no drop shadow, adaptive octree cubes on the
 text), intense comet-like plasma rays emitted from behind the ``hdlopesrocha''
 wordmark (text composited on top) that stream into the subtle lens flare at

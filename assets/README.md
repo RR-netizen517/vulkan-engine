@@ -3,14 +3,16 @@
 Binary assets that are not compiled into the engine. Runtime subdirectories
 are staged to `bin/assets/`, so runtime paths are `assets/<kind>/...` relative
 to the app's working directory (`bin/`). Branding media is staged too because
-Animation Studio's default 2D overlay layer composites the green-keyed animated
-video banner `assets/branding/developed-by-banner.mp4` over exported animation
-frames (`logo.png` remains available for image overlay layers).
+Animation Studio's default 2D overlay layer composites the transparent
+VP9-alpha animated video banner `assets/branding/developed-by-banner.webm`
+(`chromaKey=false`) over exported animation frames; the legacy green-screen
+`developed-by-banner.mp4` stays for older projects and optional chroma-key
+workflows, and `logo.png` remains available for image overlay layers.
 
 ```text
 assets/
 ├── animations/  # tracked `.vkanim` Animation Studio projects (reference assets/scenes)
-├── branding/    # logo, README art and animated green-screen overlay banner
+├── branding/    # logo, README art and transparent VP9-alpha (legacy MP4) overlay banner
 ├── fonts/       # ImGui fonts (fa-solid-900.ttf, Rajdhani Medium/SemiBold)
 ├── geo/         # `.vkgeo` georeference documents (lisbon, madeira)
 ├── materials/   # `.vktextures`, `.vkmixers` and `.vkprocedural` material group documents
@@ -28,9 +30,10 @@ The build stages `geo/`, `materials/`, `models/`, `trees/`, `fonts/`, `osm/`,
 `svg/`, `textures/`, `scenes/`, `branding/`, `animations/` and `weather/` into
 `bin/assets/`. Converted videos are staged by `videos-stage` into
 `bin/assets/videos/{base,extra}`; the ignored `videos/raw/` masters are never
-copied. `branding/developed-by-banner.mp4` is referenced at runtime by the
-Animation Studio default video overlay layer; `branding/logo.png` stays
-available for image layers and static branding.
+copied. `branding/developed-by-banner.webm` is referenced at runtime by the
+Animation Studio default video overlay layer (the legacy
+`branding/developed-by-banner.mp4` remains for older projects);
+`branding/logo.png` stays available for image layers and static branding.
 
 Each subdirectory has its own README with loading/staging details:
 [`animations/`](animations/README.md), [`branding/`](branding/README.md),

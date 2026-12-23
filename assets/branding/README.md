@@ -2,10 +2,11 @@
 
 Project logo artwork, animated branding media and README/social branding.
 This folder is staged to `bin/assets/branding/` so Animation Studio's default
-2D overlay layer can composite the green-screen animated banner
-`developed-by-banner.mp4` (with chroma key enabled) over exported animation
-frames; `logo.png` remains available for image overlay layers and static
-branding.
+2D overlay layer can composite the transparent VP9-alpha animated banner
+`developed-by-banner.webm` (alpha preserved, `chromaKey=false`) over exported
+animation frames; the legacy green-screen `developed-by-banner.mp4` remains
+for older projects and optional chroma-key workflows, while `logo.png` stays
+available for image overlay layers and static branding.
 
 ## Contents
 
@@ -13,7 +14,8 @@ branding.
 |---|---|
 | `logo.png` | Production logo: 512x512 RGBA PNG with a transparent background, translucent cube/glow artwork, an organically feathered outer alpha and a tightly cropped emblem that fills the frame edge-to-edge vertically; also used by the README and image overlay layers. |
 | `logo-master.webp` | 1600x1600 RGB AI-generated master image (`opencode/muse-image-2.0`), preserved as the source for deterministic post-processing. The master carries the emblem on a navy backdrop; the final logo removes it. |
-| `developed-by-banner.mp4` | Animated 3D branding banner: 1280x720, 30 FPS, 120 frames / 4 s seamless H.264 loop on a pure green `#00FF00` chroma-key field. Bottom-left shows a smooth wobbly 3D sphere-traced SDF blob as blue frosted glass with reflections, a surface-following plasma Voronoi texture and camera-view-generated plasma pulse lines, an extra-soft wide ray-carved tunnel healed over the loop, a subtle emissive lens flare at the SDF-centre focus modulated by text-ray arrival pulses, and an intensified radial burst/spike/ember burst around it; a morphing adaptive octree whose nodes subdivide/deform with the carved SDF, retract around the tunnel, and warm/light up at cube edges and vertices crossed by the wordmark rays (warm ray-light glow plus haloed white-hot node glints); a bold rounded Russo One raymarched 3D SDF wordmark "developed by" / "hdlopesrocha" with smooth rounded-extrusion normals, procedural volumetric material, raymarched volumetric lightning and adaptive octree cubes on the text, plus SDF contour rings and intense comet-like plasma rays emitted from behind "hdlopesrocha" that arc into the subtle SDF-centre lens flare with the wordmark composited on top. Animation Studio's default overlay is this Video layer with the green key enabled (similarity 0.60, smoothness 0.20), so final exports ignore the green. |
+| `developed-by-banner.webm` | Default Animation Studio animated 3D branding banner: 1280x720, 30 FPS, 120 frames / 4 s seamless VP9 loop with `yuva420p` straight alpha (encoded with `-auto-alt-ref 0`), transparent outside the bottom-left ROI. Bottom-left shows a smooth wobbly 3D sphere-traced SDF blob as blue frosted glass with reflections, a surface-following plasma Voronoi texture and camera-view-generated plasma pulse lines, an extra-soft wide ray-carved tunnel healed over the loop, and a subtle emissive lens flare at the SDF-centre focus modulated by text-ray arrival pulses (no orb); a morphing adaptive octree whose nodes subdivide/deform with the carved SDF, retract around the tunnel, and illuminate/warm at cube edges and vertices crossed by the wordmark rays (warm ray-light glow plus haloed white-hot node glints); a bold rounded Russo One raymarched 3D SDF wordmark "developed by" / "hdlopesrocha" (colonless) with smooth rounded-extrusion normals, procedural volumetric material, raymarched volumetric lightning and adaptive octree cubes on the text, plus SDF contour rings and intense comet-like plasma rays emitted from behind "hdlopesrocha" that arc into the subtle SDF-centre lens flare with the wordmark composited on top. Animation Studio's default overlay is this transparent Video layer with `chromaKey=false`. |
+| `developed-by-banner.mp4` | Legacy green-screen H.264 version of the same 1280x720, 30 FPS, 120 frames / 4 s seamless banner on a pure `#00FF00` chroma-key field, kept for older projects and optional green-screen workflows (generated only on request via `--output ...mp4`). Older Animation Studio projects with the exact legacy default overlay (MP4, green key, similarity 0.60, smoothness 0.20) auto-migrate on load to the WebM with `chromaKey=false`. |
 
 ## Design
 
@@ -99,9 +101,13 @@ transparency checker, white) under the ignored `logs/` tree for review.
 
 ## Animation Studio branding banner
 
-`developed-by-banner.mp4` is generated procedurally by
+`developed-by-banner.webm` is generated procedurally by
 `scripts/generate_branding_banner.py` (Pillow + NumPy + FFmpeg, multi-process
-frame rendering):
+frame rendering). The generator renders straight-alpha RGBA frames with a
+transparent backdrop outside the bottom-left ROI — no green compositing or
+key-edge artifacts — and encodes them as VP9 `yuva420p` alpha
+(`-auto-alt-ref 0`). Legacy green-screen H.264 MP4 output remains available
+on request via `--output ...mp4`:
 
 - **3D octree + SDF logo** — a smooth wobbly smooth-union SDF blob (breathing
   ellipsoid plus heavily smooth-blended lobes, matching the original logo's
@@ -152,21 +158,30 @@ frame rendering):
   per-pixel light halo along every active ray trail that brightens/warms
   crossed octree pixels and strengthens their alpha, while projected cube
   vertices near a ray get warm haloed white-hot node glints. Around the
-  surface hole the carved crater keeps its pulsing flare, radial energy spikes
+  surface hole the carved crater keeps its pulsing glow, radial energy spikes
   and orbiting plasma embers while the retracting octree nodes and soft tunnel
   follow the noise-cycled carve axis.
 
-The clip is a seamless 4 s loop and stays compact (~2.5 MiB) because the
-backdrop is flat green. Regenerate with:
+The clip is a seamless 4 s loop. The default transparent WebM is encoded from
+straight-alpha frames; the legacy green-screen MP4 (`#00FF00` backdrop) stays
+available for old projects. Regenerate with:
 
 ```sh
-python3 scripts/generate_branding_banner.py --preview-only   # 6-frame keyed preview
-python3 scripts/generate_branding_banner.py                  # full MP4 + preview
+python3 scripts/generate_branding_banner.py --preview-only   # 6-frame transparent alpha contact sheet
+python3 scripts/generate_branding_banner.py                  # full WebM (VP9 alpha) + preview
+python3 scripts/generate_branding_banner.py --output logs/branding-banner/legacy-banner.mp4  # optional legacy green-screen H.264 MP4
 ```
 
-Frames and the keyed three-background contact sheet are written under
-`logs/branding-banner/` (ignored). In Animation Studio the default
-`brandingDefaults()` overlay is this Video layer at `(0,0)` intrinsic 1280x720
-with `chromaKey=true`, green key colour, similarity `0.60` and smoothness
-`0.20`; `OverlayCompositor` decodes it through `OverlayVideoDecoder` (FFmpeg)
-at each frame timestamp and removes the green before blending.
+Frames and the transparent-alpha three-background contact sheet are written
+under `logs/branding-banner/` (ignored). In Animation Studio the default
+`brandingDefaults()` overlay is this transparent Video layer at `(0,0)`
+intrinsic 1280x720 with `height=480` (`width=0`, proportional 853.333 px wide),
+`chromaKey=false` and asset `assets/branding/developed-by-banner.webm`;
+`OverlayVideoDecoder` (FFmpeg) forces `libvpx-vp9` so the VP9 alpha survives
+(native `vp9` drops alpha) and returns top-down RGBA8 frames, and
+`OverlayCompositor` blends with the decoded alpha. Chroma-key support remains
+as an optional general overlay feature for green-screen footage, and the
+legacy `assets/branding/developed-by-banner.mp4` file remains for older
+projects; existing projects whose `branding-banner` overlay exactly matches
+the old green-keyed MP4 defaults (similarity `0.60`, smoothness `0.20`)
+auto-migrate on load to the WebM and `chromaKey=false`.
