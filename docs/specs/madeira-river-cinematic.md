@@ -153,9 +153,11 @@ sequence at 30 FPS (240 frames):
   set to `-1` so the caller's Maximum graphics preset is preserved,
   `videoPath = madeira_river_cinematic_banner.mp4`.
 - Every sequence carries `OverlayLayer::brandingDefaults()`: one enabled,
-  looping, green-keyed (`(0,1,0)`, similarity 0.60 / smoothness 0.20) video
-  overlay `branding-banner` at bottom-left `x=0, y=0`, `width=0` (proportional
-  from height), `height=480`, `assets/branding/developed-by-banner.mp4`.
+  looping, transparent VP9-alpha WebM video overlay `branding-banner` at
+  bottom-left `x=0, y=0`, `width=0` (proportional from height), `height=480`,
+  `assets/branding/developed-by-banner.webm`, `chromaKey=false` (chroma fields
+  retain green `(0,1,0)`, similarity 0.60 / smoothness 0.20 for optional manual
+  keying); legacy default green-keyed MP4 overlays migrate on load.
 - New exports use the new `_banner.mp4` name; existing animation outputs are
   not replaced.
 
@@ -213,7 +215,7 @@ forest synchronously (9,264 instances across three families x three
 generations, plus the three authored foreground layers), and rendered
 `output/animations/madeira_river_cinematic_banner.mp4` at 1920x1080 H.264,
 30/1 FPS, 240 frames, 8.0 s (28 MB, image sequence 997.4 s) with the 480 px
-green-keyed branding banner. The render log contains no validation
+transparent WebM branding banner. The render log contains no validation
 errors/VUIDs/device loss or failed frames; the updated project is in
 `assets/animations/madeira_river_cinematic.vkanim` and mirrored to
 `output/animations/`.

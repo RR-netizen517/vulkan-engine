@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Final Maximum-quality banner cinematic renders and acceptance checks.
 #
-# Every export renders with the bottom-left green-keyed branding banner
-# (assets/branding/developed-by-banner.mp4, 480 px tall, proportional width)
+# Every export renders with the bottom-left transparent VP9-alpha WebM
+# branding banner (assets/branding/developed-by-banner.webm, 480 px tall, proportional width)
 # and writes new output/animations/*_banner.mp4 files; existing
 # output/animations/*.mp4 files stay untouched.
 #

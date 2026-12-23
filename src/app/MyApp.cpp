@@ -7060,7 +7060,7 @@ void MyApp::startPendingAnimationAutoTest() {
         seq.name = "Spring Stadium Flyby";
         seq.durationSeconds = 16.0;
         seq.transition.type = SequenceTransition::Type::Cut;
-        // Every animation exports with the bottom-left green-keyed branding
+        // Every animation exports with the bottom-left transparent WebM branding
         // banner; authored sky/atmosphere clouds remain from the scene recipe.
         seq.overlayLayers = OverlayLayer::brandingDefaults();
         const uint32_t stadiumW = static_cast<uint32_t>(

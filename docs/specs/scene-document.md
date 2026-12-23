@@ -608,7 +608,7 @@ described above; its companion project is built by `MadeiraCinematicProject`
 and selected with `VULKAN_ANIMATION_AUTOTEST=madeira_river` (aliases
 `madeira-river`, `madeira_cinematic`, `madeira-cinematic`). The wall-destruction
 scenes and all other sequences use `OverlayLayer::brandingDefaults()` (single
-looping green-keyed 480 px `branding-banner` video at the bottom-left); only
+looping transparent VP9-alpha 480 px `branding-banner` video at the bottom-left); only
 the dedicated analytic-validation stills projects deliberately clear overlays. `wall-destruction.vkscene` hosts the original 4 s
 Voronoi SDF wall film (120 frames); `real-brick-wall-destruction.vkscene`
 hosts the independent 12 s individual-brick masonry film (310 bricks, 360

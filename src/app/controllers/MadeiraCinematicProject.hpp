@@ -16,8 +16,8 @@ class SceneDocument;
 // Janela valley (UTM 28N -> scene metres, +X east, +Z south) and descends
 // along the river through the OSM laurisilva before finishing low in the
 // forested valley. It references assets/scenes/madeira-river-cinematic.vkscene,
-// copies its scene recipe, keeps every sequence's bottom-left green-keyed
-// 480 px branding banner, disables audio and uses Custom quality settings with
+// copies its scene recipe, keeps every sequence's bottom-left transparent
+// WebM 480 px branding banner, disables audio and uses Custom quality settings with
 // -1 overrides so the caller's Maximum graphics preset is preserved.
 //
 // The builder depends only on CPU document/animation types so it can be

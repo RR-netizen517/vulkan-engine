@@ -162,8 +162,9 @@ tile), following the engine-wide real-world convention of one texture cycle per
 metre and yielding $1/(1.0\times6)\approx0.167\,$m real-size paving bricks
 instead of the 0.01 default that stretched one brick cell across $\sim$16.7\,m.
 Both sequences use the default branding overlay
-(\code{OverlayLayer::brandingDefaults()}: bottom-left green-keyed
-\fpath{assets/branding/developed-by-banner.mp4}, 480\,px high with proportional
+(\code{OverlayLayer::brandingDefaults()}: bottom-left transparent VP9-alpha
+WebM \code{branding-banner}, \fpath{assets/branding/developed-by-banner.webm},
+\code{chromaKey=false}, 480\,px high with proportional
 width) and export their branded renders to new
 \fpath{output/animations/brick_wall_destruction_banner.mp4} and
 \fpath{output/animations/real_brick_wall_destruction_banner.mp4} files while
@@ -547,7 +548,7 @@ sign with glyph \code{1}, image sequence 370.2\,s),
 (1920$\times$1080, 120 frames, 4.0\,s, 23.9\,MB, sequence 171.6\,s) and
 \fpath{output/animations/real_brick_wall_destruction_banner.mp4}
 (1920$\times$1080, 360 frames, 12.0\,s, 198.1\,MB, sequence 571.8\,s). All
-three include the bottom-left 480\,px green-keyed branding banner, passed the
+three include the bottom-left 480\,px transparent VP9-alpha WebM branding banner, passed the
 script's \code{ffprobe} codec/resolution/frame-count/duration checks and have
 validation-clean render logs under \fpath{logs/brick-text-cinematic/render/},
 \fpath{logs/brick-destruction/voronoi-banner/render/} and
