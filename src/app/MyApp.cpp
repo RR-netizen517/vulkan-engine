@@ -6980,11 +6980,11 @@ void MyApp::startPendingAnimationAutoTest() {
         project = AnimationProject{};
         project.name = "Football Stadium \xE2\x80\x94 Spring Flyby";
         project.description =
-            "Deterministic 8 s spring daylight SDF stadium cinematic: approach "
+            "Deterministic 16 s spring daylight SDF stadium cinematic: approach "
             "the +Z main entrance, glide through the x=0 tunnel (z 85->40) "
             "into the bowl, settle at pitch centre and look around a full 360 "
             "degrees at the stands, then fly up and back over the open roof to "
-            "an aerial view while keeping the stadium centre framed (240 frames "
+            "an aerial view while keeping the stadium centre framed (480 frames "
             "at 30 FPS, 1920x1080 H.264).";
         AnimationSceneRecipe& recipe = project.sceneRecipe;
         recipe.sceneType = "football-stadium";
@@ -7054,11 +7054,11 @@ void MyApp::startPendingAnimationAutoTest() {
         project.setSceneReference(SettingsDocument::loadActive().documentPath(SettingsDocumentKind::Scene, "football-stadium.vkscene"),
                                   "Football Stadium", 0, "football-stadium");
         project.setFrameRate(30.0);
-        project.durationSeconds = 8.0;
+        project.durationSeconds = 16.0;
         project.ensureDefaultSequence();
         AnimationSequence& seq = project.sequences[0];
         seq.name = "Spring Stadium Flyby";
-        seq.durationSeconds = 8.0;
+        seq.durationSeconds = 16.0;
         seq.transition.type = SequenceTransition::Type::Cut;
         // Every animation exports with the bottom-left green-keyed branding
         // banner; authored sky/atmosphere clouds remain from the scene recipe.
@@ -7275,6 +7275,14 @@ void MyApp::startPendingAnimationAutoTest() {
             project.simulation.snow = simSnow;
         }
 
+        // Double the authored 8 s timeline to a 16 s film: every camera
+        // and environment key is scaled uniformly so motion timing,
+        // Catmull-Rom segments and constant tracks all end at 16 s.
+        for (AnimationTrack& track : seq.tracks) {
+            for (AnimationKeyframe& key : track.keyframes)
+                key.timeSeconds *= 2.0;
+            track.sortKeyframes();
+        }
         project.activeSequenceIndex = 0;
         animationStudio_->configureClockForActiveSequence();
         animationStudio_->clock().setFrame(0);
@@ -7308,7 +7316,7 @@ void MyApp::startPendingAnimationAutoTest() {
         project = AnimationProject{};
         project.name = "Football Stadium \xE2\x80\x94 Night Flyby";
         project.description =
-            "Deterministic 8 s night SDF stadium flyby: moonlit sky establishing "
+            "Deterministic 16 s night SDF stadium flyby: moonlit sky establishing "
             "shot, open main entrance pass, interior corridor into the bowl, "
             "seat/field orbit and exit through the open entrance (240 frames at "
             "30 FPS, 1920x1080 H.264).";
@@ -7469,11 +7477,11 @@ void MyApp::startPendingAnimationAutoTest() {
                 SettingsDocumentKind::Scene, "football-stadium.vkscene"),
             "Football Stadium", 0, "football-stadium");
         project.setFrameRate(30.0);
-        project.durationSeconds = 8.0;
+        project.durationSeconds = 16.0;
         project.ensureDefaultSequence();
         AnimationSequence& seq = project.sequences[0];
         seq.name = "Night Stadium Flyby";
-        seq.durationSeconds = 8.0;
+        seq.durationSeconds = 16.0;
         seq.transition.type = SequenceTransition::Type::Cut;
         seq.overlayLayers = OverlayLayer::brandingDefaults();
         const uint32_t nightW = static_cast<uint32_t>(
@@ -7617,6 +7625,14 @@ void MyApp::startPendingAnimationAutoTest() {
             animationJsonSetMember(simSnow, "enabled", jsonBool(false));
             animationJsonSetMember(simSnow, "amount", jsonNumber(0.0));
             project.simulation.snow = simSnow;
+        }
+        // Double the authored 8 s timeline to a 16 s film: every camera
+        // and environment key is scaled uniformly so motion timing,
+        // Catmull-Rom segments and constant tracks all end at 16 s.
+        for (AnimationTrack& track : seq.tracks) {
+            for (AnimationKeyframe& key : track.keyframes)
+                key.timeSeconds *= 2.0;
+            track.sortKeyframes();
         }
         project.activeSequenceIndex = 0;
         animationStudio_->configureClockForActiveSequence();

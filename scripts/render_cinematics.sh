@@ -13,8 +13,8 @@
 #   main                     4 s  1280x720  main_grass_forest_4s_banner.mp4
 #   human_walk               4 s  1280x720  human_walk_4s_banner.mp4
 #   human_walk_in_place      4 s  1280x720  human_walk_in_place_4s_banner.mp4
-#   football_stadium_spring  8 s 1920x1080  football_stadium_spring_flyby_banner.mp4
-#   football_stadium_night   8 s 1920x1080  football_stadium_night_flyby_banner.mp4
+#   football_stadium_spring  16 s 1920x1080  football_stadium_spring_flyby_banner.mp4
+#   football_stadium_night   16 s 1920x1080  football_stadium_night_flyby_banner.mp4
 #   wall_destruction         4 s 1920x1080  brick_wall_destruction_banner.mp4
 #   real_brick_wall         12 s 1920x1080  real_brick_wall_destruction_banner.mp4
 #   madeira_river            8 s 1920x1080  madeira_river_cinematic_banner.mp4
@@ -184,10 +184,10 @@ for target in "$@"; do
             render_one human_walk_in_place human-anatomy/walk-in-place-banner human_walk_in_place_4s_banner.mp4 human_walk_in_place_4s.vkanim 1280 720 120 4
             ;;
         football_stadium_spring)
-            render_one football_stadium football-stadium/spring-banner football_stadium_spring_flyby_banner.mp4 football_stadium_spring_flyby.vkanim 1920 1080 240 8
+            render_one football_stadium football-stadium/spring-banner football_stadium_spring_flyby_banner.mp4 football_stadium_spring_flyby.vkanim 1920 1080 480 16
             ;;
         football_stadium_night)
-            render_one football_stadium_night football-stadium/night-banner football_stadium_night_flyby_banner.mp4 football_stadium_night_flyby.vkanim 1920 1080 240 8
+            render_one football_stadium_night football-stadium/night-banner football_stadium_night_flyby_banner.mp4 football_stadium_night_flyby.vkanim 1920 1080 480 16
             ;;
         wall_destruction)
             render_one wall_destruction brick-destruction/voronoi-banner brick_wall_destruction_banner.mp4 brick_wall_destruction.vkanim 1920 1080 120 4
