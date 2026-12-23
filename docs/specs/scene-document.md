@@ -456,7 +456,7 @@ the painted SDF turf (raised line SDF boxes removed; white markings come from
 `sceneConfiguration.pitchGrass`), two-tier rounded bowl, facade, acrylic-plated
 cantilever roof (base 99 procedural panel profile with `surfaceOpacity = 0.66`
 and panel seam/bump relief), concrete supports/ribs/columns, under-roof lamps,
-aisle stairs and exterior paving; the entrances model carves the open main entrance
+full-width aisle stair flights (paving tread/riser blocks with yellow nosings in every empty seat stripe, all four sides, lower and upper tiers) and exterior paving; the entrances model carves the open main entrance
 corridor (blocking doors removed) plus six ground-level perimeter
 seat-access entrances, three upper-tier stair-top portals, two secondary
 interior wing tunnels, exit tunnels, interior staircases and concrete portal
