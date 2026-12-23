@@ -672,6 +672,21 @@ profile/pose state.
 \end{itemize}
 Both scripts compile with zero warnings under \code{-Wall -Wextra}.
 
+\paragraph{Maximum-quality walk exports (23 December 2026).} The integrated
+autotest rendered both 4\,s walk sequences in Maximum graphics quality with
+the 480\,px bottom-left green-keyed branding banner:
+\fpath{output/animations/human_walk_4s_banner.mp4} (1280$\times$720 H.264,
+30/1\,FPS, 120 frames, 4.0\,s, 2.9\,MB, image sequence 87.7\,s) and
+\fpath{output/animations/human_walk_in_place_4s_banner.mp4} (1280$\times$720,
+120 frames, 4.0\,s, 2.9\,MB, sequence 87.5\,s). Both logs contain no
+validation errors/VUIDs/device loss or failed frames; the updated
+\fpath{assets/animations/} projects carry the banner overlay and are mirrored
+to \fpath{output/animations/}, while the earlier clean
+\fpath{human_walk_4s.mp4} stays untouched. The same integration wired the
+multi-view anatomy validation stills project (eleven 1280$\times$720 PNG
+frames and manifest under \fpath{logs/human-anatomy/validation/}) and the
+branding overlay in every sequence/preset.
+
 \paragraph{Remaining approximations and integration notes.} The anatomy is a
 procedural parametric approximation, not a sourced anthropometric/cadaveric
 dataset or finite-element/soft-tissue physics simulation: muscle contraction
@@ -680,10 +695,10 @@ volume retention), tendons/fascia use kinematic trajectories, wrinkles/pores
 are deterministic procedural masks/shading detail, and facial expressions are
 muscle-group-weighted parameter deformation. The dynamic SDF loop remains
 linear across visible bodies (mode filtering keeps complete mode small; crowd
-scaling needs a future BVH/LOD path). Final scene/autotest/MP4 wiring for new
-validation camera views and extended gait channels belongs to the main
-integration pass; this report and the CPU tests document the anatomy
-subsystem itself. The LaTeX report was compiled with pdflatex and intermediates
+scaling needs a future BVH/LOD path). The validation scene, extended gait
+channels, 4\,s walk projects and branded MP4 exports are wired in the
+integration pass and were rendered validation-clean in Maximum graphics
+quality; this report and the CPU tests document the anatomy subsystem itself. The LaTeX report was compiled with pdflatex and intermediates
 under \fpath{logs/human-anatomy/report/}.
 
 \end{document}

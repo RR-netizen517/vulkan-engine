@@ -920,6 +920,21 @@ Local coordinates & any rock/masonry recipe & set Local space, frequency 2,
   \texttt{logs/procedural-materials/validation/}.
 \end{enumerate}
 
+\paragraph{Maximum banner renders on the reference RADV host.} Using the
+documented \texttt{VULKAN\_DISABLE\_PROCEDURAL\_SHADING=1} compatibility
+switch (procedural geometry trace/displacement active, flat shading module
+bound with the baked texture fallback), the integrated Maximum-quality
+autotest rendered \fpath{output/animations/procedural_biomes_banner.mp4} and
+\fpath{output/animations/matrix_sphere_banner.mp4} at 1280$\times$720 H.264,
+30/1\,FPS, 120 frames, 4.0\,s (6.0\,MB each; image sequences 102.9\,s and
+69.5\,s). Both logs report \texttt{trace=procedural shade=flat}, zero
+validation errors/VUIDs/device loss and no failed frames; the corresponding
+\fpath{assets/animations/} projects were updated with the 480\,px branding
+banner and the old clean MP4s remain untouched. This confirms the procedural
+trace/geometry path renders cleanly on the hardware, while the full
+procedural solid-shading pipeline visual pass remains blocked by the RADV
+compiler crash described above.
+
 \subsection{Remaining limitations}
 
 \begin{itemize}[nosep]

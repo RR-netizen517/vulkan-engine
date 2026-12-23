@@ -139,6 +139,9 @@ bool MusicWidget::musicReactiveActive() const {
 }
 
 bool MusicWidget::initAudio() {
+    if (std::getenv("VULKAN_NO_AUDIO") != nullptr) {
+        return false;
+    }
     if (audioInitialized) {
         return true;
     }

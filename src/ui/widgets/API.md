@@ -74,7 +74,7 @@ Abstract UI-to-controller interface: project/clock/registry access, playback/pre
 
 ## MusicWidget::playOneShot
 
-`bool playOneShot(const std::string& path, float volume, float pitch = 1.0f)` — fire-and-forget one-shot on the existing miniaudio engine for distance-delayed thunder; safe/no-op when audio is unavailable.
+`bool playOneShot(const std::string& path, float volume, float pitch = 1.0f)` — fire-and-forget one-shot on the existing miniaudio engine for distance-delayed thunder; safe/no-op when audio is unavailable. `MusicWidget::initAudio()` also returns false without touching miniaudio when `VULKAN_NO_AUDIO` is set, for headless offline renders and audio-free hosts.
 
 ## Tree Widget authored tree assets
 

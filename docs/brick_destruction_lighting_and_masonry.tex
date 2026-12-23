@@ -538,6 +538,27 @@ wall time. The dynamic upload is bounded and compact: 192\,B per brick/debris
 record, one mortar record, 855 static bonds remain CPU-only, and only
 detached-brick carve spheres enter the plane buffer.
 
+\paragraph{Final branded exports (23 December 2026).} The final
+Maximum-quality render pass exported three new branded films while preserving
+the existing clean MP4s: \fpath{output/animations/brick_text_v051_banner.mp4}
+(1280$\times$720 H.264, 30/1\,FPS, 120 frames, 4.0\,s, 14.3\,MB, v0.5.1
+sign with glyph \code{1}, image sequence 370.2\,s),
+\fpath{output/animations/brick_wall_destruction_banner.mp4}
+(1920$\times$1080, 120 frames, 4.0\,s, 23.9\,MB, sequence 171.6\,s) and
+\fpath{output/animations/real_brick_wall_destruction_banner.mp4}
+(1920$\times$1080, 360 frames, 12.0\,s, 198.1\,MB, sequence 571.8\,s). All
+three include the bottom-left 480\,px green-keyed branding banner, passed the
+script's \code{ffprobe} codec/resolution/frame-count/duration checks and have
+validation-clean render logs under \fpath{logs/brick-text-cinematic/render/},
+\fpath{logs/brick-destruction/voronoi-banner/render/} and
+\fpath{logs/brick-destruction/real-banner/render/}; the previous v0.5.0
+sign project/video remain in \fpath{assets/animations/} and
+\fpath{output/animations/}. The wall/masonry scenes render on the validated
+flat octree shading path by design (procedural brush floor through the
+generated texture cache) and use \code{VULKAN_DISABLE_PROCEDURAL_SHADING=1}
+on the reference RADV host where the separate live procedural solid-shading
+pipeline crashes the driver compiler.
+
 \section{Known limitations}
 
 \begin{itemize}

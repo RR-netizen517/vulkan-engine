@@ -787,7 +787,11 @@ Autotest modes save projects to \fpath{assets/animations/} by default
 \code{madeira_river} and \code{all} (no arguments still selects the four
 original 4 s targets), verifying resolution/frames/duration/codec with
 \code{ffprobe} and writing new \code{*_banner.mp4} files while preserving the
-old clean MP4s; no GPU render results are claimed until the script is run.
+old clean MP4s. The 23 December 2026 Maximum-quality run completed all eleven
+targets with validation-clean logs and exact H.264/30\,FPS frame counts; the
+four 4\,s 1280$\times$720 banner films and the remaining 1920$\times$1080
+stadium, destruction and Madeira river films are in
+\fpath{output/animations/*_banner.mp4}, with the old clean MP4s preserved.
 Offline renders validate
 the project and assets, reconstruct the recipe, log and fixed-step simulation
 at exact frame timestamps, and report frame plus command/simulation failure

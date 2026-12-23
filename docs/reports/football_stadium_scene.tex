@@ -713,4 +713,51 @@ tessellation-driven sky holes are gone).
   \fpath{output/animations/football_stadium_spring_flyby.mp4}.
 \end{itemize}
 
+\section{Update: 23 December 2026 --- eight-second banner flybys and SDF pitch turf}
+\label{sec:update-dec23}
+
+The sections above are the 21 December snapshot and are superseded for
+delivery state by this update. The stadium document now enables the dedicated
+\code{pitchGrass} SDF primitive: a 105$\times$68\,m real-scale mown turf
+patch (48 blades per 0.125\,m cell, 3{,}072 blades/m$^2$, surface-bound
+marking mask) rendered by \code{SdfPitchGrass.glsl} with analytic football
+lines, mowing stripes and individual curved SDF blades. The Maximum spring
+render log records \code{pitchPatches=1 containers=29} (plus 1{,}280 generic
+grass patches scene-wide) and the extracted frames show the individual turf
+blades and painted centre-circle/halfway markings.
+
+Both sequences are now 8\,s / 30\,FPS / 240 frames at 1920$\times$1080 with
+the default 480\,px bottom-left green-keyed branding banner: the spring flyby
+approaches the +Z main entrance, passes through the tunnel into the bowl,
+holds at pitch centre while the camera target orbits 360$^\circ$, then climbs
+out through the open roof to an aerial view with the stadium framed; the night
+flyby is a moonlit approach through the main portal and under-roof orbit with
+warm lamp/seat pitch lighting. The final Maximum-quality banner renders
+completed validation-clean (no validation errors/VUIDs/device loss, exact
+frames/duration, H.264):
+
+\begin{center}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Output & Frames / duration & Size & Image sequence \\
+\midrule
+\fpath{output/animations/football_stadium_spring_flyby_banner.mp4} & 240 / 8.0\,s & 87.0\,MB & 1320.8\,s \\
+\fpath{output/animations/football_stadium_night_flyby_banner.mp4} & 240 / 8.0\,s & 59.6\,MB & 1130.0\,s \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Inspection frames at frames 0/60/100/130/160/200/239 (spring) and
+0/90/120/150/180/220 (night) were extracted with \code{ffmpeg} under
+\fpath{logs/stadium-pitch/gpu/banner_frames/} with contact sheets
+\fpath{logs/stadium-pitch/gpu/spring_contact.jpg} and
+\fpath{logs/stadium-pitch/gpu/night_contact.jpg}. Render logs live under
+\fpath{logs/football-stadium/spring-banner/render/run.log} and
+\fpath{logs/football-stadium/night-banner/render/run.log}; the earlier clean
+\fpath{output/animations/football_stadium_spring_flyby.mp4} and
+\fpath{output/animations/football_stadium_night_flyby.mp4} remain preserved.
+The updated projects in \fpath{assets/animations/} and
+\fpath{output/animations/} carry the banner overlay and 8\,s tracks.
+
 \end{document}
