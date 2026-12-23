@@ -806,7 +806,9 @@ billboard. A layer with Render on and Impostor off keeps the real SDF at all
 distances; Render off and Impostor on pushes a near-zero cull distance so the
 billboard covers the near range while the hidden-root mask hides the real
 root; both on use the automatic split with reveal at 110\% of the impostor
-distance and hide at 130\% hysteresis. The root stays in the raymarch table
+distance and hide at 200\% hysteresis (the wider band prevents sparse
+foreground/forest layers toggling SDF/billboard mid-shot as the nearest
+instance distance fluctuates along a moving camera path). The root stays in the raymarch table
 even while hidden; switching representations only changes the visibility bit,
 the impostor instance cull and the visible leaf-card prefix, never requiring a
 table rebuild or re-upload. For Lisbon/Madeira the nine forest roots form the

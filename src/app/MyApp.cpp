@@ -1109,7 +1109,7 @@ void MyApp::updateTreeRealLayer() {
                 std::cout << "[MyApp] real geometry shown (layer " << layer->id()
                           << " '" << layer->name() << "', grove distance "
                           << groveDistance << " m)\n";
-            } else if (realVisible && groveDistance > handoff * 1.30f) {
+            } else if (realVisible && groveDistance > handoff * 2.00f) {
                 realVisible = false;
                 std::cout << "[MyApp] real geometry hidden (layer " << layer->id()
                           << " '" << layer->name() << "', grove distance "

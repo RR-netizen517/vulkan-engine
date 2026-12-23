@@ -91,6 +91,10 @@ public:
 
     // Sky UBO (binding 6) accessor — consumed by SceneRenderer for RT scene views.
     Buffer getSkyUniformBuffer() const;
+    Buffer getSkyUniformBufferForFrame(uint32_t frame) const;
+    void writeSkyDescriptorSetForFrame(VulkanApp* app,
+                                       VkDescriptorSet descriptorSet,
+                                       uint32_t frame);
 
     // Real all-sky photo bound at set-0 binding 29 (see CelestialSphere.glsl).
     // Null when the texture could not be loaded; the shader then falls back to

@@ -2,6 +2,7 @@
 
 #include "src/render/gpu/core/VulkanApp.hpp"
 #include "src/world/weather/MoonRuntime.hpp"
+#include <array>
 #include <vector>
 #include <memory>
 
@@ -80,15 +81,24 @@ public:
     // Update sky UBO contents from SkySettings (call per-frame if UI may change)
     void update(VulkanApp* app);
 
-    // Access the sky uniform buffer for binding to descriptor sets
-    Buffer getBuffer() const { return skyBuffer; }
+    // Access the sky uniform buffer for binding to descriptor sets. The sky
+    // UBO is triple-buffered per frame slot so offline rendering can have
+    // multiple frames in flight without the CPU overwriting the clock /
+    // atmosphere / cloud state a previous frame's GPU work is still reading.
+    Buffer getBuffer() const { return skyBuffers[activeSkyBuffer_]; }
+    Buffer getBufferForFrame(uint32_t frame) const {
+        return skyBuffers[frame % skyBuffers.size()];
+    }
+    void writeDescriptorSetForFrame(VulkanApp* app, VkDescriptorSet descriptorSet,
+                                    uint32_t frame);
 
     // Destroy GPU resources
     void cleanup();
 
 private:
     void fillSkyUniform(struct SkyUniform& out) const;
-    Buffer skyBuffer{};
+    std::array<Buffer, 3> skyBuffers{};
+    uint32_t activeSkyBuffer_ = 0;
     VkDeviceSize skyBufferSize = 0;
     SkySettings* skySettings = nullptr;
     CloudSettings* cloudSettings = nullptr;

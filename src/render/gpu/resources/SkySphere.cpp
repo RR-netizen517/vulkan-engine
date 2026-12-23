@@ -25,46 +25,35 @@ void SkySphere::init(VulkanApp* app, SkySettings& settings,
                      VkDescriptorSet descriptorSet) {
     skySettings = &settings;
     VkDeviceSize sbSize = sizeof(SkyUniform);
-
-    // Defer actual destruction to VulkanResourceManager; clear local handles
-    if (skyBuffer.buffer != VK_NULL_HANDLE) {
-        skyBuffer.buffer = VK_NULL_HANDLE;
+    const bool hadBuffers = skyBuffers[0].buffer != VK_NULL_HANDLE;
+    if (!hadBuffers) {
+        // Descriptor-buffer sources need a device address for vkGetDescriptorEXT.
+        VkBufferUsageFlags skyUsage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (app->useDescriptorBuffer())
+            skyUsage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        for (Buffer& buffer : skyBuffers) {
+            buffer = app->createBuffer(
+                sbSize, skyUsage,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        skyBufferSize = sbSize;
     }
-    if (skyBuffer.memory != VK_NULL_HANDLE) {
-        skyBuffer.memory = VK_NULL_HANDLE;
-    }
-    // Descriptor-buffer sources need a device address for vkGetDescriptorEXT.
-    VkBufferUsageFlags skyUsage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-    if (app->useDescriptorBuffer())
-        skyUsage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    skyBuffer = app->createBuffer(sbSize, skyUsage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    skyBufferSize = sbSize;
-
-    // upload initial data
-    SkyUniform data{};
-    fillSkyUniform(data);
-    if (app) {
+    if (app && skyBuffers[0].buffer != VK_NULL_HANDLE &&
+        skyBuffers[0].mappedData != nullptr) {
+        SkyUniform data{};
+        fillSkyUniform(data);
         const float w = static_cast<float>(std::max(app->getWidth(), 1));
         const float h = static_cast<float>(std::max(app->getHeight(), 1));
         data.invScreenSize = glm::vec2(1.0f / w, 1.0f / h);
         data.auroraFrame = static_cast<float>(app->getCurrentFrame() % 3u);
+        for (Buffer& buffer : skyBuffers) {
+            if (buffer.mappedData)
+                memcpy(buffer.mappedData, &data, static_cast<size_t>(sbSize));
+        }
     }
-    memcpy(skyBuffer.mappedData, &data, static_cast<size_t>(sbSize));
-
-    // bind into descriptor sets (binding 6)
-    VkDescriptorBufferInfo skyBufInfo{ skyBuffer.buffer, 0, sbSize };
-    VkWriteDescriptorSet skyWrite{};
-    skyWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    skyWrite.dstBinding = 6;
-    skyWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    skyWrite.descriptorCount = 1;
-    skyWrite.pBufferInfo = &skyBufInfo;
-
-    if (descriptorSet != VK_NULL_HANDLE) {
-        skyWrite.dstSet = descriptorSet;
-        app->updateDescriptorSet({ skyWrite });
-    }
-
+    if (descriptorSet != VK_NULL_HANDLE)
+        writeDescriptorSet(app, descriptorSet);
 }
 
 void SkySphere::fillSkyUniform(SkyUniform& out) const {
@@ -467,21 +456,34 @@ void SkySphere::fillSkyUniform(SkyUniform& out) const {
 }
 
 void SkySphere::update(VulkanApp* app) {
-    if (skyBuffer.buffer == VK_NULL_HANDLE) return;
+    const uint32_t slot = app
+        ? static_cast<uint32_t>(app->getCurrentFrame() % skyBuffers.size())
+        : 0u;
+    activeSkyBuffer_ = slot;
+    Buffer& buffer = skyBuffers[slot];
+    if (buffer.buffer == VK_NULL_HANDLE || buffer.mappedData == nullptr) return;
     SkyUniform skyData;
     fillSkyUniform(skyData);
     if (app) {
         const float w = static_cast<float>(std::max(app->getWidth(), 1));
         const float h = static_cast<float>(std::max(app->getHeight(), 1));
         skyData.invScreenSize = glm::vec2(1.0f / w, 1.0f / h);
-        skyData.auroraFrame = static_cast<float>(app->getCurrentFrame() % 3u);
+        skyData.auroraFrame = static_cast<float>(slot);
     }
-    memcpy(skyBuffer.mappedData, &skyData, static_cast<size_t>(skyBufferSize));
+    memcpy(buffer.mappedData, &skyData, static_cast<size_t>(skyBufferSize));
 }
 
 void SkySphere::writeDescriptorSet(VulkanApp* app, VkDescriptorSet descriptorSet) {
-    if (skyBuffer.buffer == VK_NULL_HANDLE || descriptorSet == VK_NULL_HANDLE) return;
-    VkDescriptorBufferInfo skyBufInfo{ skyBuffer.buffer, 0, skyBufferSize };
+    writeDescriptorSetForFrame(app, descriptorSet, activeSkyBuffer_);
+}
+
+void SkySphere::writeDescriptorSetForFrame(VulkanApp* app,
+                                           VkDescriptorSet descriptorSet,
+                                           uint32_t frame) {
+    if (!app || descriptorSet == VK_NULL_HANDLE) return;
+    const Buffer& buffer = skyBuffers[frame % skyBuffers.size()];
+    if (buffer.buffer == VK_NULL_HANDLE) return;
+    VkDescriptorBufferInfo skyBufInfo{ buffer.buffer, 0, skyBufferSize };
     VkWriteDescriptorSet skyWrite{};
     skyWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     skyWrite.dstSet = descriptorSet;
@@ -493,7 +495,10 @@ void SkySphere::writeDescriptorSet(VulkanApp* app, VkDescriptorSet descriptorSet
 }
 
 void SkySphere::cleanup() {
-    // Clear local handles; VulkanResourceManager will perform destruction
-    skyBuffer.buffer = VK_NULL_HANDLE;
-    skyBuffer.memory = VK_NULL_HANDLE;
+    // Clear local handles. VulkanResourceManager will perform destruction.
+    for (Buffer& buffer : skyBuffers) {
+        buffer.buffer = VK_NULL_HANDLE;
+        buffer.memory = VK_NULL_HANDLE;
+    }
+    activeSkyBuffer_ = 0;
 }

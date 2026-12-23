@@ -24,7 +24,7 @@ struct RiverSurfaceConfig {
     // scales this by flowSpeedScale() in both the CPU helper and the shader.
     float flowSpeed = kDefaultFlowSpeed;
     // Deep water body tint (linear RGB) composited over the terrain texture.
-    glm::vec3 waterColor{0.045f, 0.095f, 0.115f};
+    glm::vec3 waterColor{0.055f, 0.22f, 0.38f};
     // Whitewater/foam strength and bank wet darkening/sheen strength.
     float foam = kDefaultFoam;
     float wetness = kDefaultWetness;
@@ -33,7 +33,7 @@ struct RiverSurfaceConfig {
 
     // Constants shared with RiverSurface.glsl and RiverPaintBrush.
     static constexpr float kDefaultWidth = 48.0f;
-    static constexpr float kDefaultFlowSpeed = 2.4f;
+    static constexpr float kDefaultFlowSpeed = 6.0f;
     static constexpr float kDefaultFoam = 1.0f;
     static constexpr float kDefaultWetness = 1.0f;
     static constexpr float kDefaultTile = 8.0f;

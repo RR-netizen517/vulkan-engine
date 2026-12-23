@@ -960,6 +960,18 @@ void SceneRenderer::finishInit(VulkanApp* app, TextureArrayManager* textureArray
             vkUpdateDescriptorSets(app->getDevice(), 0, nullptr,
                                    static_cast<uint32_t>(copies.size()), copies.data());
         }
+        // Binding 6 (Sky UBO) is triple-buffered: override the static copy in
+        // each per-frame descriptor set with that frame's sky buffer so a
+        // queued offline frame never reads the next frame's clock/weather.
+        if (skyRenderer) {
+            for (size_t fi = 0; fi < mainUniformBuffers.size(); ++fi) {
+                VkDescriptorSet dstSet =
+                    app->getMainDescriptorSetForFrame(static_cast<uint32_t>(fi));
+                if (dstSet != VK_NULL_HANDLE)
+                    skyRenderer->writeSkyDescriptorSetForFrame(
+                        app, dstSet, static_cast<uint32_t>(fi));
+            }
+        }
         for (size_t fi = 0; fi < mainUniformBuffers.size(); ++fi) {
             VkDescriptorSet dstSet = app->getMainDescriptorSetForFrame(static_cast<uint32_t>(fi));
             if (dstSet == VK_NULL_HANDLE) continue;
@@ -1185,8 +1197,6 @@ void SceneRenderer::writeStaticDescriptorsToBuffers(VulkanApp* app, TextureArray
     if (!app->fpGetDescriptorEXT) return;
     const auto& props = app->descriptorBufferProps;
 
-    Buffer skyUBO{};
-    if (skyRenderer) skyUBO = skyRenderer->getSkyUniformBuffer();
     uint32_t failures = 0;
     for (size_t fi = 0; fi < descBuffers_.buffers.size(); ++fi) {
         Buffer& dst = descBuffers_.buffers[fi];
@@ -1253,9 +1263,14 @@ void SceneRenderer::writeStaticDescriptorsToBuffers(VulkanApp* app, TextureArray
             wBuf(5, ssboSize, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, materialsBuffer.buffer, materialsSize);
         if (waterParamsBufferSize_ > 0)
             wBuf(7, ssboSize, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, waterParamsBuffer_.buffer, waterParamsBufferSize_);
-        // Binding 6: sky UBO. (Bindings 10 and 11 are absent: retired water
-        // render UBO and legacy cubemap.)
-        wBuf(6, uboSize, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, skyUBO.buffer, sizeof(SkyUniform));
+        // Binding 6: per-frame sky UBO. (Bindings 10 and 11 are absent:
+        // retired water render UBO and legacy cubemap.)
+        if (skyRenderer) {
+            const Buffer skyUBO = skyRenderer->getSkyUniformBufferForFrame(
+                static_cast<uint32_t>(fi));
+            wBuf(6, uboSize, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, skyUBO.buffer,
+                 sizeof(SkyUniform));
+        }
         // Binding 27: shared wind-field UBO (packed by VegetationRenderer;
         // contents stream via memcpy — the mirror only carries the address).
         if (vegetationRenderer) {

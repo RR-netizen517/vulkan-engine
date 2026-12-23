@@ -172,8 +172,8 @@ one `<scene-type>.vkscene` file per built-in scene (thirty-two files: `empty`,
 - `sceneConfiguration.riverPaint` is an optional object configuring painted
   OSM rivers on Lisbon and Madeira: `enabled` (default true), `width` (minimum
   corridor width in metres, default 48; wider OSM `width` tags win), `flowSpeed`
-  (default 2.4 m/s base, slope-scaled), `waterColor` (default
-  `[0.045, 0.095, 0.115]`), `foam`, `wetness` and `tile` (paint lattice in
+  (default 6.0 m/s base, slope-scaled), `waterColor` (default
+  `[0.055, 0.22, 0.38]`), `foam`, `wetness` and `tile` (paint lattice in
   metres, default 8). Rivers longer than 500 m are resampled every 10 m and
   painted into the opaque terrain with `PaintSignedDistanceOperation` and the
   `RiverPaintBrush` HSV marker `(-720, 4, 4)`, preserving the underlying

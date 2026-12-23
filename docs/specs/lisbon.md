@@ -129,7 +129,7 @@ the Atlantic stay on the sea slab) and union-fills them into a 100 m
   seams, geometry carving or water-pass river slab is involved.
 - `sceneConfiguration.riverPaint` in `lisbon.vkscene` configures
   `{enabled, width, flowSpeed, waterColor, foam, wetness, tile}` (defaults
-  `true, 48, 2.4, [0.045,0.095,0.115], 1, 1, 8`). `VULKAN_NO_INLAND_WATER`
+  `true, 48, 6.0, [0.055,0.22,0.38], 1, 1, 8`). `VULKAN_NO_INLAND_WATER`
   (non-zero first character) skips both lake stamping and river painting for
   load-time A/B runs; `sceneConfiguration.riverPaint.enabled=false` skips only
   river painting.

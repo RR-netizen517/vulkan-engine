@@ -68,7 +68,7 @@ Packs and uploads the 1104-byte `SkyUniform` buffer (sky gradient, clouds incl. 
 - `void setCloudTime(float t)`; `void setCloudWindDrift(const glm::vec2& d)`; `void setDustWindDrift(const glm::vec2& d)` (host-integrated shared-wind drift in world metres, packed into `dustWind`); `void setCloudsEnabled(bool e)`; `void setRaycastPixelSize(int px)` (clamped to `[1, 8]`); `void setStarMapAvailable(bool available)`.
 - `void writeDescriptorSet(VulkanApp* app, VkDescriptorSet descriptorSet)` — writes the buffer at binding 6 of another set.
 - `void update(VulkanApp* app)` — repacks the UBO from the attached settings and refreshes `invScreenSize`/`auroraFrame` (frame `% 3`); no-op before `init()`.
-- `Buffer getBuffer() const`; `void cleanup()`.
+- `Buffer getBuffer() const` (current frame slot; the SkyUniform buffer is triple-buffered per frame slot with `getBufferForFrame(frame)` and `writeDescriptorSetForFrame(...)`); `void cleanup()`.
 
 ### `StagingRingBuffer` (`StagingRingBuffer.hpp`)
 

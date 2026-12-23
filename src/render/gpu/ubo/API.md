@@ -295,3 +295,5 @@ unchanged.
 ### `MatrixLensFlareUniform` (80 B)
 
 `sphereCenterRadius` @0, `emissionColorIntensity` @16, `flareShape0` @32 (threshold, halo radius, streak intensity, streak length), `flareShape1` @48 (ghost intensity, ghost count, chromatic strength, starburst intensity), `flareFlags` @64 (enabled, occlusion strength, matrix active, reserved).
+
+`SkyUniform` is triple-buffered per frame slot by `SkySphere` (`skyBuffers[3]`) so offline frames in flight never read a later frame's `windTime`/`cloudTime`/atmosphere/moon state; binding 6 in each main descriptor set and descriptor-buffer slot points at that frame's buffer.

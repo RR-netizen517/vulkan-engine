@@ -37,8 +37,8 @@ const float RIVER_SURFACE_MARKER_HUE = -720.0;
 const float RIVER_SURFACE_MARKER_HUE_SPAN = 720.0;
 const vec3 RIVER_SURFACE_HSV_MARKER = vec3(-720.0, 4.0, 4.0);
 const float RIVER_SURFACE_HSV_VALID_MAX = 1.0;
-const vec3 RIVER_SURFACE_DEFAULT_WATER_COLOR = vec3(0.045, 0.095, 0.115);
-const float RIVER_SURFACE_DEFAULT_FLOW_SPEED = 2.4;
+const vec3 RIVER_SURFACE_DEFAULT_WATER_COLOR = vec3(0.055, 0.22, 0.38);
+const float RIVER_SURFACE_DEFAULT_FLOW_SPEED = 6.0;
 const float RIVER_SURFACE_DEFAULT_FOAM = 1.0;
 const float RIVER_SURFACE_DEFAULT_WETNESS = 1.0;
 const float RIVER_SURFACE_FALLBACK_BRIGHTNESS = 0.08;
@@ -149,16 +149,16 @@ float riverSurfaceHeightSample(vec3 p, vec2 flowDir, float advance,
                      3, 0.55, 2.05);
     // Medium ripples/streaks stretched ~2.6x along the stream, faster than
     // the broad bands (shear between layers reads as flowing water).
-    float ripple = perlinNoise3D(vec3(acrossWarped * 0.17,
-                                      (along - advance * 1.45) * 0.065,
+    float ripple = perlinNoise3D(vec3(acrossWarped * 0.14,
+                                      (along - advance * 1.45) * 0.11,
                                       y * 0.11));
-    ripple += 0.5 * perlinNoise3D(vec3(acrossWarped * 0.37 + 4.1,
-                                       (along - advance * 1.85) * 0.14,
+    ripple += 0.5 * perlinNoise3D(vec3(acrossWarped * 0.31 + 4.1,
+                                       (along - advance * 1.85) * 0.24,
                                        y * 0.23 - 1.9));
     ripple *= 0.6666667;
     // Fine ripple sparkle.
-    float sparkle = perlinNoise3D(vec3(acrossWarped * 0.78 - 2.3,
-                                       (along - advance * 2.15) * 0.34 + 5.2,
+    float sparkle = perlinNoise3D(vec3(acrossWarped * 0.62 - 2.3,
+                                       (along - advance * 2.15) * 0.52 + 5.2,
                                        y * 0.44 + 0.7));
     bandOut = band;
     rippleOut = ripple;
@@ -226,7 +226,7 @@ RiverSurfaceResult riverSurfaceShade(
     float core = smoothstep(0.22, 0.92, mask);
     float depthVariation =
         clamp(0.58 + 0.34 * band + 0.14 * ripple, 0.0, 1.0);
-    float waterCoverage = clamp(core * mix(0.62, 1.0, depthVariation), 0.0, 1.0);
+    float waterCoverage = clamp(core * mix(0.78, 1.0, depthVariation), 0.0, 1.0);
 
     float baseLuma = clamp(dot(baseAlbedo, vec3(0.299, 0.587, 0.114)), 0.0, 1.5);
     vec3 fallbackColor = max(
@@ -238,17 +238,24 @@ RiverSurfaceResult riverSurfaceShade(
     // Procedural water body: meandering flow bands + ripples preserve the
     // terrain's relative brightness detail instead of replacing it with a flat
     // colour.
-    vec3 waterDetail = mix(vec3(0.68), vec3(1.24), band01);
-    waterDetail *= mix(0.86, 1.14, ripple01);
-    waterDetail *= mix(0.82, 1.18, clamp(baseLuma * 1.5, 0.0, 1.0));
+    vec3 waterDetail = mix(vec3(0.72), vec3(1.34), band01);
+    waterDetail *= mix(0.80, 1.20, ripple01);
+    waterDetail *= mix(0.84, 1.16, clamp(baseLuma * 1.5, 0.0, 1.0));
     vec3 waterBody = fallbackColor * waterDetail;
-    waterBody += vec3(0.035, 0.050, 0.055) * max(sparkle, 0.0) *
-                 (0.4 + 0.6 * ripple01);
+    // Animated downstream flow streaks and sparkling crests make the
+    // advection readable from both aerial and valley cameras.
+    float flowStreak = smoothstep(0.58, 0.88, ripple01) *
+                       (0.35 + 0.65 * sparkle01);
+    waterBody = mix(waterBody,
+                    vec3(0.16, 0.40, 0.54) * (0.72 + 0.45 * sparkle01),
+                    flowStreak * 0.42);
+    waterBody += vec3(0.10, 0.15, 0.17) * max(sparkle, 0.0) *
+                 (0.45 + 0.55 * ripple01);
 
     // Shallow water is absorbed base terrain: the existing procedural texture
     // stays visible through the water column and slumps darker/redder as depth
     // increases.
-    vec3 absorbedBase = baseAlbedo * vec3(0.22, 0.36, 0.43);
+    vec3 absorbedBase = baseAlbedo * vec3(0.16, 0.34, 0.44);
     absorbedBase *= mix(0.80, 1.18, ripple01);
     vec3 waterAlbedo = mix(absorbedBase, waterBody, waterCoverage);
 
@@ -265,10 +272,11 @@ RiverSurfaceResult riverSurfaceShade(
 
     // Whitewater/foam on steeper reaches, driven by the moving ripple field.
     float foamTexture = smoothstep(
-        0.35, 0.85, ripple01 * 0.60 + sparkle01 * 0.40 + steep * 0.15);
-    float foamMask = clamp(steep * foamScale * foamTexture * 0.9 * core,
+        0.52, 0.86, ripple01 * 0.55 + sparkle01 * 0.45 + steep * 0.12);
+    float foamMask = clamp((0.28 + 0.72 * steep) * foamScale *
+                               foamTexture * 0.95 * core,
                            0.0, 1.0);
-    vec3 foamColor = vec3(0.82, 0.88, 0.90) * (0.72 + 0.28 * sparkle01);
+    vec3 foamColor = vec3(0.82, 0.90, 0.95) * (0.72 + 0.28 * sparkle01);
     waterAlbedo = mix(waterAlbedo, foamColor, foamMask);
 
     result.albedo = mix(baseAlbedo, waterAlbedo, mask);
@@ -287,7 +295,7 @@ RiverSurfaceResult riverSurfaceShade(
 
     // Roughness: smooth reflective water with spatial variation; wet margins
     // stay glossier than dry terrain but rougher than the channel.
-    float waterRough = mix(0.055, 0.20, ripple01);
+    float waterRough = mix(0.045, 0.16, ripple01);
     float marginRough = mix(baseRoughness, 0.16, 0.55 * wetScale * edgeWet);
     float combinedRough = mix(baseRoughness, waterRough, waterCoverage);
     combinedRough = mix(combinedRough, marginRough, margin * 0.65);
@@ -296,18 +304,18 @@ RiverSurfaceResult riverSurfaceShade(
     // Reflection strength: river surface receives the existing Fresnel sky
     // reflection path with a strong mirror amount.
     float waterReflection =
-        clamp(0.58 + 0.24 * depthVariation + 0.10 * steep +
-                  0.08 * smoothstep(0.0, 0.5, ripple01) + 0.10 * viewSheen,
-              0.0, 0.90);
+        clamp(0.26 + 0.18 * depthVariation + 0.08 * steep +
+                  0.10 * smoothstep(0.0, 0.5, ripple01) + 0.12 * viewSheen,
+              0.0, 0.58);
     float marginReflection =
-        clamp(max(baseReflectionStrength, 0.32 * wetScale * edgeWet), 0.0, 0.90);
+        clamp(max(baseReflectionStrength, 0.22 * wetScale * edgeWet), 0.0, 0.45);
     float combinedReflection =
         mix(baseReflectionStrength, waterReflection, waterCoverage);
     combinedReflection = mix(combinedReflection, marginReflection, margin * 0.55);
     result.reflectionStrength =
         clamp(mix(baseReflectionStrength, combinedReflection, mask), 0.0, 1.0);
-    result.specularStrength = clamp(mix(0.35, 0.95, core * waterCoverage +
-                                                      edgeWet * 0.30),
+    result.specularStrength = clamp(mix(0.25, 0.76, core * waterCoverage +
+                                                      edgeWet * 0.24),
                                     0.10, 1.0);
     result.wetness = clamp((margin + edgeWet) * wetScale, 0.0, 1.0);
     result.foam = foamMask;

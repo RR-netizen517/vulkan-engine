@@ -349,7 +349,7 @@ void testConfigParsing() {
     const Config defaults;
     check(defaults.enabled, "river paint enabled by default");
     check(nearf(defaults.width, 48.0f), "default river width 48 m");
-    check(nearf(defaults.flowSpeed, 2.4f), "default river flow speed 2.4 m/s");
+    check(nearf(defaults.flowSpeed, 6.0f), "default river flow speed 6.0 m/s");
     check(nearf(defaults.foam, 1.0f), "default river foam 1");
     check(nearf(defaults.wetness, 1.0f), "default river wetness 1");
     check(nearf(defaults.tile, 8.0f), "default river paint tile 8 m");
@@ -507,7 +507,7 @@ void testSourcesAndShaderContracts() {
     check(shader.find("RIVER_SURFACE_HSV_MARKER = vec3(-720.0, 4.0, 4.0)") !=
               std::string::npos,
           "shader marker matches RiverPaintBrush (-720, 4, 4)");
-    check(shader.find("RIVER_SURFACE_DEFAULT_FLOW_SPEED = 2.4") !=
+    check(shader.find("RIVER_SURFACE_DEFAULT_FLOW_SPEED = 6.0") !=
               std::string::npos &&
               shader.find("RIVER_SURFACE_DEFAULT_WATER_COLOR") !=
                   std::string::npos &&

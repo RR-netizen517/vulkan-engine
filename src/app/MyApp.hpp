@@ -6654,7 +6654,11 @@ public:
             const bool sdfSkipSubmit = sdfIdle && !sdfTransition && sdfWarmupRuns_ >= 3;
             if (!sdfSkipSubmit) {
             if (sdfWarmupRuns_ < 3) ++sdfWarmupRuns_;
-            asyncSdfFuture = asyncThreadPool.enqueue([this, frameIdx, sdfEnabled, v]() {
+            const float sdfFrameTime =
+                this->mainTime * (this->raymarchWidget
+                                      ? this->raymarchWidget->timeScale : 1.0f);
+            asyncSdfFuture = asyncThreadPool.enqueue([this, frameIdx, sdfEnabled,
+                                                      sdfFrameTime, v]() {
                 // SDF fire is always on, so the task runs every frame it is
                 // enqueued (no steady-state elision inside the task: the same
                 // CB carries the fire render when content exists).
@@ -6679,9 +6683,9 @@ public:
                 // prepared on the main thread; prepareCull here only records
                 // the HOST->shader barriers for this CB.
                 if (this->sceneRenderer->sdfRenderer) {
-                    float t = this->mainTime * (this->raymarchWidget ? this->raymarchWidget->timeScale : 1.0f);
                     this->sceneRenderer->sdfRenderer->setFrame(frameIdx);
-                    this->sceneRenderer->sdfRenderer->updateParams(t, frameIdx);
+                    this->sceneRenderer->sdfRenderer->updateParams(
+                        sdfFrameTime, frameIdx);
                     // SDF engine GPU interval (slots 22-23): the host->shader
                     // barriers + the ray-march pass.
                     profiler_.markTop(sdfCmd, frameIdx, 22);

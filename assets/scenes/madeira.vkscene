@@ -64,11 +64,11 @@
     "riverPaint": {
       "enabled": true,
       "width": 48,
-      "flowSpeed": 2.4,
+      "flowSpeed": 6.0,
       "waterColor": [
-        0.045,
-        0.095,
-        0.115
+        0.055,
+        0.22,
+        0.38
       ],
       "foam": 1.0,
       "wetness": 1.0,

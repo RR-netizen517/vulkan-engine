@@ -30,7 +30,7 @@ Fullscreen sky pass with procedural gradient/grid modes, clouds, atmosphere, the
 - `void setCloudsEnabled(bool e)` — toggles cloud ray marching.
 - `void setRaycastPixelSize(int px)` — sets the cloud ray-cast block size (one ray per NxN screen pixels).
 - `VkImageView getSkyView(uint32_t frameIndex) const` — returns the offscreen sky color view for the slot, falling back to any allocated target, or `VK_NULL_HANDLE`.
-- `Buffer getSkyUniformBuffer() const` — returns the sky uniform buffer (set 0 binding 6), or an empty `Buffer` before `SkySphere` exists.
+- `Buffer getSkyUniformBuffer() const` — returns the current frame's sky uniform buffer (set 0 binding 6), or an empty `Buffer` before `SkySphere` exists. The SkyUniform block is triple-buffered per frame slot (`getSkyUniformBufferForFrame(i)` / `writeSkyDescriptorSetForFrame(...)`) so offline frames in flight never read a later frame's clock, weather, moon or cloud state.
 - `VkImageView getStarMapView() const` — all-sky photo view bound at set 0 binding 29.
 - `VkSampler getStarMapSampler() const` — sampler for the all-sky photo.
 - `VkImageView getMoonAlbedoView() const` / `VkSampler getMoonAlbedoSampler() const` — lunar albedo map at binding 30.

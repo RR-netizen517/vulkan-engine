@@ -287,6 +287,18 @@ Buffer SkyRenderer::getSkyUniformBuffer() const {
     return {};
 }
 
+Buffer SkyRenderer::getSkyUniformBufferForFrame(uint32_t frame) const {
+    if (skySphere) return skySphere->getBufferForFrame(frame);
+    return {};
+}
+
+void SkyRenderer::writeSkyDescriptorSetForFrame(VulkanApp* app,
+                                                VkDescriptorSet descriptorSet,
+                                                uint32_t frame) {
+    if (skySphere)
+        skySphere->writeDescriptorSetForFrame(app, descriptorSet, frame);
+}
+
 // ---------- Real all-sky photo (binding 29) ----------
 
 void SkyRenderer::loadStarMap(VulkanApp* app) {

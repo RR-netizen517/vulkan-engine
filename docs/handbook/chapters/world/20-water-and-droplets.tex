@@ -397,9 +397,10 @@ existing \code{sky.windTime}, normals and reflection path).
 \fpath{docs/specs/lisbon.md}, \fpath{docs/specs/madeira.md} and
 \code{tests/river_surface_test.cpp} (\textbf{152 checks, 0 failures}).
 The per-scene \code{riverPaint.flowSpeed/waterColor/foam/wetness} values are
-parsed/validated on the CPU but the shading hook currently uses the
-CPU-mirrored defaults; forwarding per-scene overrides into the shader would
-require a future UBO extension.
+parsed/validated on the CPU; the current hook uses the CPU-mirrored defaults
+(blue-teal water colour, stronger 6 m/s flow advection, lower sky-reflection
+washout and brighter animated flow streaks/foam). Forwarding per-scene
+overrides into the shader would require a future UBO extension.
 
 \begin{decisionbox}[: One lobe loop, one displaced hit and no extra depth ray]
 Reflection and refraction share one loop and one secondary-march/shading call

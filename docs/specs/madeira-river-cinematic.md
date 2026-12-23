@@ -219,3 +219,30 @@ transparent WebM branding banner. The render log contains no validation
 errors/VUIDs/device loss or failed frames; the updated project is in
 `assets/animations/madeira_river_cinematic.vkanim` and mirrored to
 `output/animations/`.
+## Synchronization and river polish (24 December 2026)
+
+Follow-up review fixes in the Madeira shot:
+- **Time-aware camera spline:** `AnimationTrack` Catmull-Rom now evaluates the
+  Hermite form with per-key central-difference time slopes. For uniformly
+  spaced keys it is bit-identical to the previous cubic, but non-uniform
+  Madeira key spans (1.2 s then 1.0 s at 6/7/8 s) no longer produce a camera
+  velocity jolt at key boundaries; orientation is C1-continuous in time.
+- **Frames-in-flight SkyUniform:** `SkySphere` now owns three per-frame
+  SkyUniform buffers (binding 6 is written per frame descriptor set and per
+  descriptor-buffer slot) and updates the buffer of `getCurrentFrame()` only.
+  Offline frames two/three deep no longer read the next frame's river flow
+  clock, cloud clock, atmosphere or moon state, so river advection/clouds/light
+  stay frame-synchronized. The SDF async task also captures its frame time at
+  enqueue time instead of reading the mutable `mainTime`.
+- **River appearance/flow:** the painted-river overlay now uses a blue-teal
+  water tint (`[0.055, 0.22, 0.38]`), 6.0 m/s base flow with higher-frequency
+  advected ripple/sparkle layers, animated downstream highlight streaks and
+  flowing whitewater crests, stronger water coverage and much lower Fresnel
+  sky-reflection washout; Lisbon/Madeira/scene riverPaint blocks mirror the
+  same defaults. The result reads as dark-blue moving river water instead of
+  pale ice-like sky patches.
+- **Plant SDF/impostor hand-off:** the real-root hide hysteresis was widened
+  from 130% to 200% of the impostor distance so sparse foreground/forest
+  layers whose nearest instance distance fluctuates during the valley approach
+  no longer toggle between real SDF trees/bananas and billboards mid-shot;
+  plants stay on the same representation and ground positions across frames.

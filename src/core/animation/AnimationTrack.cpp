@@ -51,15 +51,6 @@ float hermite1D(float u, float p0, float p1, float m0, float m1, float dt) {
     return h00 * p0 + h10 * (dt * m0) + h01 * p1 + h11 * (dt * m1);
 }
 
-float catmullRom1D(float u, float p0, float p1, float p2, float p3) {
-    const float u2 = u * u;
-    const float u3 = u2 * u;
-    return 0.5f * ((2.0f * p1) +
-                   (-p0 + p2) * u +
-                   (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * u2 +
-                   (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * u3);
-}
-
 float tangentComponent(const AnimationKeyframe& key, bool out, int c) {
     const AnimationValue& tangent = out ? key.outTangent : key.inTangent;
     if (c < tangent.componentCount()) return tangent.component(c);
@@ -166,17 +157,19 @@ AnimationValue evaluateSegment(const std::vector<AnimationKeyframe>& keys,
             result.setComponent(c, hermite1D(u, p0, p1, m0, m1, dt));
         }
     } else if (mode == InterpolationMode::CatmullRom) {
-        const int n = static_cast<int>(keys.size());
-        const int i0 = std::max(0, leftIndex - 1);
-        const int i1 = leftIndex;
-        const int i2 = std::min(n - 1, leftIndex + 1);
-        const int i3 = std::min(n - 1, leftIndex + 2);
+        // Time-aware Catmull-Rom: Hermite form with the central-difference
+        // slope at each key. For uniformly spaced keys this is exactly the
+        // classic uniform Catmull-Rom cubic, but it stays C1-continuous in
+        // time when key spacing differs (the old uniform form rescaled u per
+        // segment and produced a visible camera velocity jolt at time-span
+        // changes).
         for (int c = 0; c < components; ++c) {
-            const float p0 = keys[i0].value.component(c);
-            const float p1 = keys[i1].value.component(c);
-            const float p2 = keys[i2].value.component(c);
-            const float p3 = keys[i3].value.component(c);
-            result.setComponent(c, catmullRom1D(u, p0, p1, p2, p3));
+            const float p1 = left.value.component(c);
+            const float p2 = right.value.component(c);
+            const float m0 = autoSlope(keys, leftIndex, c);
+            const float m1 = autoSlope(keys, leftIndex + 1, c);
+            result.setComponent(c, hermite1D(u, p1, p2, m0, m1,
+                                             static_cast<float>(span)));
         }
     } else {
         const float t = easeFloat(mode, u);

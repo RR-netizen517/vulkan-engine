@@ -56,7 +56,7 @@ default (`VULKAN_ANIMATION_PROJECT_OUTPUT=<dir>` redirects them) while
 3. **Animation Tracks** (`AnimationSequence`/`AnimationTrack`) — continuous
    property tracks with stable `targetId` (fallback `propertyId`), `valueType`,
    keyframes, deterministic interpolation (constant/linear/smoothstep/ease/
-   cubic Bézier/Hermite/Catmull-Rom and quaternion slerp), `enabled`,
+   cubic Bézier/time-aware Hermite/Catmull-Rom (Hermite form with per-key central-difference time slopes, identical to uniform Catmull-Rom on evenly spaced keys but C1-continuous in time on non-uniform spans, so cameras do not jolt at uneven key gaps) and quaternion slerp), `enabled`,
    extrapolation (`hold/linear/loop/ping_pong`) and deterministic post
    constraints (`clamp/min_max/limit/range`, `wrap`, `quantize/step/snap`,
    `normalize`). Discrete structural changes remain commands.
