@@ -48,6 +48,13 @@ The generated sequence contains **150 tracks**:
 - **3 camera tracks** (`camera.position`, `camera.target`, `camera.fov`) and
   **12 daylight environment tracks** (`environment.*`).
 
+The same 135 `Character.*` tracks are exposed for arbitrary durations and
+root placements through `HumanWalkAnimation::appendGaitTracks(sequence, gait,
+durationSeconds, rootOffset, rootOrientation, inPlace)`; the 8 s stadium
+human-walk cinematic (`docs/specs/stadium-human-walk.md`) uses it with a
+1.35 m/s, 0.9 s-cycle gait rotated toward the west goal. Physiological wave
+frequencies stay fixed (0.25 Hz breathing, 0.5 Hz soft tissue, 1.25 Hz
+heartbeat) independent of duration.
 All `Character.*` track ids resolve to registered `AnimationPropertyRegistry`
 builtins (every articulated skeleton bone now has a
 `Character.<CompactDisplayName>.Rotation` descriptor) and are consumed by

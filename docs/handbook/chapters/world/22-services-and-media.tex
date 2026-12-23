@@ -708,7 +708,15 @@ toe curl/arch, hand tendon visibility/thumb opposition, heartbeat and small
 deterministic fat-envelope modulation), 9 constant anatomy channels, 3 camera
 tracks, 12 daylight environment tracks and the default branding banner
 overlay. Forward/in-place modes export \code{human_walk_4s_banner.mp4} /
-\code{human_walk_in_place_4s_banner.mp4}. The dedicated
+\code{human_walk_in_place_4s_banner.mp4}. \code{HumanWalkAnimation::appendGaitTracks()} exposes the same 135-track
+full-anatomy Character$.*$ set for arbitrary durations/root placements; the
+8\,s stadium human-walk cinematic (\code{StadiumHumanWalkProject},
+\code{VULKAN_ANIMATION_AUTOTEST=stadium_human_walk|stadium-human-walk}) uses it
+with the merged \code{football-stadium-human-walk} scene (stadium model programs
+plus the character definition) for a 1.35\,m/s walk from the +Z entrance toward
+the west goal while the camera glides through the entrance tunnel, orbits the
+walker, swoops to the goal mouth and exits above the open roof looking back at
+the stadium; see \fpath{docs/specs/stadium-human-walk.md}. The dedicated
 \code{human-anatomy-validation.vkscene} uses neutral studio lighting and
 \code{sceneConfiguration.anatomyValidation} metadata (11 catalogue views:
 front, back, left, right, three-quarter, top, closeup-face, closeup-hand-left/
@@ -855,7 +863,7 @@ exactly matches the legacy default green-keyed MP4 layer (similarity
 0.60/smoothness 0.20, \code{assets/branding/developed-by-banner.mp4})
 auto-migrate on load to the WebM and \code{chromaKey=false}; the legacy MP4
 remains for older projects. It is applied to every sequence/preset (the web
-graph-editor dist was rebuilt accordingly), and all 11 tracked banner projects
+graph-editor dist was rebuilt accordingly), and all 12 tracked banner projects
 carry the branding banner (stored legacy defaults migrate on load) plus a
 \code{*_banner.mp4} \code{videoPath}: \code{brick_text_v051} (new v0.5.1 sign
 with glyph \code{1}, 64 cells/128 bodies, finish about 2.79 s; v0.5.0 assets
@@ -863,7 +871,7 @@ are preserved as legacy), \code{procedural_biomes}, \code{matrix_sphere},
 \code{main_grass_forest_4s}, \code{football_stadium_spring_flyby},
 \code{football_stadium_night_flyby}, \code{human_walk_4s},
 \code{human_walk_in_place_4s}, \code{brick_wall_destruction},
-\code{real_brick_wall_destruction} and \code{madeira_river_cinematic}. Old
+\code{real_brick_wall_destruction}, \code{madeira_river_cinematic} and \code{stadium_human_walk_8s}. Old
 clean MP4s remain preserved under \fpath{output/animations/}; new exports use
 the \code{*_banner.mp4} names. The dedicated clean anatomy validation stills
 project is the deliberate exception with empty overlays. The banner itself is a procedurally

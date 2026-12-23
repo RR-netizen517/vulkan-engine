@@ -1,0 +1,989 @@
+{
+  "format": "vulkan-scene",
+  "compatibilityFormat": "vulkan-engine-scene",
+  "version": 1,
+  "metadata": {
+    "name": "Football Stadium Human Walk",
+    "description": "Football stadium with a multilayer-anatomy human walker on the pitch: the complete procedural SDF/octree stadium (open main entrance, goals, seats, roof) plus the shared human character configuration from human-character.vkscene for the 8 s entrance-follow-goal-exit cinematic.",
+    "engineVersion": "0.1.0",
+    "createdUtc": "2026-12-23T22:00:00Z"
+  },
+  "sceneType": "football-stadium-human-walk",
+  "sceneName": "Football Stadium Human Walk",
+  "worldSize": 512,
+  "chunkSize": 16,
+  "seed": "20261221",
+  "presentation": {
+    "displayName": "Football Stadium — Human Walk",
+    "category": "Cinematics",
+    "testShapePicker": false,
+    "musicReactive": false,
+    "editable": true,
+    "globalForest": false,
+    "sceneForest": false
+  },
+  "camera": {
+    "valid": true,
+    "position": [
+      128,
+      78,
+      116
+    ],
+    "yawDeg": 47.816,
+    "pitchDeg": -23.189,
+    "rollDeg": 0,
+    "farPlane": 1400
+  },
+  "lights": [
+    {
+      "type": "directional",
+      "name": "Spring Sun",
+      "enabled": true,
+      "castShadows": true,
+      "color": [
+        1.0,
+        0.96,
+        0.88
+      ],
+      "intensity": 1.18,
+      "azimuthDeg": 225,
+      "elevationDeg": 35
+    },
+    {
+      "type": "point",
+      "name": "Sky Fill",
+      "enabled": true,
+      "castShadows": true,
+      "color": [
+        0.76,
+        0.86,
+        1.0
+      ],
+      "intensity": 4.0,
+      "position": [
+        -160,
+        170,
+        190
+      ],
+      "attenuation": [
+        1.0,
+        0.02,
+        0.0006
+      ],
+      "range": 600
+    },
+    {
+      "type": "directional",
+      "name": "Field Focus NW",
+      "enabled": true,
+      "castShadows": true,
+      "color": [
+        1.0,
+        0.94,
+        0.84
+      ],
+      "intensity": 0.22,
+      "direction": [
+        0.7710845915944803,
+        -0.18668363796497944,
+        0.6087509933640634
+      ]
+    },
+    {
+      "type": "directional",
+      "name": "Field Focus NE",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.94,
+        0.84
+      ],
+      "intensity": 0.22,
+      "direction": [
+        -0.7710845915944803,
+        -0.18668363796497944,
+        0.6087509933640634
+      ]
+    },
+    {
+      "type": "directional",
+      "name": "Field Focus S",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.94,
+        0.84
+      ],
+      "intensity": 0.22,
+      "direction": [
+        0.0,
+        -0.23530720080854947,
+        -0.9719210468179218
+      ]
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 1",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        -30,
+        21.6,
+        -42.5
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 2",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        30,
+        21.6,
+        -42.5
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 3",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        -30,
+        21.6,
+        42.5
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 4",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        30,
+        21.6,
+        42.5
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 5",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        -61.5,
+        21.6,
+        -14
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 6",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        -61.5,
+        21.6,
+        14
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 7",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        61.5,
+        21.6,
+        -14
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Roof Lamp 8",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.92,
+        0.78
+      ],
+      "intensity": 3.2,
+      "position": [
+        61.5,
+        21.6,
+        14
+      ],
+      "attenuation": [
+        1.0,
+        0.04,
+        0.0035
+      ],
+      "range": 78
+    },
+    {
+      "type": "point",
+      "name": "Entrance Corridor Lamp A",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.9,
+        0.76
+      ],
+      "intensity": 4.5,
+      "position": [
+        0,
+        5.2,
+        56
+      ],
+      "attenuation": [
+        1.0,
+        0.03,
+        0.0018
+      ],
+      "range": 55
+    },
+    {
+      "type": "point",
+      "name": "Entrance Corridor Lamp B",
+      "enabled": true,
+      "castShadows": false,
+      "color": [
+        1.0,
+        0.9,
+        0.76
+      ],
+      "intensity": 4.5,
+      "position": [
+        0,
+        5.2,
+        72
+      ],
+      "attenuation": [
+        1.0,
+        0.03,
+        0.0018
+      ],
+      "range": 55
+    }
+  ],
+  "sceneConfiguration": {
+    "sceneKind": "football-stadium",
+    "painterScale": 1.0,
+    "rootHalfExtent": 190,
+    "rootMinY": -160,
+    "pitch": {
+      "length": 105,
+      "width": 68,
+      "runOff": 9,
+      "topY": 0.1
+    },
+    "pitchGrass": {
+      "enabled": true,
+      "length": 105,
+      "width": 68,
+      "runOff": 9,
+      "surfaceY": 0.1,
+      "baseLift": 0.006,
+      "bladeLengthMin": 0.025,
+      "bladeLengthMax": 0.045,
+      "bladeWidthMin": 0.004,
+      "bladeWidthMax": 0.007,
+      "bladesPerCell": 64,
+      "cellSize": 0.08,
+      "coverage": 1.0,
+      "mowingStripeWidth": 5.25,
+      "stripeColorLight": [
+        0.15,
+        0.32,
+        0.085
+      ],
+      "stripeColorDark": [
+        0.105,
+        0.24,
+        0.06
+      ],
+      "greenVariation": 0.12,
+      "lineWidth": 0.12,
+      "lineColor": [
+        0.88,
+        0.87,
+        0.82
+      ],
+      "lineWear": 0.22,
+      "windMaxLean": 0.1,
+      "windGain": 0.025,
+      "lodNear": 35,
+      "lodFar": 130,
+      "boundsPadding": 0.05,
+      "seed": 20261221,
+      "turfRoughness": 0.84
+    },
+    "stadium": {
+      "innerCornerRadius": 18,
+      "lowerRows": 8,
+      "upperRows": 12,
+      "treadDepth": 0.95,
+      "upperInnerOffset": 10,
+      "upperBaseHeight": 6.0,
+      "roofHeight": 23.5,
+      "roofHalfThickness": 0.65
+    },
+    "seatLayout": {
+      "layer": "Seats",
+      "spacing": 1.25,
+      "impostorDistance": 15,
+      "homeColor": "red",
+      "awayColor": "blue",
+      "neutralColor": "white",
+      "vipColor": "gold"
+    },
+    "compositeBrushes": [
+      "stadium-seat",
+      "goal-frame",
+      "scoreboard",
+      "roof-support",
+      "advertising-board",
+      "handrail",
+      "floodlight",
+      "bench"
+    ],
+    "proceduralMaterials": true,
+    "deterministicSeed": "20261221",
+    "features": [
+      "pitch-markings",
+      "sdf-pitch-grass-painted-markings",
+      "connected-rounded-bowl",
+      "terraced-stands",
+      "individual-seats",
+      "layer-impostors",
+      "cantilever-roof",
+      "trusses-ribs-columns-fascia-gutters-walkways",
+      "goals-and-net",
+      "advertising-boards",
+      "scoreboards-home-away-timer",
+      "ribbon-info-exit-entrance-signage",
+      "vip-press-commentary-hospitality",
+      "dugouts-benches",
+      "turnstiles-gates-stairs-elevators-doors-railings",
+      "vomitories-service-media-broadcast-floodlights",
+      "spring-vegetation-flower-beds-paving",
+      "acrylic-roof-plates-concrete-support",
+      "under-roof-emissive-lamps",
+      "focused-field-lights",
+      "open-main-entrance-corridor",
+      "interior-seat-aisle-stairs",
+      "secondary-interior-tunnel-entrances",
+      "interior-tunnel-stairs",
+      "acrylic-panel-roof",
+      "perimeter-seat-access-entrances"
+    ],
+    "modelPrograms": true,
+    "models": [
+      {
+        "model": "football-stadium",
+        "file": "stadium/football-stadium.vkmodel"
+      },
+      {
+        "model": "stadium-entrances",
+        "file": "stadium/stadium-entrances.vkmodel"
+      },
+      {
+        "model": "stadium-seats",
+        "file": "stadium/stadium-seats.vkmodel"
+      },
+      {
+        "model": "stadium-goals",
+        "file": "stadium/stadium-goals.vkmodel"
+      },
+      {
+        "model": "stadium-advertising",
+        "file": "stadium/stadium-advertising.vkmodel"
+      },
+      {
+        "model": "stadium-scoreboards",
+        "file": "stadium/stadium-scoreboards.vkmodel"
+      },
+      {
+        "model": "stadium-facilities",
+        "file": "stadium/stadium-facilities.vkmodel"
+      },
+      {
+        "model": "stadium-floodlights",
+        "file": "stadium/stadium-floodlights.vkmodel"
+      },
+      {
+        "model": "stadium-landscaping",
+        "file": "stadium/stadium-landscaping.vkmodel"
+      }
+    ],
+    "character": {
+      "id": "character.human.base",
+      "name": "Human Walker",
+      "ageProfile": "adult",
+      "heightScale": 1.0,
+      "anatomy": {
+        "schemaVersion": 1,
+        "bodyType": "average",
+        "proportions": {
+          "height": 1.75,
+          "shoulderWidth": 0.41,
+          "chestWidth": 0.3,
+          "waistWidth": 0.27,
+          "hipWidth": 0.32,
+          "muscleVolumeScale": 1.0
+        },
+        "fat": {
+          "overallBodyFat": 0.16,
+          "subcutaneous": 1.0,
+          "visceral": 0.25,
+          "facialBuccal": 0.3,
+          "facialMalar": 0.27
+        },
+        "skin": {
+          "epidermisThicknessMm": 0.08,
+          "dermisThicknessMm": 1.4,
+          "elasticity": 0.55,
+          "tension": 0.5,
+          "roughness": 0.45
+        },
+        "muscleTone": 0.5,
+        "restingMuscleActivation": 0.06,
+        "breathingRateHz": 0.25,
+        "breathingAmplitude": 0.6,
+        "heartbeatRateHz": 1.2,
+        "heartbeatAmplitude": 0.15,
+        "posturalSwayAmplitude": 0.25,
+        "microMotionEnabled": true,
+        "visualizationMode": "complete",
+        "visibleLayerMask": 32767
+      },
+      "regions": {
+        "head": {
+          "nameSpace": "human.base",
+          "template": "head",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "neck": {
+          "nameSpace": "human.base",
+          "template": "neck",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "thorax": {
+          "nameSpace": "human.base",
+          "template": "thorax",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "abdomen": {
+          "nameSpace": "human.base",
+          "template": "abdomen",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "pelvis": {
+          "nameSpace": "human.base",
+          "template": "pelvis",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "left-upper-arm": {
+          "nameSpace": "human.base",
+          "template": "upper-arm",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "left-forearm": {
+          "nameSpace": "human.base",
+          "template": "forearm",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "left-hand": {
+          "nameSpace": "human.base",
+          "template": "hand",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "right-upper-arm": {
+          "nameSpace": "human.base",
+          "template": "upper-arm",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "right-forearm": {
+          "nameSpace": "human.base",
+          "template": "forearm",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "right-hand": {
+          "nameSpace": "human.base",
+          "template": "hand",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "left-thigh": {
+          "nameSpace": "human.base",
+          "template": "thigh",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "left-lower-leg": {
+          "nameSpace": "human.base",
+          "template": "lower-leg",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "left-foot": {
+          "nameSpace": "human.base",
+          "template": "foot",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "right-thigh": {
+          "nameSpace": "human.base",
+          "template": "thigh",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "right-lower-leg": {
+          "nameSpace": "human.base",
+          "template": "lower-leg",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        },
+        "right-foot": {
+          "nameSpace": "human.base",
+          "template": "foot",
+          "schemaVersion": 1,
+          "contentHash": 0,
+          "visible": true
+        }
+      }
+    },
+    "cinematicCharacterWalk": {
+      "enabled": true,
+      "pitchTopY": 0.1,
+      "start": [
+        0.0,
+        0.1,
+        33.0
+      ],
+      "goal": [
+        -52.5,
+        0.1,
+        0.0
+      ],
+      "speed": 1.35,
+      "cycleSeconds": 0.9,
+      "facing": "towards-west-goal"
+    }
+  },
+  "terrainConfiguration": {},
+  "initialEnvironment": {
+    "weather": {
+      "preset": "PartlyCloudy",
+      "season": "Spring",
+      "timeOfDay": "Afternoon",
+      "enabled": true
+    },
+    "snow": {
+      "enabled": false,
+      "amount": 0.0
+    },
+    "sky": {
+      "horizonColor": [
+        0.56,
+        0.75,
+        0.95
+      ],
+      "zenithColor": [
+        0.07,
+        0.24,
+        0.58
+      ],
+      "warmth": 0.08,
+      "exponent": 1.05,
+      "sunFlare": 1.0
+    },
+    "clouds": {
+      "enabled": true,
+      "lowCoverage": 0.58,
+      "midCoverage": 0.48,
+      "highCoverage": 0.38,
+      "densityScale": 1.0,
+      "timeScale": 0.55,
+      "windResponse": 2.5,
+      "exposure": 1.05,
+      "shadowStrength": 0.7,
+      "cloudTint": [
+        1.0,
+        1.0,
+        0.99
+      ],
+      "raymarchSteps": 24,
+      "lightSteps": 5,
+      "lowBaseHeight": 600.0,
+      "lowThickness": 240.0,
+      "midBaseHeight": 1600.0,
+      "midThickness": 500.0,
+      "highBaseHeight": 3200.0,
+      "highThickness": 700.0
+    },
+    "atmosphere": {
+      "enabled": true,
+      "density": 4.2e-05,
+      "distanceDensity": 2e-06,
+      "scatteringScale": 1.0,
+      "sunScattering": 1.0,
+      "ambientTinting": 0.35,
+      "color": [
+        0.62,
+        0.73,
+        0.86
+      ]
+    },
+    "wind": {
+      "enabled": true,
+      "speed": 0.7,
+      "fbmAmplitude": 10.0,
+      "strength": 3.0,
+      "fbmFrequency": 0.002,
+      "fbmSeed": 12.0,
+      "gustStrength": 0.4,
+      "turbulence": 0.5
+    },
+    "sun": {
+      "azimuthDeg": 225,
+      "elevationDeg": 35,
+      "intensity": 1.18,
+      "color": [
+        1.0,
+        0.96,
+        0.88
+      ]
+    }
+  },
+  "proceduralSeeds": {
+    "landscape": "20261221"
+  },
+  "materials": {
+    "grassPitch": {
+      "source": "Grass_001",
+      "index": 3,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.5,
+        0.52
+      ]
+    },
+    "grassApron": {
+      "source": "Grass_003",
+      "index": 63,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.45,
+        0.46
+      ]
+    },
+    "whitePaint": {
+      "source": "Plaster_001",
+      "index": 93,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.0,
+        0.57
+      ]
+    },
+    "concrete": {
+      "source": "Concrete_Blocks_013",
+      "index": 12,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.42,
+        0.48
+      ]
+    },
+    "paving": {
+      "source": "Pavement_Brick_001",
+      "index": 57,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.36,
+        0.52
+      ]
+    },
+    "polymerSeatHome": {
+      "source": "Terracotta_Tiles_002",
+      "index": 41,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.8,
+        0.5
+      ]
+    },
+    "polymerSeatAway": {
+      "source": "Sapphire_001",
+      "index": 16,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.48,
+        0.34
+      ]
+    },
+    "polymerSeatGold": {
+      "source": "Sapphire_001",
+      "index": 16,
+      "procedural": true,
+      "hsv": [
+        200.0,
+        0.6,
+        0.48
+      ]
+    },
+    "roofCompositeMetal": {
+      "source": "Sci-fi_Armor_001",
+      "index": 19,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.36,
+        0.58
+      ]
+    },
+    "darkSteel": {
+      "source": "Sci-fi_Armor_001",
+      "index": 19,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.5,
+        0.62
+      ]
+    },
+    "glassFacade": {
+      "source": "Sci-fi_Armor_001",
+      "index": 19,
+      "procedural": true,
+      "hsv": [
+        210.0,
+        0.72,
+        0.4
+      ]
+    },
+    "ledDisplay": {
+      "source": "Sci-fi_Floor_002",
+      "index": 94,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.5,
+        0.3
+      ]
+    },
+    "whiteGoalMetal": {
+      "source": "Plaster_001",
+      "index": 93,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.0,
+        0.65
+      ]
+    },
+    "net": {
+      "source": "Plaster_001",
+      "index": 93,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.2,
+        0.48
+      ]
+    },
+    "paintedRailing": {
+      "source": "Sapphire_001",
+      "index": 16,
+      "procedural": true,
+      "hsv": [
+        200.0,
+        0.72,
+        0.52
+      ]
+    },
+    "acrylicRoof": {
+      "source": "Metal_Panels_009",
+      "index": 99,
+      "procedural": true,
+      "hsv": [
+        200.0,
+        0.18,
+        0.78
+      ]
+    },
+    "roofConcrete": {
+      "source": "procedural",
+      "index": 12,
+      "procedural": true,
+      "hsv": [
+        0.0,
+        0.42,
+        0.54
+      ]
+    },
+    "lampEmission": {
+      "source": "procedural",
+      "index": 94,
+      "procedural": true,
+      "hsv": [
+        42.0,
+        0.12,
+        0.95
+      ]
+    }
+  },
+  "dynamicLayers": [
+    {
+      "id": 25,
+      "name": "Seats",
+      "renderer": "solid",
+      "role": "seating",
+      "enabled": true
+    }
+  ],
+  "objects": [],
+  "assets": [],
+  "requiredFeatures": [
+    "scene-document-v1",
+    "procedural-sdf",
+    "scene-program-v1",
+    "football-stadium",
+    "composite-brushes",
+    "layer-impostors",
+    "dynamic-sdf",
+    "character",
+    "human-character",
+    "character-anatomy",
+    "stadium-human-walk"
+  ],
+  "dependencyVersions": {
+    "procedural-sdf": "1",
+    "composite-brush": "2",
+    "layer-impostor": "1",
+    "scene-program": "1",
+    "character-schema": "1"
+  }
+}

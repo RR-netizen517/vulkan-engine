@@ -18,6 +18,7 @@
 #   wall_destruction         4 s 1920x1080  brick_wall_destruction_banner.mp4
 #   real_brick_wall         12 s 1920x1080  real_brick_wall_destruction_banner.mp4
 #   madeira_river            8 s 1920x1080  madeira_river_cinematic_banner.mp4
+#   stadium_human_walk       8 s 1920x1080  stadium_human_walk_8s_banner.mp4
 #   all                      all of the above
 #
 # The app runs headlessly with VULKAN_GRAPHICS_QUALITY=maximum and its output
@@ -198,11 +199,14 @@ for target in "$@"; do
         madeira_river)
             render_one madeira_river madeira-cinematic/river-banner madeira_river_cinematic_banner.mp4 madeira_river_cinematic.vkanim 1920 1080 240 8
             ;;
+        stadium_human_walk)
+            render_one stadium_human_walk stadium-human-walk/human-walk-banner stadium_human_walk_8s_banner.mp4 stadium_human_walk_8s.vkanim 1920 1080 240 8
+            ;;
         all)
             set -- brick_text procedural_biomes matrix_sphere main human_walk \
                 human_walk_in_place football_stadium_spring \
                 football_stadium_night wall_destruction real_brick_wall \
-                madeira_river
+                madeira_river stadium_human_walk
             "$0" "$@"
             exit 0
             ;;

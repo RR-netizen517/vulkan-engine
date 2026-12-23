@@ -59,6 +59,7 @@ Every built-in scene is a `.vkscene` file:
   `objects` or a `program`;
 - `real-brick-wall-destruction` shares the procedural brick floor object and hosts the individual-brick masonry film (Animation B); `wall-destruction` hosts the Voronoi film (Animation A) with the improved light rig/environment, both consuming dynamic SDF simulation layers;
 - football-stadium is a complete `sceneConfiguration.models` model-program document;
+- `football-stadium-human-walk` reuses the nine stadium model documents/pitch blocks and adds the `sceneConfiguration.character` definition plus `cinematicCharacterWalk` metadata for the 8 s stadium human-walk cinematic (`StadiumHumanWalkProject`; see `docs/specs/stadium-human-walk.md`);
 - world scenes author terrain/water/forest/rock/plant/model placements and
   runtime recipes in `sceneConfiguration`; satellite-DEM scenes reference
   `.vkmodel` landmark documents from `sceneConfiguration.models`;

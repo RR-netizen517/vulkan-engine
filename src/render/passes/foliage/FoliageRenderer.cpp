@@ -61,7 +61,7 @@ void copyBufferToImageLayers(VulkanApp* app, VkBuffer buffer, VkImage image,
                     static_cast<VkDeviceSize>(atlasWidth) * 4ull +
                 static_cast<VkDeviceSize>(column * cellWidth) * 4ull;
             region.bufferRowLength = static_cast<uint32_t>(atlasWidth);
-            region.bufferImageHeight = static_cast<uint32_t>(atlasHeight);
+            region.bufferImageHeight = static_cast<uint32_t>(cellHeight);
             region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             region.imageSubresource.mipLevel = 0;
             region.imageSubresource.baseArrayLayer = static_cast<uint32_t>(cell);

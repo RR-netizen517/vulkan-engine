@@ -29,6 +29,7 @@ the deliberate clean exception with empty overlays.
 | `real_brick_wall_destruction.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=real_brick_wall`) | `assets/scenes/real-brick-wall-destruction.vkscene` | `output/animations/real_brick_wall_destruction_banner.mp4` |
 | `football_stadium_spring_flyby.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=football_stadium`; 8 s main-entrance/tunnel/360°/roof fly-out) | `assets/scenes/football-stadium.vkscene` | `output/animations/football_stadium_spring_flyby_banner.mp4` |
 | `football_stadium_night_flyby.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=football_stadium_night`) | `assets/scenes/football-stadium.vkscene` | `output/animations/football_stadium_night_flyby_banner.mp4` |
+| `stadium_human_walk_8s.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=stadium_human_walk|stadium-human-walk|stadium_walk|stadium-walk|football_stadium_human_walk|football-stadium-human-walk`; 8 s entrance tunnel -> follow/orbit walking human -> west goal swoop -> roof exit aerial, 135 full-anatomy Character tracks, 480 px WebM banner) | `assets/scenes/football-stadium-human-walk.vkscene` | `output/animations/stadium_human_walk_8s_banner.mp4` (project also copied to `output/animations/stadium_human_walk_8s.vkanim`) |
 | `madeira_river_cinematic.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=madeira_river\|madeira-river\|madeira_cinematic\|madeira-cinematic`; 8 s aerial -> Ribeira da Janela valley descent with tropical vegetation) | `assets/scenes/madeira-river-cinematic.vkscene` | `output/animations/madeira_river_cinematic_banner.mp4` |
 | `human_walk_4s.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=human_walk`, 150 multilayer-anatomy tracks: 86 gait-articulated bones incl fingers/toes/vertebrae/clavicles, 24 muscle activations, toe/arch/hand/fat/breath/heartbeat channels, camera/environment, banner; companion `human_walk_in_place_4s.vkanim`; `VULKAN_ANIMATION_PROJECT_OUTPUT` redirects) | `assets/scenes/human-character.vkscene` | `output/animations/human_walk_4s_banner.mp4` / `human_walk_in_place_4s_banner.mp4` |
 | `matrix_sphere.vkanim` (written by `VULKAN_ANIMATION_AUTOTEST=matrix_sphere`) | `assets/scenes/matrix-sphere.vkscene` | `output/animations/matrix_sphere_banner.mp4` (project also copied to `output/animations/matrix_sphere.vkanim`) |
@@ -40,7 +41,8 @@ Banner-overlay exports use new `*_banner.mp4` filenames so existing clean
 `main_grass_forest` / `main-forest`, `wall_destruction`, `real_brick_wall`,
 `football_stadium`, `football_stadium_night`, `human_walk`,
 `human_walk_in_place`, `madeira_river` / `madeira-river` / `madeira_cinematic` /
-`madeira-cinematic`) keep `VULKAN_ANIMATION_OUTPUT` as the render output directory
+`madeira-cinematic`, `stadium_human_walk` / `stadium-human-walk` / `stadium_walk` /
+`stadium-walk` / `football_stadium_human_walk` / `football-stadium-human-walk`) keep `VULKAN_ANIMATION_OUTPUT` as the render output directory
 (default `output/animations`) and save their `.vkanim` projects to this directory by
 default. The separate `human_anatomy_validation` autotest writes clean inspection
 stills (`frame_000.png`..`frame_010.png`), `manifest.json` and
@@ -48,7 +50,7 @@ stills (`frame_000.png`..`frame_010.png`), `manifest.json` and
 tracked project to this directory). `scripts/render_cinematics.sh` supports targets `brick_text`,
 `procedural_biomes`, `matrix_sphere`, `main`, `human_walk`,
 `human_walk_in_place`, `football_stadium_spring`, `football_stadium_night`,
-`wall_destruction`, `real_brick_wall`, `madeira_river` and `all`; with no
+`wall_destruction`, `real_brick_wall`, `madeira_river`, `stadium_human_walk` and `all`; with no
 arguments it renders the four original 4 s banner MP4s and refreshes their
 project copies, verifying resolution/frames/duration/codec with `ffprobe` and
 scanning logs for validation errors. Set

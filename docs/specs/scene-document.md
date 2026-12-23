@@ -16,13 +16,13 @@ scene. Application settings/directories are supplied by `.vksettings`
 (`docs/specs/settings-document.md`).
 
 The **built-in scene library lives in [`assets/scenes/`](../../assets/scenes/)**,
-one `<scene-type>.vkscene` file per built-in scene (thirty-two files: `empty`,
+one `<scene-type>.vkscene` file per built-in scene (thirty-three files: `empty`,
 `main`, `open-world`, `dynamic-materials`, `lisbon`, `madeira`, `madeira-river-cinematic`, `desert`,
 `test`, `music`, `pattern-test`, `blend-test`, `displacement-test`,
 `visibility-test`, `lighting-test`, `volumetric-sunlight`, `surface-water-weather`,
 `water-environments`, `surface-mapping`, `sdf-materials`, `realism`,
 `wall-destruction`, `real-brick-wall-destruction`, `brick-text-cinematic`, `procedural-biome-text`,
-`surface-effects-lab`, `procedural-texture-lab`, `football-stadium`,
+`surface-effects-lab`, `procedural-texture-lab`, `football-stadium`, `football-stadium-human-walk`,
 `human-character`, `human-anatomy-validation`, `tree-lab-validation` and `matrix-sphere`). The build stages the directory to
 `bin/assets/scenes/`.
 
@@ -111,7 +111,7 @@ one `<scene-type>.vkscene` file per built-in scene (thirty-two files: `empty`,
   `volumetric-sunlight`, `surface-water-weather`, `water-environments`, `surface-mapping`,
   `sdf-materials`, `realism`, `wall-destruction`,
   `real-brick-wall-destruction`, `brick-text-cinematic`, `procedural-biome-text`,
-  `surface-effects-lab`, `procedural-texture-lab`, `football-stadium`,
+  `surface-effects-lab`, `procedural-texture-lab`, `football-stadium`, `football-stadium-human-walk`,
   `human-character`, `human-anatomy-validation`, `tree-lab-validation` and `matrix-sphere`).
 - `sceneName` is the scene's authored name; `metadata.name` is the document
   name. `worldSize`/`chunkSize` are positive recipe bounds with
@@ -432,6 +432,19 @@ Program schema:
   source bases that `MyApp::prepareLoadOptions()` warms in the procedural
   material cache before the content build.
 
+The **Football Stadium Human Walk** (`football-stadium-human-walk`) reuses the
+same `SceneProgramScene` model-program path and copies the nine stadium model
+references/pitch blocks from `football-stadium.vkscene` while adding the
+multilayer human `sceneConfiguration.character` definition from
+`human-character.vkscene` and a `cinematicCharacterWalk` metadata block
+(`enabled`, `pitchTopY = 0.1`, start `(0, 0.1, 33)`, goal `(-52.5, 0.1, 0)`,
+`speed = 1.35`, `cycleSeconds = 0.9`). Its required features add `dynamic-sdf`,
+`character`, `human-character`, `character-anatomy` and `stadium-human-walk`;
+`MyApp::activeSceneHasHumanCharacter()` detects the `character` block, configures
+and updates the `HumanCharacterStudioController` each frame and uploads its
+dynamic SDF bodies into the stadium raymarch pass. See
+`docs/specs/stadium-human-walk.md`.
+
 The **Football Stadium** (`football-stadium`) is the reference model-program
 scene and has no dedicated C++ loader or brush catalog. The scene document
 embeds no program: `sceneConfiguration.models` references nine categorized
@@ -635,8 +648,8 @@ glyphs, shadow maps, topology or GPU state.
 
 ## Tests
 
-- `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (390
-  checks, 0 failures): built-in library discovery (32 documents, including
+- `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (399
+  checks, 0 failures): built-in library discovery (33 documents, including
   `volumetric-sunlight`, `surface-water-weather`, `water-environments`,
   `tree-lab-validation`, `human-anatomy-validation`, `madeira-river-cinematic`,
   `matrix-sphere`, `wall-destruction`, `real-brick-wall-destruction` and the
@@ -646,7 +659,7 @@ glyphs, shadow maps, topology or GPU state.
   missing-field rejection, forbidden-state/light/layer/camera/asset validation,
   portable/referenced export and asset availability, and the Open World
   terrain configuration codec. Weather document/profile coupling is covered by
-  `tests/weather_document_test.cpp` / `scripts/test_weather_documents.sh` (890
+  `tests/weather_document_test.cpp` / `scripts/test_weather_documents.sh` (891
   checks) and `tests/climate_simulation_test.cpp` /
   `scripts/test_climate_simulation.sh` (119 checks). Water environment,
   painted river, stadium pitch, Madeira cinematic, Tree Lab validation and

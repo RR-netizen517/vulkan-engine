@@ -39,13 +39,20 @@ AnimationTrack& ensureTrack(AnimationSequence& sequence, const char* id,
     return track;
 }
 
-void addConstTrack(AnimationSequence& sequence, const char* id,
-                   const char* displayName, const AnimationValue& value) {
+void addConstTrackDuration(AnimationSequence& sequence, const char* id,
+                           const char* displayName,
+                           const AnimationValue& value,
+                           double durationSeconds) {
     AnimationTrack& track =
         ensureTrack(sequence, id, displayName, InterpolationMode::Constant);
     track.addKeyframe(0.0, value, InterpolationMode::Constant);
-    track.addKeyframe(HumanWalkAnimation::kDurationSeconds, value,
-                      InterpolationMode::Constant);
+    track.addKeyframe(durationSeconds, value, InterpolationMode::Constant);
+}
+
+void addConstTrack(AnimationSequence& sequence, const char* id,
+                   const char* displayName, const AnimationValue& value) {
+    addConstTrackDuration(sequence, id, displayName, value,
+                          HumanWalkAnimation::kDurationSeconds);
 }
 
 void setJsonNumber(geojson::Value& object, const char* key, double value) {
@@ -192,44 +199,16 @@ std::vector<CharacterBoneId> HumanWalkAnimation::gaitDrivenBones() {
     return bones;
 }
 
-AnimationProject HumanWalkAnimation::buildProject(
-    const std::string& scenePath, const CharacterGaitParameters& gait,
-    bool inPlace, const RenderSettings& renderSettings) {
-    AnimationProject project;
-    project.name = inPlace ? "Human Walk In-Place (4 s)"
-                           : "Human Walk Forward (4 s)";
-    project.description =
-        "Deterministic four-second multilayer-anatomy humanoid walking cycle "
-        "generated from the CharacterGait solver: full articulated skeleton "
-        "(trunk/spine detail, pelvis/hips/knees/ankles/toes, clavicles/"
-        "scapulae, shoulders/elbows/wrists, finger phalanges), pelvis weight "
-        "transfer and hip rotation, head stabilization, toe/finger motion, "
-        "gait-sampled muscle activations, breathing/heartbeat and soft-tissue "
-        "channels; editable through stable Character.* tracks in Animation "
-        "Studio (120 frames at 30 FPS).";
-    project.sceneRecipe.sceneType = "referenced";
-    project.sceneRecipe.sceneName = "Human Character";
-    project.setSceneReference(scenePath, "Human Character", 0);
-    project.sceneRecipe.requiredFeatures =
-        {"sdf", "raymarch", "dynamic-sdf", "character",
-         "human-character", "character-skin", "character-anatomy"};
-    project.setFrameRate(kFrameRate);
-    project.durationSeconds = kDurationSeconds;
-    project.ensureDefaultSequence();
-    AnimationSequence& seq = project.sequences[0];
-    seq.name = inPlace ? "Walk In-Place" : "Walk Forward";
-    seq.durationSeconds = kDurationSeconds;
-    seq.transition.type = SequenceTransition::Type::Cut;
-    seq.overlayLayers = OverlayLayer::brandingDefaults();
-    seq.renderSettings = renderSettings;
-    project.renderSettings = renderSettings;
-    if (inPlace) {
-        seq.renderSettings.videoPath = "human_walk_in_place_4s_banner.mp4";
-        project.renderSettings.videoPath = "human_walk_in_place_4s_banner.mp4";
-    }
-    seq.camera.lookAtTargetActive = true;
-    seq.camera.showPath = true;
-
+bool HumanWalkAnimation::appendGaitTracks(
+    AnimationSequence& seq, const CharacterGaitParameters& gait,
+    double durationSeconds, const glm::vec3& rootOffset,
+    const glm::quat& rootOrientation, bool inPlace) {
+    if (!std::isfinite(durationSeconds) || durationSeconds <= 0.0 ||
+        !gait.valid())
+        return false;
+    if (!std::isfinite(rootOffset.x) || !std::isfinite(rootOffset.y) ||
+        !std::isfinite(rootOffset.z))
+        return false;
     // Create every dynamic track first: AnimationSequence::tracks is a
     // std::vector, so cached references/pointers must be taken only after all
     // ensureTrack() calls that can reallocate it.
@@ -369,7 +348,7 @@ AnimationProject HumanWalkAnimation::buildProject(
     AnimationTrack* pelvisVerticalPtr =
         seq.findTrack("Character.Pelvis.VerticalOffset");
     if (!rootPositionPtr || !rootRotationPtr || !breathingPtr ||
-        !pelvisVerticalPtr) return AnimationProject{};
+        !pelvisVerticalPtr) return false;
     AnimationTrack& rootPosition = *rootPositionPtr;
     AnimationTrack& rootRotation = *rootRotationPtr;
     AnimationTrack& breathing = *breathingPtr;
@@ -380,7 +359,7 @@ AnimationProject HumanWalkAnimation::buildProject(
     for (CharacterBoneId bone : boneIds) {
         AnimationTrack* track = seq.findTrack(
             CharacterPropertyChannels::bonePropertyId(bone));
-        if (!track) return AnimationProject{};
+        if (!track) return false;
         boneTracks.push_back(track);
     }
     std::unordered_map<std::string, AnimationTrack*> floatTracks;
@@ -388,36 +367,41 @@ AnimationProject HumanWalkAnimation::buildProject(
                         sizeof(dynamicFloatChannels[0]));
     for (const char* id : dynamicFloatChannels) {
         AnimationTrack* track = seq.findTrack(id);
-        if (!track) return AnimationProject{};
+        if (!track) return false;
         floatTracks.emplace(id, track);
     }
 
     CharacterSkeleton skeleton;
     const int frameCount =
-        static_cast<int>(std::lround(kDurationSeconds * kFrameRate));
+        static_cast<int>(std::lround(durationSeconds * kFrameRate));
     for (int frame = 0; frame <= frameCount; ++frame) {
         const double t = static_cast<double>(frame) / kFrameRate;
         const float tf = static_cast<float>(t);
         SkeletonPose pose;
         GaitSample sample;
         if (!CharacterGait::evaluate(skeleton, gait, tf, pose, &sample)) {
-            return AnimationProject{};
+            return false;
         }
-        glm::vec3 root = pose.rootPosition;
+        glm::vec3 localRoot = pose.rootPosition;
+        if (inPlace) localRoot.z = 0.0f;
+        glm::vec3 root = rootOffset + rootOrientation * localRoot;
         if (inPlace) root.z = 0.0f;
         rootPosition.addKeyframe(t, AnimationValue::fromVec3(root),
                                  InterpolationMode::Linear);
-        rootRotation.addKeyframe(t, AnimationValue::fromQuat(pose.rootRotation),
-                                 InterpolationMode::Linear);
+        rootRotation.addKeyframe(
+            t,
+            AnimationValue::fromQuat(
+                glm::normalize(rootOrientation * pose.rootRotation)),
+            InterpolationMode::Linear);
         pelvisVertical.addKeyframe(
             t,
             AnimationValue::fromFloat(
                 pose.localOffsets[static_cast<size_t>(
                     CharacterBoneId::Pelvis)].y),
             InterpolationMode::Linear);
-        // One slow breath per 4 s cycle; integer periods keep a seamless loop.
-        const double breathAngle =
-            glm::two_pi<double>() * t / kDurationSeconds;
+        // Physiological frequencies (0.25 Hz breathing, 0.5 Hz soft tissue,
+        // 1.25 Hz heartbeat) independent of the shot duration.
+        const double breathAngle = glm::two_pi<double>() * 0.25 * t;
         const float breath =
             static_cast<float>(0.5 - 0.5 * std::cos(breathAngle));
         breathing.addKeyframe(t, AnimationValue::fromFloat(breath),
@@ -438,12 +422,10 @@ AnimationProject HumanWalkAnimation::buildProject(
                     t, AnimationValue::fromFloat(value),
                     InterpolationMode::Linear);
         };
-        const float softTissueWave = 0.5f - 0.5f * std::cos(
-            glm::two_pi<float>() * 2.0f * tf /
-            static_cast<float>(kDurationSeconds));
-        const float heartWave = 0.5f - 0.5f * std::cos(
-            glm::two_pi<float>() * 5.0f * tf /
-            static_cast<float>(kDurationSeconds));
+        const float softTissueWave =
+            0.5f - 0.5f * std::cos(glm::two_pi<float>() * 0.5f * tf);
+        const float heartWave =
+            0.5f - 0.5f * std::cos(glm::two_pi<float>() * 1.25f * tf);
         addFloat("Character.Body.Heartbeat", 0.12f + 0.05f * heartWave);
         // Soft-tissue envelope modulation: small deterministic step-frequency
         // volume shift on the fat layers (the skin/fat primitives also move
@@ -543,26 +525,76 @@ AnimationProject HumanWalkAnimation::buildProject(
                  clamp01(0.10f + 0.35f * rightCurl));
     }
 
-    addConstTrack(seq, "Character.Body.BreathRate", "Breathing Rate (Hz)",
-                  AnimationValue::fromFloat(0.25f));
-    addConstTrack(seq, "Character.Body.PosturalSway",
-                  "Postural Sway Amplitude", AnimationValue::fromFloat(0.25f));
-    addConstTrack(seq, "Character.Face.Jaw.Open", "Jaw Open",
-                  AnimationValue::fromFloat(0.0f));
-    addConstTrack(seq, "Character.Face.LeftEye.Blink", "Left Eye Blink",
-                  AnimationValue::fromFloat(0.0f));
-    addConstTrack(seq, "Character.Face.RightEye.Blink", "Right Eye Blink",
-                  AnimationValue::fromFloat(0.0f));
-    addConstTrack(seq, "Character.Face.Gaze.Yaw", "Gaze Yaw (deg)",
-                  AnimationValue::fromFloat(0.0f));
-    addConstTrack(seq, "Character.Face.Gaze.Pitch", "Gaze Pitch (deg)",
-                  AnimationValue::fromFloat(0.0f));
-    addConstTrack(seq, "Character.LeftShoulder.Abduction",
-                  "Left Shoulder Abduction",
-                  AnimationValue::fromFloat(gait.armAbduction));
-    addConstTrack(seq, "Character.RightShoulder.Abduction",
-                  "Right Shoulder Abduction",
-                  AnimationValue::fromFloat(gait.armAbduction));
+    auto addCharacterConst = [&](const char* id, const char* displayName,
+                                 const AnimationValue& value) {
+        addConstTrackDuration(seq, id, displayName, value, durationSeconds);
+    };
+    addCharacterConst("Character.Body.BreathRate", "Breathing Rate (Hz)",
+                          AnimationValue::fromFloat(0.25f));
+    addCharacterConst("Character.Body.PosturalSway",
+                          "Postural Sway Amplitude", AnimationValue::fromFloat(0.25f));
+    addCharacterConst("Character.Face.Jaw.Open", "Jaw Open",
+                          AnimationValue::fromFloat(0.0f));
+    addCharacterConst("Character.Face.LeftEye.Blink", "Left Eye Blink",
+                          AnimationValue::fromFloat(0.0f));
+    addCharacterConst("Character.Face.RightEye.Blink", "Right Eye Blink",
+                          AnimationValue::fromFloat(0.0f));
+    addCharacterConst("Character.Face.Gaze.Yaw", "Gaze Yaw (deg)",
+                          AnimationValue::fromFloat(0.0f));
+    addCharacterConst("Character.Face.Gaze.Pitch", "Gaze Pitch (deg)",
+                          AnimationValue::fromFloat(0.0f));
+    addCharacterConst("Character.LeftShoulder.Abduction",
+                          "Left Shoulder Abduction",
+                          AnimationValue::fromFloat(gait.armAbduction));
+    addCharacterConst("Character.RightShoulder.Abduction",
+                          "Right Shoulder Abduction",
+                          AnimationValue::fromFloat(gait.armAbduction));
+
+    return true;
+}
+
+AnimationProject HumanWalkAnimation::buildProject(
+    const std::string& scenePath, const CharacterGaitParameters& gait,
+    bool inPlace, const RenderSettings& renderSettings) {
+    AnimationProject project;
+    project.name = inPlace ? "Human Walk In-Place (4 s)"
+                           : "Human Walk Forward (4 s)";
+    project.description =
+        "Deterministic four-second multilayer-anatomy humanoid walking cycle "
+        "generated from the CharacterGait solver: full articulated skeleton "
+        "(trunk/spine detail, pelvis/hips/knees/ankles/toes, clavicles/"
+        "scapulae, shoulders/elbows/wrists, finger phalanges), pelvis weight "
+        "transfer and hip rotation, head stabilization, toe/finger motion, "
+        "gait-sampled muscle activations, breathing/heartbeat and soft-tissue "
+        "channels; editable through stable Character.* tracks in Animation "
+        "Studio (120 frames at 30 FPS).";
+    project.sceneRecipe.sceneType = "referenced";
+    project.sceneRecipe.sceneName = "Human Character";
+    project.setSceneReference(scenePath, "Human Character", 0);
+    project.sceneRecipe.requiredFeatures =
+        {"sdf", "raymarch", "dynamic-sdf", "character",
+         "human-character", "character-skin", "character-anatomy"};
+    project.setFrameRate(kFrameRate);
+    project.durationSeconds = kDurationSeconds;
+    project.ensureDefaultSequence();
+    AnimationSequence& seq = project.sequences[0];
+    seq.name = inPlace ? "Walk In-Place" : "Walk Forward";
+    seq.durationSeconds = kDurationSeconds;
+    seq.transition.type = SequenceTransition::Type::Cut;
+    seq.overlayLayers = OverlayLayer::brandingDefaults();
+    seq.renderSettings = renderSettings;
+    project.renderSettings = renderSettings;
+    if (inPlace) {
+        seq.renderSettings.videoPath = "human_walk_in_place_4s_banner.mp4";
+        project.renderSettings.videoPath = "human_walk_in_place_4s_banner.mp4";
+    }
+    seq.camera.lookAtTargetActive = true;
+    seq.camera.showPath = true;
+
+    if (!appendGaitTracks(seq, gait, kDurationSeconds, glm::vec3(0.0f),
+                          glm::quat(1.0f, 0.0f, 0.0f, 0.0f), inPlace)) {
+        return AnimationProject{};
+    }
 
     // Single continuous fixed oblique side/front shot: keeping the camera
     // stationary while the character travels 3 m forward across the textured

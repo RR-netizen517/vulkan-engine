@@ -4073,6 +4073,7 @@ public:
     bool activeSceneIsBrickText() const;
     bool activeSceneIsMatrixSphere() const;
     bool activeSceneIsHumanCharacter() const;
+    bool activeSceneHasHumanCharacter() const;
     bool activeSceneIsBiomeText() const;
     void syncCinematicSceneRuntime(float sceneTimeSeconds);
     void syncHumanCharacterValidationState(const SceneDocument* document);
@@ -4563,7 +4564,7 @@ public:
                 ? &realBrickSimulation_ : nullptr);
             r->setDynamicSdfBodiesOverride(activeSceneIsBrickText()
                 ? &brickTextRuntime_.bodies()
-                : (activeSceneIsHumanCharacter()
+                : (activeSceneHasHumanCharacter()
                     ? &humanCharacterController_.bodies() : nullptr));
             r->uploadDynamicSdf(static_cast<uint32_t>(getCurrentFrame()));
         }

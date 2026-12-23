@@ -13,7 +13,7 @@ scene depth.
 
 | File | Purpose |
 |---|---|
-| `FoliageRenderer.hpp`, `.cpp` | Atlas load (stb_image) and split into six 512 px array layers with full mip chains, sampler/descriptor/pipeline creation, CPU card upload, wind state, the draw call and the CPU atlas preview used by the editor. |
+| `FoliageRenderer.hpp`, `.cpp` | Atlas load (stb_image) and split into six 512 px array layers with full mip chains (the multi-region `vkCmdCopyBufferToImage` sets `bufferImageHeight = cellHeight` so source regions do not overlap and validation stays clean), sampler/descriptor/pipeline creation, CPU card upload, wind state, the draw call and the CPU atlas preview used by the editor. |
 
 ## Pass placement
 

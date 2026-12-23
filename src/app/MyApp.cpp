@@ -27,6 +27,7 @@
 #include "src/core/character/CharacterVisualizationMode.hpp"
 #include "src/core/character/PosePreset.hpp"
 #include "src/app/controllers/MadeiraCinematicProject.hpp"
+#include "src/app/controllers/StadiumHumanWalkProject.hpp"
 #include "src/world/scenes/document/SceneDocumentLibrary.hpp"
 #include "src/core/io/DocumentJson.hpp"
 #include "src/geometry/sdf/types/SdfPitchGrass.hpp"
@@ -3963,6 +3964,14 @@ bool MyApp::activeSceneIsHumanCharacter() const {
             type->id == HumanAnatomyValidationProject::kSceneTypeId);
 }
 
+bool MyApp::activeSceneHasHumanCharacter() const {
+    if (activeSceneIsHumanCharacter()) return true;
+    if (!sceneManager_ || sceneManager_->tabCount() == 0) return false;
+    const scene::SceneType* type = sceneManager_->activeType();
+    return type != nullptr && type->document &&
+           type->document->configObject("character") != nullptr;
+}
+
 void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
     if (!humanCharacterController_.configured()) return;
     std::string poseKey;
@@ -4110,7 +4119,7 @@ void MyApp::syncCinematicSceneRuntime(float sceneTimeSeconds) {
         }
         matrixSphereRuntime_.update(sceneTimeSeconds);
     }
-    if (activeSceneIsHumanCharacter()) {
+    if (activeSceneHasHumanCharacter()) {
         const scene::SceneType* activeType =
             sceneManager_ ? sceneManager_->activeType() : nullptr;
         const SceneDocument* document =
@@ -4128,7 +4137,8 @@ void MyApp::syncCinematicSceneRuntime(float sceneTimeSeconds) {
         }
         syncHumanCharacterValidationState(document);
         humanCharacterController_.update(sceneTimeSeconds);
-        if (!humanCharacterStudioAutoShown_ && humanCharacterStudioWidget) {
+        if (!humanCharacterStudioAutoShown_ && humanCharacterStudioWidget &&
+            activeSceneIsHumanCharacter()) {
             humanCharacterStudioAutoShown_ = true;
             humanCharacterStudioWidget->show();
         }
@@ -5453,6 +5463,8 @@ void MyApp::checkAnimationAutoTest() {
             wantedType = scene::kMainType;
         else if (mode == "matrix_sphere" || mode == "matrix-sphere")
             wantedType = scene::kMatrixSphereType;
+        else if (StadiumHumanWalkProject::isAutotestMode(mode))
+            wantedType = scene::kFootballStadiumHumanWalkType;
         else if (mode == "football_stadium" || mode == "football-stadium" ||
                  mode == "football_stadium_night" || mode == "football-stadium-night")
             wantedType = scene::kFootballStadiumType;
@@ -5626,7 +5638,8 @@ void MyApp::startPendingAnimationAutoTest() {
          mode == "human_walk_in_place" || mode == "human-walk-in-place" ||
          mode == "human_character_walk_in_place" ||
          HumanAnatomyValidationProject::isAutotestMode(mode) ||
-         MadeiraCinematicProject::isAutotestMode(mode))
+         MadeiraCinematicProject::isAutotestMode(mode) ||
+         StadiumHumanWalkProject::isAutotestMode(mode))
             ? SettingsDocument::loadActive().animationOutputDirectory()
             : "animation_autotest");
     // Restart-acceptance runs reuse the exact project document saved by the
@@ -6987,6 +7000,73 @@ void MyApp::startPendingAnimationAutoTest() {
         if (!animationStudio_->startRender()) {
             std::cout << "[AnimationStudioTest] madeira_river startRender "
                          "failed: "
+                      << animationStudio_->lastErrorMessage() << std::endl;
+            animationAutoTestEnabled_ = false;
+            requestClose();
+        }
+        return;
+    }
+    if (StadiumHumanWalkProject::isAutotestMode(mode)) {
+        const scene::SceneType* type =
+            sceneTypes_.find(scene::kFootballStadiumHumanWalkType);
+        if (!type || !type->document) {
+            std::cout << "[AnimationStudioTest] stadium human walk scene "
+                         "document missing from registry (expected "
+                      << StadiumHumanWalkProject::kSceneFileName << ")\n";
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        const uint32_t walkW = static_cast<uint32_t>(std::max(
+            16, envInt("VULKAN_ANIMATION_WIDTH",
+                       StadiumHumanWalkProject::kDefaultWidth)));
+        const uint32_t walkH = static_cast<uint32_t>(std::max(
+            16, envInt("VULKAN_ANIMATION_HEIGHT",
+                       StadiumHumanWalkProject::kDefaultHeight)));
+        RenderSettings rs = makeCinematicRenderSettings(
+            StadiumHumanWalkProject::kVideoFileName, outDir, walkW, walkH);
+        applyPreviewOverride(rs);
+        const std::string scenePath = SettingsDocument::loadActive()
+            .documentPath(SettingsDocumentKind::Scene,
+                          StadiumHumanWalkProject::kSceneFileName);
+        AnimationProject built = StadiumHumanWalkProject::buildProject(
+            scenePath, type->document.get(), rs);
+        if (built.sequences.empty()) {
+            std::cout << "[AnimationStudioTest] stadium human walk project "
+                         "build failed\n";
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        animationStudio_->project() = std::move(built);
+        animationStudio_->configureClockForActiveSequence();
+        animationStudio_->clock().setFrame(0);
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+        std::string saveErr;
+        std::string projectPath;
+        if (!saveAnimationAutoTestProject(
+                animationStudio_->project(),
+                StadiumHumanWalkProject::kProjectFileName, &projectPath,
+                &saveErr)) {
+            std::cout << "[AnimationStudioTest] stadium human walk save "
+                         "failed: "
+                      << saveErr << std::endl;
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        std::cout << "[AnimationStudioTest] saved recipe project: "
+                  << projectPath
+                  << " frames=" << StadiumHumanWalkProject::kFrameCount
+                  << " fps=" << StadiumHumanWalkProject::kFrameRate
+                  << " duration=" << StadiumHumanWalkProject::kDurationSeconds
+                  << " scene=" << scenePath << std::endl;
+        animationAutoTestStarted_ = true;
+        animationAutoTestPendingStart_ = false;
+        if (!animationStudio_->startRender()) {
+            std::cout << "[AnimationStudioTest] stadium human walk "
+                         "startRender failed: "
                       << animationStudio_->lastErrorMessage() << std::endl;
             animationAutoTestEnabled_ = false;
             requestClose();
