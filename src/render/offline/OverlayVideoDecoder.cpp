@@ -176,7 +176,14 @@ bool OverlayVideoDecoder::open(const std::string& path, std::string* error) {
     }
     impl_->streamIndex = stream;
     AVStream* videoStream = impl_->format->streams[stream];
-    const AVCodec* decoder = avcodec_find_decoder(videoStream->codecpar->codec_id);
+    const AVCodec* decoder = nullptr;
+    if (videoStream->codecpar->codec_id == AV_CODEC_ID_VP9) {
+        // FFmpeg's native VP9 decoder drops the WebM VP9 alpha plane; libvpx
+        // preserves yuva420p alpha for transparent overlays. Fall back to the
+        // generic decoder only when libvpx is unavailable (opaque VP9).
+        decoder = avcodec_find_decoder_by_name("libvpx-vp9");
+    }
+    if (!decoder) decoder = avcodec_find_decoder(videoStream->codecpar->codec_id);
     if (!decoder) {
         impl_->close();
         return fail(error, "no decoder for overlay video codec in '" + path + "'");

@@ -6,9 +6,11 @@
 
 // Sequential FFmpeg (libavformat/libavcodec/libswscale) video reader used by
 // OverlayCompositor's Video overlay layers. Frames are returned as top-down
-// RGBA8 at the stream's native resolution and cached in a short lookahead
-// queue; playback time loops inside [0, duration) when requested or holds the
-// last frame otherwise. Without FFmpeg open() fails with a clear error.
+// straight-alpha RGBA8 at the stream's native resolution (WebM VP9 alpha is
+// decoded through libvpx-vp9 to preserve the alpha plane; opaque MP4/H.264
+// frames carry alpha=255) and cached in a short lookahead queue. Playback time
+// loops inside [0, duration) when requested or holds the last frame otherwise.
+// Without FFmpeg open() fails with a clear error.
 class OverlayVideoDecoder {
 public:
     OverlayVideoDecoder();

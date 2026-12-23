@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the green-screen Animation Studio branding banner video.
+"""Generate the transparent Animation Studio branding banner video.
 
-The 4 s, 1280x720, 30 FPS clip is a seamless procedural loop on a pure #00FF00
-chroma-key field. Bottom-left holds the engine branding as an actual 3D scene:
+The 4 s, 1280x720, 30 FPS clip is a seamless procedural loop rendered on a
+transparent alpha background (VP9 alpha WebM by default; legacy green-screen
+MP4 optional via an .mp4 --output path). Bottom-left holds the engine branding
+as an actual 3D scene:
 
 * **3D octree + SDF logo** - a smooth-union wobbly SDF blob (breathing
   ellipsoid plus heavily smooth-blended lobes, inspired by the original logo)
@@ -17,7 +19,7 @@ chroma-key field. Bottom-left holds the engine branding as an actual 3D scene:
   corner signs: cells that touch the zero level set subdivide, corner nodes
   deform along the SDF gradient, interior-solid cells are skipped, and nodes
   along the laser tunnel shrink/retract or disappear as the ray removes
-  material. Cube edges/faces crossed by the active wordmark plasma rays are
+  material. Cube edges crossed by the active wordmark plasma rays are
   warmed by a shared ray-light field, and cube vertices near a ray light up
   with warm halo + white-hot node glints (`text_ray_paths`,
   `octree_ray_light_field`).
@@ -30,8 +32,10 @@ chroma-key field. Bottom-left holds the engine branding as an actual 3D scene:
   procedural and volumetric: flowing 3D fBm strata/cell bands, cyan/teal
   gradient, key/specular/Fresnel lighting and raymarched volumetric lightning
   filaments integrated through the glyph depth with a soft glow bloom.
-  Adaptive cube lattices rebuilt from the warped text SDF deform along its
-  gradient and surround/overlay the glyphs with the logo's octree cube style.
+  Adaptive transparent wireframe cube lattices rebuilt from the warped text SDF
+  deform along its gradient and surround/overlay the glyphs with the logo's
+  octree cube style (unfilled interiors keep alpha output clean on light
+  footage).
 * **Ray animation** - intense comet-like plasma rays are emitted from behind
   the "hdlopesrocha" wordmark glyphs (cool-white source glints, white-hot cores
   and amber/cyan curved trails) and stream into the SDF-centre focus inside
@@ -46,7 +50,7 @@ chroma-key field. Bottom-left holds the engine branding as an actual 3D scene:
   plasma embers.
 
 Animation Studio's Video overlay layer composites this clip over final frames
-with chroma-key enabled, removing the green backdrop in exported animations.
+using its straight alpha channel, so no green-screen mask is needed.
 
 Run from the repository root (Python 3 + Pillow + NumPy + ffmpeg):
 
@@ -77,7 +81,6 @@ FRAMES = int(round(FPS * DURATION))
 ROI_X, ROI_Y = 0, 320
 ROI_W, ROI_H = 1040, 400
 
-GREEN = np.array([0.0, 1.0, 0.0], dtype=np.float32)
 CYAN = np.array([0.22, 0.95, 1.00], dtype=np.float32)
 TEAL = np.array([0.04, 0.56, 0.68], dtype=np.float32)
 ICE = np.array([0.88, 0.99, 1.00], dtype=np.float32)
@@ -664,18 +667,16 @@ def draw_octree(cubes, ph, supersample=2, ray_light=None):
         else:
             corner_light = np.zeros(8, dtype=np.float32)
         heat = min(1.0, removal * 0.85)
+        # Transparent output keeps cube interiors unfilled: overlapping face
+        # fills would tile into large translucent blocks over light footage
+        # (the legacy chroma key used to discard them). Wireframes carry the
+        # octree volume cleanly on any background.
         if near:
-            face = mix_color((14, 72, 150), (170, 88, 34), heat)
-            for f in CUBE_FACES[1:]:
-                draw.polygon([pts[i] for i in f], fill=(face[0], face[1], face[2], 74))
             edge = mix_color((105, 236, 255), hot_edge, heat)
             width = 2 if depth <= 3 else 1
             for a, b in CUBE_EDGES:
                 draw.line([pts[a], pts[b]], fill=(edge[0], edge[1], edge[2], 236), width=width)
         else:
-            face = mix_color((12, 52, 128), (150, 78, 38), heat)
-            for f in CUBE_FACES[:3]:
-                draw.polygon([pts[i] for i in f], fill=(face[0], face[1], face[2], 92))
             edge = mix_color((54, 154, 232), hot_edge, heat)
             alpha = 196 if depth <= 2 else 148
             width = 2 if depth <= 1 else 1
@@ -728,7 +729,7 @@ def render_logo_scene(ph):
     r = np.hypot(xx + 0.5 - LOGO_CX, yy + 0.5 - LOGO_CY)
     # Pulsing aura behind the logo.
     pulse = 0.5 + 0.5 * math.sin(2.0 * ph)
-    aura_a = np.exp(-((r / (118.0 + 8.0 * pulse)) ** 4)) * (0.42 + 0.10 * pulse)
+    aura_a = np.exp(-((r / (118.0 + 8.0 * pulse)) ** 4)) * (0.28 + 0.08 * pulse)
     base = np.zeros((LOGO_H, LOGO_W, 4), dtype=np.float32)
     base[..., :3] = CYAN
     base[..., 3] = aura_a.astype(np.float32)
@@ -1421,25 +1422,21 @@ def render_text_cubes(cfg, sdf: np.ndarray, ph: float):
                     p1 = f[c] if c < 4 else b[c - 4]
                     draw.line([p0, p1], fill=(120, 238, 255, alpha), width=1)
                 continue
+            # Low face coverage: transparent overlays composite these patches
+            # directly, so heavy tile fills would read as rectangular blocks on
+            # light footage (the old green key hid them). Keep faces subtle and
+            # let the wireframe/glyph edges carry the octree look.
             if boundary:
-                face_fill = (14, 72, 150, 66)
+                face_fill = (14, 72, 150, 16)
                 edge = (105, 236, 255, 232)
                 width = 2
             else:
-                face_fill = (12, 52, 128, 90)
+                face_fill = (12, 52, 128, 20)
                 edge = (54, 154, 232, 190)
                 width = 2 if depth <= 1 else 1
-            faces = (
-                [f[0], f[1], f[2], f[3]],
-                [b[0], b[1], b[2], b[3]],
-                [f[0], f[1], b[1], b[0]],
-                [f[1], f[2], b[2], b[1]],
-                [f[2], f[3], b[3], b[2]],
-                [f[3], f[0], b[0], b[3]],
-            )
-            fill_faces = (faces[2], faces[3], faces[0]) if not boundary else (faces[2], faces[3])
-            for face in fill_faces:
-                draw.polygon(face, fill=face_fill)
+            # Transparent output: leave cube interiors unfilled so the shared
+            # cube-grid faces cannot tint light footage as rectangular blocks;
+            # wireframes, glyphs and soft glow carry the octree look.
             for a, c in [(0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 5), (2, 6), (3, 7)]:
                 p0 = f[a] if a < 4 else b[a - 4]
                 p1 = f[c] if c < 4 else b[c - 4]
@@ -1506,6 +1503,15 @@ def render_text_3d(cfg, sdf_base: np.ndarray, ph: float, t: float) -> np.ndarray
     bloom_a = np.clip(emission_bloom * 0.34, 0.0, 0.62)
     canvas.over(np.array([0.55, 0.93, 1.0], dtype=np.float32), bloom_a.astype(np.float32))
     canvas.over_image(front_cubes, 0, 0)
+    # Fade patch borders to zero so soft glow/rings/faces never end in a
+    # rectangular alpha seam when composited transparently.
+    fx = np.arange(w, dtype=np.float32) + 0.5
+    fy = np.arange(h, dtype=np.float32) + 0.5
+    border = (
+        smoothstep(0.0, 10.0, np.minimum(fx, w - fx))[None, :]
+        * smoothstep(0.0, 10.0, np.minimum(fy, h - fy))[:, None]
+    )
+    canvas.a *= border.astype(np.float32)
     return np.dstack([canvas.rgb, canvas.a]).astype(np.float32)
 
 
@@ -1679,30 +1685,6 @@ def init_globals():
     _G["Y"] = (yy + 0.5).astype(np.float32)
 
 
-def composite_over_green(fg_rgb: np.ndarray, fg_a: np.ndarray) -> np.ndarray:
-    a = np.clip(fg_a, 0.0, 1.0)[..., None]
-    return np.clip(fg_rgb * a + GREEN[None, None, :] * (1.0 - a), 0.0, 1.0)
-
-
-def chroma_key_preview(rgb: np.ndarray, key=(0.0, 1.0, 0.0), similarity=0.6, smoothness=0.2) -> np.ndarray:
-    """Preview of the engine's green-dominance chroma key (straight-alpha RGBA)."""
-    key = np.array(key, dtype=np.float32)
-    dom = int(np.argmax(key))
-    others = [c for c in range(3) if c != dom]
-    d = rgb[..., dom]
-    other = np.maximum(rgb[..., others[0]], rgb[..., others[1]])
-    dominance = np.where(d > other, (d - other) / np.maximum(d, 1.0e-4), 0.0)
-    threshold = 1.0 - similarity
-    half = max(smoothness * 0.5, 1.0e-4)
-    key_amount = smoothstep(threshold - half, threshold + half, dominance)
-    matte = 1.0 - key_amount
-    safe = np.maximum(matte, 1.0e-4)[..., None]
-    fg = np.clip((rgb - (1.0 - matte[..., None]) * key[None, None, :]) / safe, 0.0, 1.0)
-    spill = np.maximum(fg[..., others[0]], fg[..., others[1]])
-    fg[..., dom] = np.minimum(fg[..., dom], spill)
-    return np.dstack([fg, matte]).astype(np.float32)
-
-
 def render_frame(index: int) -> Image.Image:
     init_globals()
     t = index / FPS
@@ -1726,11 +1708,18 @@ def render_frame(index: int) -> Image.Image:
         patch = render_text_3d(cfg, sdf, ph, t)
         canvas.over_image(patch, cfg["box"][0], cfg["box"][1])
 
-    roi_rgb = composite_over_green(canvas.rgb, canvas.a)
-    frame = np.empty((HEIGHT, WIDTH, 3), dtype=np.uint8)
-    frame[:, :] = (0, 255, 0)
-    frame[ROI_Y:ROI_Y + ROI_H, ROI_X:ROI_X + ROI_W] = np.clip(roi_rgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
-    return Image.fromarray(frame, "RGB")
+    # Straight-alpha RGBA: transparent everywhere outside the branding ROI and
+    # no green backdrop/keying anywhere, so edges composite cleanly in the
+    # engine without chroma-key halos.
+    frame = np.zeros((HEIGHT, WIDTH, 4), dtype=np.uint8)
+    roi = np.empty((ROI_H, ROI_W, 4), dtype=np.uint8)
+    alpha = np.clip(canvas.a, 0.0, 1.0)
+    roi[..., :3] = np.clip(
+        np.where(alpha[..., None] > 1.0e-4, canvas.rgb, 0.0) * 255.0 + 0.5, 0, 255
+    ).astype(np.uint8)
+    roi[..., 3] = np.clip(alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    frame[ROI_Y:ROI_Y + ROI_H, ROI_X:ROI_X + ROI_W] = roi
+    return Image.fromarray(frame, "RGBA")
 
 
 def render_frame_to_file(args):
@@ -1745,20 +1734,21 @@ def save_preview_sheet(frames_dir: Path, out_path: Path) -> None:
     picks = [0, 20, 40, 60, 80, 100]
     tiles = []
     for idx in picks:
-        frame = np.asarray(Image.open(frames_dir / f"frame_{idx:04d}.png").convert("RGB")).astype(np.float32) / 255.0
-        rgba = chroma_key_preview(frame)
+        frame = np.asarray(Image.open(frames_dir / f"frame_{idx:04d}.png").convert("RGBA")).astype(np.float32) / 255.0
+        rgb = frame[..., :3]
+        alpha = frame[..., 3:4]
         row = []
         roi = (slice(ROI_Y, ROI_Y + ROI_H), slice(0, 980))
         for mode in ("dark", "checker", "white"):
             if mode == "dark":
-                bg = np.full_like(frame, np.array([7, 17, 28], dtype=np.float32) / 255.0)
+                bg = np.full_like(rgb, np.array([7, 17, 28], dtype=np.float32) / 255.0)
             elif mode == "white":
-                bg = np.ones_like(frame)
+                bg = np.ones_like(rgb)
             else:
                 yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH]
                 cells = ((xx // 24 + yy // 24) % 2).astype(np.float32)
                 bg = np.repeat(np.where(cells[..., None] > 0.5, 0.80, 0.58).astype(np.float32), 3, axis=2)
-            comp = rgba[..., :3] * rgba[..., 3:4] + bg * (1.0 - rgba[..., 3:4])
+            comp = rgb * alpha + bg * (1.0 - alpha)
             crop = comp[roi]
             tile = Image.fromarray(np.clip(crop * 255.0 + 0.5, 0, 255).astype(np.uint8), "RGB")
             tile = tile.resize((760, int(round(760 * ROI_H / 980))), Image.Resampling.LANCZOS)
@@ -1775,10 +1765,15 @@ def save_preview_sheet(frames_dir: Path, out_path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--output", type=Path, default=Path("assets/branding/developed-by-banner.mp4"))
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("assets/branding/developed-by-banner.webm"),
+        help="default transparent VP9-alpha .webm; an .mp4 path writes the legacy green-screen H.264",
+    )
     parser.add_argument("--frames-dir", type=Path, default=Path("logs/branding-banner/frames"))
     parser.add_argument("--preview", type=Path, default=Path("logs/branding-banner/preview.png"))
-    parser.add_argument("--crf", type=int, default=14)
+    parser.add_argument("--crf", type=int, default=18)
     parser.add_argument("--jobs", type=int, default=min(8, multiprocessing.cpu_count()))
     parser.add_argument("--preview-only", action="store_true", help="render only preview frames")
     args = parser.parse_args()
@@ -1806,20 +1801,43 @@ def main() -> None:
 
     if not args.preview_only:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        cmd = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-framerate", str(FPS),
-            "-i", str(args.frames_dir / "frame_%04d.png"),
-            "-c:v", "libx264", "-preset", "slow", "-crf", str(args.crf),
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-            "-an", str(args.output),
-        ]
+        suffix = args.output.suffix.lower()
+        if suffix == ".webm":
+            # VP9 alpha: yuva420p carries straight alpha through a separate
+            # alpha plane in WebM. auto-alt-ref must stay off for alpha; the
+            # engine forces libvpx-vp9 because FFmpeg's native vp9 decoder
+            # drops the alpha plane.
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-framerate", str(FPS),
+                "-i", str(args.frames_dir / "frame_%04d.png"),
+                "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
+                "-b:v", "0", "-crf", str(args.crf),
+                "-auto-alt-ref", "0", "-row-mt", "1", "-threads", "8",
+                "-tile-columns", "2", "-an", str(args.output),
+            ]
+        elif suffix == ".mp4":
+            # Legacy green-screen H.264: flatten transparent frames over pure
+            # #00FF00 for old projects still using chroma key.
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", f"color=c=0x00FF00:s={WIDTH}x{HEIGHT}:r={FPS}",
+                "-framerate", str(FPS),
+                "-i", str(args.frames_dir / "frame_%04d.png"),
+                "-filter_complex", "[0:v][1:v]overlay=shortest=1,format=yuv420p",
+                "-frames:v", str(FRAMES),
+                "-c:v", "libx264", "-preset", "slow", "-crf", str(args.crf),
+                "-movflags", "+faststart",
+                "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                "-an", str(args.output),
+            ]
+        else:
+            raise SystemExit("--output must end in .webm (transparent VP9 alpha) or .mp4 (legacy green-screen)")
         subprocess.run(cmd, check=True)
     save_preview_sheet(args.frames_dir, args.preview)
     print(f"wrote {args.output} ({FRAMES} frames, {WIDTH}x{HEIGHT} @ {FPS} fps)")
     print(f"frames: {args.frames_dir}")
-    print(f"keyed preview sheet: {args.preview}")
+    print(f"alpha preview sheet: {args.preview}")
 
 
 if __name__ == "__main__":

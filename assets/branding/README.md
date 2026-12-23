@@ -141,7 +141,9 @@ on request via `--output ...mp4`:
   then emitted with a soft glow bloom. The same adaptive octree cube effect is
   applied to the text: quadtree-like cubes are rebuilt each frame from the
   warped text SDF, deform along its gradient, and surround/overlay the glyphs
-  with matching faces and wireframes.
+  as transparent wireframe cubes (cube faces are left unfilled and patch
+  borders feather to zero, so the alpha output stays free of translucent
+  rectangular blocks over light footage).
 - **Ray animation** — the standalone laser beam and the glowing orb are both
   gone. 26 intense comet-like plasma rays are emitted from behind the
   "hdlopesrocha" wordmark glyphs (cool-white source glints, white-hot cores
@@ -153,7 +155,7 @@ on request via `--output ...mp4`:
   warm bloom, anamorphic horizontal/vertical streaks, six-point star needles,
   cyan/violet halo rings and ghost discs along the optic axis) while the
   tunnel walls glow emissive. Where the wordmark rays cross the adaptive
-  **octree**, they illuminate its cube edges/faces and node vertices: the
+  **octree**, they illuminate its cube edges and node vertices: the
   shared `text_ray_paths` geometry feeds `octree_ray_light_field`, a warm
   per-pixel light halo along every active ray trail that brightens/warms
   crossed octree pixels and strengthens their alpha, while projected cube

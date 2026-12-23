@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -61,6 +62,49 @@ Value okResponse(const Value& command) {
     if (const Value* id = command.find("id")) out["id"] = *id;
     if (const Value* cmd = command.find("cmd")) out["cmd"] = *cmd;
     return out;
+}
+
+bool isLegacyBrandingOverlayValue(const Value& layer) {
+    if (!layer.isObject()) return false;
+    const Value* id = layer.find("id");
+    const Value* type = layer.find("type");
+    const Value* videoPath = layer.find("videoPath");
+    const Value* chromaKey = layer.find("chromaKey");
+    if (!id || !type || !videoPath || !chromaKey ||
+        id->asString() != "branding-banner" ||
+        type->asString() != "video" ||
+        videoPath->asString() != "assets/branding/developed-by-banner.mp4" ||
+        !chromaKey->asBool(false))
+        return false;
+    const Value* keyColor = layer.find("chromaKeyColor");
+    const Value* similarity = layer.find("chromaKeySimilarity");
+    const Value* smoothness = layer.find("chromaKeySmoothness");
+    if (!keyColor || !keyColor->isArray() || keyColor->items().size() != 3 ||
+        !similarity || !smoothness)
+        return false;
+    const auto near = [](double a, double b) { return std::fabs(a - b) <= 1.0e-4; };
+    return near(keyColor->items()[0].asNumber(), 0.0) &&
+           near(keyColor->items()[1].asNumber(), 1.0) &&
+           near(keyColor->items()[2].asNumber(), 0.0) &&
+           near(similarity->asNumber(), 0.60) &&
+           near(smoothness->asNumber(), 0.20);
+}
+
+void migrateLegacyBrandingOverlays(Value& project) {
+    if (!project.isObject()) return;
+    Value* sequences = project.find("sequences") ? &project.fields()["sequences"] : nullptr;
+    if (!sequences || !sequences->isArray()) return;
+    for (Value& sequence : sequences->items()) {
+        if (!sequence.isObject()) continue;
+        auto it = sequence.fields().find("overlayLayers");
+        if (it == sequence.fields().end() || !it->second.isArray()) continue;
+        for (Value& layer : it->second.items()) {
+            if (isLegacyBrandingOverlayValue(layer)) {
+                layer.fields()["videoPath"] = Value("assets/branding/developed-by-banner.webm");
+                layer.fields()["chromaKey"] = Value(false);
+            }
+        }
+    }
 }
 
 Value parseCommandProject(const Value& command, bool& present, std::string& error) {
@@ -985,9 +1029,12 @@ std::string AnimationEditorApi::handleProjectLoad(const agentjson::Value& comman
         return agentjson::dump(errorResponse(command, "project validation failed: " + validationError));
 
     std::string parseError;
-    const Value project = agentjson::parse(raw, parseError);
+    Value project = agentjson::parse(raw, parseError);
     if (!parseError.empty() || !project.isObject())
         return agentjson::dump(errorResponse(command, "project JSON parse failed: " + parseError));
+    // Keep unknown fields intact while mirroring AnimationProject's on-load
+    // migration of exact legacy default branding overlays to transparent WebM.
+    migrateLegacyBrandingOverlays(project);
 
     Value out = okResponse(command);
     out["path"] = jStr(displayPath(path));
