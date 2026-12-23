@@ -165,10 +165,10 @@ std::vector<AnatomicalLandmark> AnatomicalLandmarkCatalogue::createDefaultHuman(
                 CharacterBoneId::Skull, {0.0f, 1.81f, 0.0f},
                 AnatomicalLayer::Bone, CharacterRegion::Head, false);
     addLandmark(out, restWorld, "landmark.eye_left", "Left Eye Center",
-                CharacterBoneId::Skull, {0.032f, 1.735f, 0.095f},
+                CharacterBoneId::Skull, {0.032f, 1.735f, 0.080f},
                 AnatomicalLayer::Eye, CharacterRegion::LeftEye, true);
     addLandmark(out, restWorld, "landmark.eye_right", "Right Eye Center",
-                CharacterBoneId::Skull, {-0.032f, 1.735f, 0.095f},
+                CharacterBoneId::Skull, {-0.032f, 1.735f, 0.080f},
                 AnatomicalLayer::Eye, CharacterRegion::RightEye, false);
     addLandmark(out, restWorld, "landmark.ear_left", "Left Ear",
                 CharacterBoneId::Skull, {0.095f, 1.72f, 0.005f},

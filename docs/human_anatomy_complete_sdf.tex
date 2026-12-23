@@ -1,0 +1,804 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage{tikz}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  xleftmargin=0.4em,
+  xrightmargin=0.4em
+}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\newcommand{\impl}{\textcolor{green!45!black}{\textbf{[implemented]}}}
+\newcommand{\approxm}{\textcolor{orange!65!black}{\textbf{[approximation]}}}
+\newcommand{\proposed}{\textcolor{blue!55!black}{\textbf{[planned]}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlist[enumerate]{leftmargin=1.7em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Complete Human Anatomy SDF System\\[0.35em]
+\large Preliminary Architecture Analysis and Full-Body Improvement Plan}
+\author{Vulkan Engine}
+\date{23 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Purpose}
+\label{sec:purpose}
+
+This report is the preliminary analysis required before redesigning and
+extending the complete human anatomy SDF system of the Vulkan Engine. It
+inspects the existing implementation, identifies the specific geometric
+limitations that prevent the current character from reading as an
+anatomically convincing human at close, medium and long range, and specifies
+the SDF construction, deformation, validation, performance and editor work
+planned for the subsequent implementation pass. After the implementation
+pass this document is extended with the final results (architectural changes,
+implemented structures, tests, measurements and limitations).
+
+The system must stay entirely SDF based. No triangle mesh, Marching Cubes,
+Surface Nets, Dual Contouring or QEF reconstruction is introduced. The
+existing Vulkan octree ray-marcher and its analytic dynamic-SDF body path
+remain the only rendering foundation for the anatomy; the Human Character
+Studio, skeleton, anatomical catalogues, region/tissue layering, profiles,
+animation channels and validation scene infrastructure are preserved and
+improved rather than replaced by a separate simplified character.
+
+\section{Existing anatomy architecture}
+\label{sec:existing}
+
+\subsection{Data model (\code{src/core/character/})}
+
+The Vulkan-free data model already has a comprehensive anatomical framework:
+
+\begin{itemize}
+\item \textbf{Skeleton:} \code{CharacterSkeleton} owns 133 stable
+\code{CharacterBoneId} entries: the original 18 primary bones (root, pelvis,
+spine, chest, neck, head, limb joints) plus axial detail (skull, mandible,
+sacrum, nine cervical/thoracic/lumbar segments, rib groups, sternum),
+shoulder/upper-limb long bones, carpals, metacarpals and finger/thumb
+phalanges, and tarsals, metatarsals, patella and toe phalanges. Every bone
+stores a rest local translation/rotation, parent index and a
+\code{JointConstraint} (type, limits, stiffness, damping, primary axis).
+\code{evaluateWorld()} and \code{evaluateWorldRotations()} provide world
+frames for any \code{SkeletonPose}; \code{clampPose()} enforces limits.
+\item \textbf{Regions and layers:} 36 independently editable
+\code{CharacterRegion} entries (legacy 17 preserved, appended face, eyes,
+ears, mouth, nose, ten digits and two toe regions) map to a 64-bit dirty mask.
+15 \code{AnatomicalLayer} entries separate bone, muscle, tendon, superficial
+and deep fascia, ligament/capsule, subcutaneous and visceral fat, epidermis,
+dermis, facial fat/cartilage, eye, teeth/gums, nails and hair/clothing.
+\item \textbf{Catalogues:} 75 \code{AnatomicalLandmark} entries in bone-local
+frames; 133 \code{MuscleDefinition} entries (origin/insertion bones and local
+points, five-point rest path, five-sample belly profile, fibre direction,
+pennation angle, volume, contraction/stretch ranges); 46
+\code{TendonDefinition} trajectories; 60 \code{FasciaDefinition}
+fascia/aponeurosis/septa/retinaculum/capsule/ligament entries.
+\item \textbf{Parameters:} \code{CharacterAnatomyProfile} aggregates
+\code{BodyProportions} (height, trunk widths/depths, limb scales, muscle
+volume and asymmetry), \code{FatDistribution} (overall, subcutaneous,
+visceral and 16 regional/asymmetry controls), \code{SkinParameters} (global
+plus 36 region modifiers and deterministic wrinkle fields),
+\code{FacialParameters} (eyes/brows/nose/lips/jaw/cheeks/ears plus expression
+muscle weights), \code{HandParameters}/\code{FingerParameters} (palm,
+thenar/hypothenar, five digits with curl/spread/thickness, thumb opposition,
+gestures, tendons, nails, creases), \code{FootParameters} (length, width,
+arch, heel, toes, alignment, nails) and \code{PostureParameters}, with JSON
+codec, validation and content hashing.
+\item \textbf{Animation and validation:} \code{MuscleActivationState},
+pose/gesture/expression presets, 15 \code{CharacterVisualizationMode} values,
+\code{CharacterValidationCamera} views and
+\code{CharacterAnatomyValidation} checks.
+\end{itemize}
+
+\subsection{Geometry runtime (\code{src/geometry/character/})}
+
+\code{CharacterPrimitive} currently stores one of four analytic SDF kinds:
+tapered capsule (exact round-cone distance), ellipsoid (conservative scaled
+metric), sphere and rounded box, plus center, rotation, radii, material style,
+tissue layer, owning bone/region, per-primitive smooth blend radius and bevel.
+\code{CharacterGeometryTemplate} groups evaluation by layer: polynomial smooth
+minimum inside a layer, hard minimum across layers, conservative bounds padded
+for blend expansion, finite-difference normals and content hashing.
+\code{CharacterGeometryLibrary} stores content-addressed immutable templates
+including \code{createAnatomyTemplate()}.
+
+\code{CharacterAnatomyBuilder} procedurally emits roughly 1500 primitives for
+the default 1.75~m profile:
+
+\begin{itemize}
+\item \textbf{Static layers:} cranium/mandible/zygomatic/nasal bones,
+vertebrae boxes and spinous processes, four rib arcs per side, sternum,
+clavicles, scapula plates/spines, pelvis plates, long bones with epiphyses,
+carpal/tarsal blocks, metacarpal/metatarsal and phalangeal capsules,
+regional fat pads, skin boxes/ellipsoids/capsules, face (sclera/iris/pupil,
+eyelids, brows, nose cartilage/skin, ear ellipsoids, lips, tongue, gums,
+individual teeth), hands (palm box, thenar/hypothenar, per-segment digit
+capsules, nails, creases), feet (heel/midfoot/forefoot/arch/instep
+ellipsoids, toe capsules, nails) and hair.
+\item \textbf{Dynamic layers:} muscles built as tapered-capsule chains along
+the five-point rest path with per-sample belly radius scaling, activation
+bulge, contraction shortening and kinematic origin/insertion blending;
+tendons as capsule chains with stretch-dependent tension radius, finger
+tendons following phalanges; fascia/ligaments as capsule chains or thin
+rounded-box sheets.
+\item \textbf{Deformer:} \code{CharacterAnatomyDeformer} caches per-region
+deformed primitives, rebuilds only dirty regions for profile edits and
+rebuilds all regions for pose/activation changes, evaluates layered SDF,
+layer distances, normals and conservative steps, and exposes diagnostics.
+\end{itemize}
+
+\subsection{Rendering bridge}
+
+\code{HumanCharacterStudioController} filters deformer primitives by
+visualization/layer/region visibility and converts each into one
+\code{DynamicSdfBodyGpu} record (capsule, ellipsoid or rounded box) for the
+existing octree ray-marcher's dynamic-SDF body buffer (2048-body capacity).
+The GLSL path evaluates those analytic primitives in the ray-marcher and
+shades them by \code{CharacterMaterialStyle}. No octree rebuild, mesh pipeline
+or separate character renderer is used.
+
+\section{Current geometric limitations}
+\label{sec:limitations}
+
+Inspection of the generated primitives and their construction paths shows the
+following concrete defects:
+
+\begin{enumerate}
+\item \textbf{Generic primitive vocabulary.} Every organic structure is a
+capsule, ellipsoid, sphere or rounded box. There is no swept SDF, no variable
+non-circular cross-section along a curve, no elliptical/asymmetric profile and
+no curvature-aware cross-section frame. Muscles are chains of circular
+capsules; skin is boxes/capsules/ellipsoids; fingers, toes, tendons and
+ligaments are circular capsules. Consequently silhouettes read as
+``capsules welded together'', joints show spherical bulges and flat surfaces
+show boxy planes.
+\item \textbf{Muscle bellies are under-specified.} A five-point straight/bowed
+path is sampled linearly and turned into four circular capsules. A muscle
+cannot have an elliptical section that is wide tangentially and thin
+radially, cannot flatten into a strap or aponeurosis, cannot show distinct
+heads/portions (biceps long/short, triceps heads, pectoralis clavicular vs
+sternocostal vs abdominal, deltoid three parts, trapezius three parts,
+quadriceps heads, gastrocnemius heads), and its path does not respect the
+underlying bone/limb axis when oriented.
+\item \textbf{Skin does not conform to underlying anatomy.} The torso is
+built from rounded boxes and a handful of ellipsoids; limbs from straight
+capsules with extra ellipsoids; the head/face from separate ellipsoids. Skin
+is authored independently of the muscle/fat fields rather than as a
+surface-conforming tissue envelope, so muscle definition barely reads through
+the skin and fat edits mainly inflate a few pads. There are no continuous
+costal margins, sternal groove, clavicle/neck transitions, spine furrow,
+scapular ridges, patellar/olecranon contours or tendon grooves.
+\item \textbf{Face is a collection of disconnected primitives.} The nose is a
+capsule plus tip ellipsoid plus two wing ellipsoids; ears are three
+ellipsoids with no helix/antihelix/tragus/concha/earlobe anatomy; lips are
+two ellipsoids plus corner buds with no Cupid's bow, philtrum columns or
+continuous vermilion; eyelids are isolated ellipsoids instead of following
+the eyeball surface, and there is no corneal bulge, tear duct/caruncle, orbital
+rim/maxilla/zygomatic body, jaw angle or temporal region. Hair is two
+ellipsoids.
+\item \textbf{Hands and feet are simplified.} Fingers are three capsules per
+digit plus a joint sphere; the palm is a rounded box with two ellipsoids.
+There are no metacarpal arches, palmar aponeurosis/fascia, flexor/extensor
+tendon fan sheets, thenar/hypothenar sweep, knuckle/nail-fold transitions or
+natural fingertip pads. Feet use a handful of ellipsoids and capsules with no
+tarsal arch sweep, plantar aponeurosis thickness variation, metatarsal
+transverse arch, toe-pad volumes or heel fat chamber definition.
+\item \textbf{Blending is indiscriminate.} All same-layer primitives use the
+same polynomial smooth minimum with per-primitive blend radius. This swells
+contacts between unrelated overlapping volumes (e.g., fat and skin within
+their own layers, muscle chains, facial parts) and cannot preserve sharp
+anatomical definition such as the sternum line, linea alba, tendon edges or
+lip vermilion border.
+\item \textbf{Deformation lacks volume-aware profile shaping.} Muscles scale
+radii uniformly along the chain and shift mid-samples; they do not bulge
+differentially at the belly while flattening the aponeurosis/tendon, do not
+use fibre/pennation orientation, and skin/fat primitives attached to a single
+bone rotate rigidly around joints, producing visible gaps/intersections at
+elbows, knees, wrists, neck and jaw during articulation. Soft tissue does not
+compress on the inside of a flexing joint or stretch on the outside.
+\item \textbf{Distance-field quality is unverified for the new needs.} The
+ellipsoid distance is conservative but isotropic scaling underestimates
+distance; swept shapes need explicit conservative bounds, Lipschitz
+arguments, curvature-safe frames and stable gradients near endpoints. Normals
+use forward finite differences; central differences improve symmetry.
+\item \textbf{LOD/detail control is absent from geometry.} Visualization
+modes filter layers and regions only; there is no anatomy detail parameter
+and no explicit coarse/fine construction shared between levels.
+\item \textbf{Validation coverage is structural more than geometric.} Tests
+check finite data, symmetry, counts, layer separation, incremental rebuilds,
+pose continuity and a single Lipschitz line sample, but not swept-SDF
+distance/Lipschitz bounds, elliptical profile monotonicity, face/hand/foot
+landmark placement against the skeleton, no-NaN gradients over surfaces, or
+regression of tissue thickness/fat distribution over many configurations.
+\end{enumerate}
+
+\section{Missing anatomical structures}
+\label{sec:missing}
+
+Compared with the requested full-body anatomy, the following named structures
+are absent or only represented by a generic volume:
+
+\begin{longtable}{@{}p{0.20\linewidth} p{0.74\linewidth}@{}}
+\toprule
+Area & Missing or weak structures \\
+\midrule
+\endhead
+Skull/face & Orbital rims, maxilla body, zygomatic body/arch continuity,
+temporal line, nasal aperture, jaw angle, ear helix/antihelix/tragus/
+antitragus/concha/earlobe/canal, corneal volume, caruncle/tear duct, eyelid
+margins, Cupid's bow, philtrum columns, orbicularis/skin perioral transitions,
+facial fat compartments (buccal/malar/temporal/chin pad). \\
+Torso & Pectoralis major heads (clavicular/sternocostal/abdominal) as
+distinct volumes, pectoralis minor definition, sternum/rib/intercostal/
+costal-margin surface definition, linea alba and tendinous intersections as
+modulated relief rather than permanent ``six-pack'', trapezius upper/middle/
+lower portions, rhomboid major/minor distinction, multifidus, teres major/minor
+and rotator cuff surface shapes, latissimus sweep, erector spinae columns,
+spine furrow, scapular landmarks, umbilicus, gluteal folds, illiac crest,
+sacroiliac dimples. \\
+Shoulder/arm & Deltoid anterior/lateral/posterior must read as three distinct
+parts; coracobrachialis; biceps long and short heads; triceps long/lateral/
+medial heads with distal common tendon; elbow olecranon/epicondyle/capsule
+contours; forearm pronator teres, palmaris longus, flexor digitorum
+superficialis/profundus, flexor pollicis longus, extensor carpi radialis
+longus/brevis, extensor digiti minimi, supinator, pronator quadratus; wrist
+tendon bundles and retinacula. \\
+Hands & Metacarpal arch/dorsal tendons, palmar aponeurosis arches, thenar/
+hypothenar sweeps, per-phalanx elliptical volume, knuckle/nail-fold
+transitions, fingertip pads, thumb carpometacarpal opposition pad. \\
+Hip/thigh & Iliopsoas, pectineus, gracilis/adductor origins, gluteus medius/
+minimus contour, greater trochanter/IT band, rectus femoris/vasti distinct
+bellies, vastus medialis teardrop, hamstring separation, adductor
+compartment. \\
+Knee/lower leg & Patella/quadriceps tendon/patellar ligament continuity, knee
+capsule/condyle contours, gastrocnemius medial/lateral heads with distal
+Achilles transition, soleus, tibialis anterior/posterior, fibularis longus/
+brevis, extensor digitorum/hallucis longus, flexor digitorum/hallucis longus,
+Achilles cord. \\
+Feet & Calcaneus/talus/navicular/cuboid/cuneiform shapes, longitudinal and
+transverse plantar arches, plantar fascia band, heel fat pad chamber, ankle
+malleoli, toe pads, nail beds. \\
+Tissues & Continuous subcutaneous fat envelopes over limbs/torso instead of
+pads only, superficial/deep fascia sheets conforming to muscle surfaces,
+tendon sheaths/retinacula, nail root/matrix, skin micro-detail profile
+(pores/wrinkles/creases per region) and tissue material distinction. \\
+\bottomrule
+\end{longtable}
+
+\section{SDF construction improvements}
+\label{sec:sdf}
+
+\subsection{Swept variable-profile SDF primitive}
+
+The central addition is a new analytic primitive kind,
+\code{CharacterPrimitiveKind::SweptTube}, evaluated by
+\code{CharacterGeometryTemplate::evaluatePrimitive}. Each swept primitive
+stores an ordered list of \code{CharacterSweepSample} records in
+primitive-local coordinates. A sample contains a centerline position, two
+independent cross-section radii (\code{radii.x} tangential/width,
+\code{radii.y} normal/thickness) and an oriented cross-section normal/up
+direction.
+
+For a query point $q$ and segment $p_i p_{i+1}$ with parameter
+$t\in[0,1]$ (clamped closest point on the centerline), the local tangent
+$T$ is computed from neighbouring samples. A curvature-aware frame is built
+using the sample's normal $U$ projected perpendicular to $T$ and a tangential
+side axis $R = T \times U$; the reference is parallel-transported across
+segments so the cross-section does not twist abruptly. With interpolated
+radii $a(t)$ (along $R$) and $b(t)$ (along $U$), the offset vector is
+decomposed into $(v_R, v_U, v_T)$ and evaluated with the conservative
+elliptical metric
+\[
+  d(q) = \min_{i}\left[
+    \left(\sqrt{(v_R/a)^2 + (v_U/b)^2 + (v_T/c)^2} - 1\right)\,
+    \min(a,b,c)\right],
+  \qquad c=\min(a,b).
+\]
+In the middle of a segment $v_T=0$, giving the exact elliptical tube profile
+scaled conservatively by $\min(a,b)$; at endpoints $c=\min(a,b)$ rounds the
+tube with a sphere-like cap so ends, tendons and fingertips stay watertight.
+Because the scaling uses the smallest local radius and every segment is
+evaluated independently, the field is $1$-Lipschitz in the conservative
+metric and safe for sphere tracing. Bounds are the union of per-sample
+spheres padded by the maximum radii, rotated into the owning primitive frame.
+The content hash includes all samples and radii so templates remain
+content-addressed. The primitive also retains aggregate
+\code{center}/\code{radii} (centroid, mean radii, half path length) for
+diagnostics, compatibility and GPU expansion.
+
+\subsection{Construction toolkit}
+
+The builder will gain reusable helpers for:
+
+\begin{enumerate}
+\item \textbf{Catmull--Rom resampling} of anatomical trajectories so muscle,
+tendon, skin and arch paths become smooth curves instead of five-point
+polylines; the same sample count is maintained across poses so activation and
+deformation remain continuous.
+\item \textbf{Longitudinal profile curves:} bellies (fusiform, strap,
+convergent, pennate, sphincter, long strap) evaluated with smooth
+interpolation; asymmetric origin/insertion tapers; multi-lobe profiles for
+two-headed muscles and multi-part muscles.
+\item \textbf{Elliptical/asymmetric cross-sections:} independent width and
+thickness scales per anatomical family (e.g., rectus abdominis broad and
+thin, sartorius strap, gastrocnemius oval, biceps round, pectoralis broad
+against the chest, finger phalanx dorsoventrally flattened, toe pads broad)
+and optional offset asymmetry (left/right or dorsal/ventral).
+\item \textbf{Curvature-aware orientation:} per-sample radial outward normal
+from the bone axis or body axis, projected onto the tangent plane, giving
+cross-sections that wrap limbs and the torso instead of twisting.
+\item \textbf{Skeleton-relative placement:} skeletal attachment points,
+joint frames and landmarks are used for muscle origins/insertions, tendon
+paths, skin envelopes, face structures, hands and feet. Pose deformation
+interpolates bone transforms along each path and transforms skin/fat by the
+owning bone delta.
+\item \textbf{Controlled blending:} the existing per-primitive smooth radius
+is retained inside layers, while anatomy-specific construction groups
+(skin envelope, facial features, tendon edges) keep small or zero blend radii
+so definition survives; sharp creases (linea alba, sternum, lip border,
+nail fold) are carved with negative local offsets or narrow-profile ridges
+rather than swollen unions.
+\item \textbf{Local surface detail:} deterministic, curvature-bounded
+procedural relief (tendinous intersections, ribs, costal margin, clavicle,
+spine furrow, knuckle folds, pores/wrinkles) is added through explicit small
+SDF primitives or radius modulation in the builder, with the deformation
+fields of \code{SkinParameters} driving crease placement rather than uniform
+noise.
+\item \textbf{Stable gradients:} normals switch to central differences
+(tetrahedral 4-tap scheme) in template and deformer evaluation.
+\end{enumerate}
+
+\subsection{GPU path}
+
+The existing dynamic-SDF ray-marcher accepts capsule, ellipsoid and
+rounded-box analytic bodies. \code{HumanCharacterStudioController} will
+expand each \code{SweptTube} into a small chain of
+\code{DynamicSdfBodyGpu} capsules (using the swept samples and interpolation,
+capped per tube) so rendering remains on the unchanged SDF ray-marching
+pipeline and body-count budget. The expansion is deterministic and uses
+conservative bounds; no mesh data enters the GPU path.
+
+\section{Full-body anatomical design}
+\label{sec:design}
+
+\subsection{Skeleton and reference frames}
+
+The 133-bone skeleton is preserved; bone rest frames and joint centers are
+the authoritative reference for all structures. Landmarks remain in bone-local
+space. Muscle attachments and tendon paths are evaluated from these frames
+(origin/insertion local points transformed by the posed skeleton); skin/fat
+primitives are tagged with their owning bone and region so they follow the
+pose. Symmetry is built by mirrored bilateral constructions with profile
+asymmetry applied as a deterministic offset.
+
+\subsection{Torso and pelvis}
+
+The torso skin becomes a swept torso envelope plus anatomical surface
+volumes: sternum groove and costal margin ridges, clavicle/shoulder slope,
+pectoralis major clavicular/sternocostal/abdominal portions with a central
+sternal separation, pectoralis minor deep layer, rib arcs and intercostal
+fullness, serratus anterior digitations, rectus abdominis pairs with linea
+alba and variable tendinous intersections modulated by body fat and muscle
+definition (so a lean athletic profile shows them while average/overweight
+profiles soften them), external/internal obliques, transversus abdominis,
+umbilicus, erector spinae columns, multifidus, trapezius upper/middle/lower
+portions, rhomboids, latissimus dorsi sweep, teres major/minor, rotator cuff
+volumes, scapular spine and inferior angle definition, gluteus maximus/
+medius/minimus shape, tensor fasciae latae, hip contours and gluteal folds.
+
+\subsection{Shoulders, arms, elbows and forearms}
+
+Deltoid anterior/lateral/posterior are separate multi-lobe swept bellies with
+distal humeral insertion; biceps brachii long and short heads merge into a
+common distal belly/tendon; brachialis and coracobrachialis are distinct deep
+layers; triceps long/lateral/medial heads converge into the olecranon tendon.
+Elbow geometry includes olecranon, medial/lateral epicondyles, joint capsule
+and skin compression/fat transitions. The forearm gains pronator teres,
+palmaris longus, flexor carpi radialis/ulnaris, flexor digitorum superficialis/
+profundus, flexor pollicis longus, brachioradialis, extensor carpi radialis
+longus/brevis, extensor digitorum, extensor digiti minimi, extensor carpi
+ulnaris, supinator and pronator quadratus, each with a swept fusiform/strap
+profile narrowing into tendons at the wrist.
+
+\subsection{Hands}
+
+Palm: anatomical palm volume with a metacarpal arch, thenar and hypothenar
+sweeps, palmar aponeurosis sheet and arches, flexor mutant tendon fan,
+knuckle folds and skin creases. Each digit: per-phalanx swept skin/bone with
+dorsoventral flattening and knuckle bulges, flexor and extensor tendon paths
+following the phalanges, nail plate/bed/root, fingertip pad and volar crease.
+The thumb has a carpometacarpal pad and opposition sweep. Articulation uses
+the existing per-digit curl/spread/two-axis thumb opposition; joint skin
+spheres bridge finger segments to avoid holes during curl.
+
+\subsection{Legs and feet}
+
+Hip/thigh: iliopsoas, pectineus, adductor longus/brevis/magnus, gracilis,
+sartorius, tensor fasciae latae, rectus femoris, vastus lateralis/medialis/
+intermedius with a distinct vastus medialis teardrop, biceps femoris,
+semitendinosus and semimembranosus; IT band and trochanteric contours. Knee:
+patella, quadriceps tendon, patellar ligament, capsule, collateral contours
+and soft-tissue transitions. Lower leg: gastrocnemius medial/lateral heads,
+soleus, tibialis anterior/posterior, fibularis longus/brevis, extensor
+digitorum/hallucis longus, flexor digitorum/hallucis longus and a tapering
+Achilles tendon. Foot: calcaneus/talus/navicular/cuboid/cuneiform shapes,
+metatarsal transverse arch, medial/lateral longitudinal arch swept volumes,
+plantar fascia, heel pad, malleoli, toe pads, toenails and toe joint flexion.
+
+\subsection{Head and face}
+
+Skull and facial skeleton: cranium, forehead, frontal bone, orbital rims,
+zygomatic body and arch, maxilla, nasal bone/aperture, mandible with ramus,
+jaw angle and chin, temporal region. Eyes: sclera, cornea bulge, iris, pupil,
+upper/lower eyelids that conform to the eyeball sphere with lid margins and
+corners, caruncle/tear-duct region, orbital fat, brows and brow ridge; gaze
+rotates iris/pupil/cornea; blink closes lids to contact. Nose: swept bridge,
+dorsum, tip, alae, nostrils, septum and cartilage with configurable
+projection/width/rotation. Mouth: swept upper/lower lips with Cupid's bow and
+philtrum, mouth corners, oral cavity, individual teeth, gums, tongue, jaw
+opening and perioral expression weights. Cheeks/face: buccal and malar fat,
+cheekbone region, nasolabial folds, chin pad, jawline, temporal fat and
+facial muscles. Ears: helix, antihelix, tragus, antitragus, concha, earlobe
+and canal opening built from swept curved cartilage and skin. Expressions
+deform the facial SDF primitives (brows, lids, lips, corners, cheeks, jaw)
+rather than moving isolated props.
+
+\subsection{Tissues, fat and skin}
+
+Every layer is preserved and generated coherently: bone, articular/capsule,
+deep and superficial muscle, tendon, ligament, deep/superficial fascia,
+subcutaneous and visceral fat, dermis, epidermis, facial fat/cartilage, eye,
+teeth/gums, nails and hair. Fat remains regionally distributed and layered
+over muscles: limb and torso envelopes use swept elliptical profiles whose
+radii include the regional fat thickness, plus regional pads for face, neck,
+chest/back, abdomen/flank, gluteal/hip, arms, thighs, calves, peri-articular
+and plantar heel pads. Overall, visceral and regional fat independently
+change silhouette; muscle/bone geometry is never scaled by fat, and fat
+increase softens surface definition while reduction exposes it. Body-type
+presets combine proportions, fat and muscle volume without using a global
+scale. Skin parameters (thickness, tension, elasticity, pores, wrinkles,
+roughness, oiliness, melanin) drive separate epidermis/dermis layers,
+deterministic wrinkle folds and tissue material styles; visual detail remains
+configurable without changing anatomy.
+
+\section{Deformation and articulation improvements}
+\label{sec:deformation}
+
+\begin{enumerate}
+\item \textbf{Muscle activation:} each muscle is a single swept tube whose
+sample radii follow the belly profile multiplied by a volume-preserving
+factor computed from stretch and activation. Contraction shortens the path
+and concentrates the bulge at the mid-belly; strap/aponeurosis regions thin
+rather than balloon; explicit activation state, resting tone, facial muscle
+weights, breathing (diaphragm), gait channels and pose-derived shortening all
+feed the same activation path.
+\item \textbf{Joint-aware path blending:} sample points are blended between
+origin and insertion bone transforms along the path; the blend is shaped by
+proximity to joint centers so fibres wrap around the elbow/knee/shoulder
+instead of cutting through the joint.
+\item \textbf{Pose deformation of static tissue:} skin, fat pads, face,
+hands and feet are attached to their owning bones and transform by the bone
+delta; swept sample offsets rotate by the delta rotation. Joint skin
+ellipsoids and capsules, finger/toe joint spheres and tendon paths follow
+phalanges so curling/spreading/opposition do not open holes.
+\item \textbf{Soft tissue around joints:} peri-articular fat pads and joint
+skin bridges maintain continuity on bend; muscle bellies compress/bulge
+through activation and stretch. Dynamic rebuilds remain per-region with
+cached dirty masks for profile edits and full-phase rebuild on pose changes.
+\item \textbf{Performance:} swept primitives reduce the primitive count per
+muscle/tendon compared with multi-capsule chains; evaluation cost per sample
+is linear in a small fixed sample count; per-region incremental updates,
+content hashing/libraries, cached deformation diagnostics and bounded sample
+counts are preserved. No whole-anatomy rebuild is triggered by profile edits
+to unrelated regions, breathing only touches torso/upper-body regions, and
+micro-motion remains optional.
+\end{enumerate}
+
+\section{Performance and LOD considerations}
+\label{sec:performance}
+
+The CPU builder currently constructs the full anatomy in about a millisecond;
+the new swept construction will resample curves with bounded sample counts
+(typically 5--9 samples per structure), keep the total active dynamic bodies
+below the 2048 cap, and preserve incremental region updates. SDF evaluation
+uses per-segment conservative elliptical metrics; bounds remain conservative
+and tight per primitive. Central-difference normals cost four field
+evaluations. LOD/detail control is exposed as an anatomical detail level in
+the profile (affecting sample density/detail-primitive selection without
+changing anatomical identity or layer semantics), while the GPU path expands
+swept tubes into capsule chains (never meshes). Ray-marching stability is
+checked via Lipschitz bounds, finite gradients, conservative steps and
+Maximum-quality validation stills of the validation scene.
+
+\section{Validation methodology}
+\label{sec:validation}
+
+\begin{itemize}
+\item \textbf{CPU contract tests:} extend \fpath{tests/human_anatomy_test.cpp}
+and add dedicated swept-SDF checks: exact distance/sign for guided tubes,
+variable/elliptical cross-section behavior, endpoint caps, bounds enclosure,
+Lipschitz bound on multiple lines, finite values and unit normals over dense
+sample sets, symmetry of bilateral structures, skeleton/landmark/attachment
+validity, fat distribution and body-type silhouette changes, facial structure
+placement/expression/eyelid contact, finger/toe articulation continuity and
+regression of all previous checks.
+\item \textbf{Validation scene:} preserve and extend
+\fpath{assets/scenes/human-anatomy-validation.vkscene} metadata, cameras and
+visualization modes; verify it loads through the existing scene document
+library and renders through the existing dynamic SDF path.
+\item \textbf{Maximum-quality verification:} build with
+\code{make -j8 debug}, run CPU anatomy tests, and run the existing headless
+validation/autotest path in Maximum graphics mode where supported, checking
+logs for validation errors.
+\item \textbf{Human Character Studio:} ensure every new/updated control
+drives the generated geometry and exposes detail level/layer visibility
+without removing existing controls.
+\end{itemize}
+
+\section{Implementation phases}
+\label{sec:phases}
+
+\begin{enumerate}
+\item \textbf{Phase 1 --- Core SDF anatomy infrastructure:} swept variable
+elliptical SDF primitive, curvature-aware frames, conservative bounds,
+hashing, sanitization, central-difference normals, GPU capsule-chain
+expansion.
+\item \textbf{Phase 2 --- Skeleton and reference system:} verify and use
+skeleton/landmark/joint frames for attachments, orientation and deformation;
+preserve stable IDs.
+\item \textbf{Phase 3 --- Torso and pelvis:} swept torso/chest/abdomen/back
+skin envelope, pectoral/rectus/oblique/back/gluteal anatomy, costal/sternum/
+linea alba/spine/scapular definition, umbilicus, fat layering.
+\item \textbf{Phase 4 --- Upper limbs:} deltoid parts, biceps/triceps heads,
+brachialis/coracobrachialis, elbow structures, forearm muscle set, wrist
+tendons, hand/palm/finger nail/fold anatomy and articulation.
+\item \textbf{Phase 5 --- Lower limbs:} iliopsoas/pectineus/adductors,
+quadriceps/hamstring groups, vastus medialis, knee/patellar continuity, calf
+muscle set/Achilles, foot arches/tarsals/plantar fascia/toes.
+\item \textbf{Phase 6 --- Head and face:} orbital/maxilla/zygomatic/jaw
+skeleton, corneal/eyelid margin eyes, swept nose, Cupid's bow lips, ears with
+helix, facial fat and expression deformation.
+\item \textbf{Phase 7 --- Tissue layers and body composition:} swept fat
+envelopes, regional/asymmetric fat distribution, skin detail/creases, material
+styles, body types.
+\item \textbf{Phase 8 --- Deformation:} swept muscle volume-preserving bulge,
+joint-aware path blending, tendon trajectories, joint continuity, incremental
+updates.
+\item \textbf{Phase 9 --- Human Character Studio:} detail level/existing
+controls wired to profile and geometry, verification of all sections.
+\item \textbf{Phase 10 --- Validation and optimization:} tests, validation
+scene/cameras, Maximum-mode verification, measurements, documentation and
+final report update.
+\end{enumerate}
+
+
+\section{Implementation report}
+\label{sec:implementation}
+
+This section records what was actually implemented and verified after the
+preliminary analysis above. The implementation stayed inside the existing
+Vulkan-free character layers and the existing octree dynamic-SDF path; no
+mesh reconstruction, triangle character geometry, Marching Cubes, Surface
+Nets, Dual Contouring or parallel character renderer was added.
+
+\subsection{Architectural changes and SDF construction techniques}
+
+\begin{itemize}
+\item \textbf{Swept variable-profile SDF primitive.} New
+\code{CharacterPrimitiveKind::SweptTube = 4} and
+\fpath{src/geometry/character/CharacterSweepSample.hpp} store ordered
+cross-section stations (local position, independent width/thickness radii,
+orientation normal). \code{CharacterGeometryTemplate::evaluatePrimitive()}
+evaluates the curvature-aware, parallel-projected elliptical frame per
+segment with a conservative $1$-Lipschitz distance and rounded endpoint caps.
+Sanitize clamps malformed/oversized station lists, bounds enclose every
+station sphere, and the content hash includes all stations/radii/normals.
+\item \textbf{Normal stability.} Template and deformer normals now use
+central differences instead of forward differences.
+\item \textbf{Pose-driven sweeps.} The builder resamples anatomical
+trajectories with Catmull--Rom curves, orients cross-sections from limb/trunk/
+cranial axes, and uses elliptical/asymmetric aspect ratios per muscle family
+(fusiform, strap, convergent, sphincter, facial ribbon, pennate). Muscles
+bulge at the mid-belly during activation, preserve approximate volume during
+shortening, taper into tendons and remain single continuous swept SDFs.
+\item \textbf{Joint soft-tissue bridges.} Dynamic skin bridges are built
+across shoulders, elbows, wrists, hips, knees, ankles and the neck from the
+posed skeleton, filling the joint crease and reducing gaps/intersections
+during articulation while remaining analytic swept SDFs.
+\item \textbf{GPU bridge.} \code{HumanCharacterStudioController} publishes
+each swept primitive as a short deterministic chain of analytic dynamic-SDF
+capsule bodies (length/radius-dependent, bounded station count); the
+existing GLSL raymarcher and \code{DynamicSdfBodyGpu} layout are preserved,
+and the default profile fits the 2048-body budget at about 1933 bodies. A
+new \code{EyeCornea = 24} material style was added to the C++/GLSL style
+tables for the corneal surface.
+\item \textbf{Depth/detail controls.} \code{CharacterPrimitive::depthLayer}
+marks muscle depth (used by the new Deep Muscles and Superficial Muscles
+visualization modes); \code{CharacterAnatomyProfile::anatomyDetail}
+(0.25--1.0, JSON-persisted, validated and hashed) scales swept construction
+density and suppresses fine intercostal detail at coarse levels. Three new
+visualization modes append Deep Muscles, Superficial Muscles and Anatomical
+Regions to the existing 15.
+\end{itemize}
+
+\subsection{Anatomical structures implemented}
+
+\begin{itemize}
+\item \textbf{Skeleton/reference:} orbital rims, maxilla, zygomatic body,
+temporal region, mandible ramus/jaw angle/chin prominence, nasal aperture rim,
+acromion/coracoid, iliac crest/ischial tuberosity, individual talus/
+calcaneus/navicular/cuboid/three cuneiforms, metatarsal heads and toe joint
+caps; eye landmark corrected to the eyeball centre.
+\item \textbf{Catalogue:} \fpath{MuscleCatalogue.cpp} expanded from 133 to
+191 muscles adding biceps long/short heads, coracobrachialis, teres major/
+minor, infraspinatus, supraspinatus, subscapularis, rhomboid major/minor,
+multifidus, three pectoralis major portions, pronator teres, palmaris longus,
+flexor digitorum profundus, flexor pollicis longus, extensor carpi radialis
+longus/brevis, extensor digiti minimi, supinator, pronator quadratus,
+iliopsoas, pectineus, extensor digitorum/hallucis longus and flexor
+digitorum/hallucis longus.
+\item \textbf{Torso/pelvis:} swept elliptical thorax and abdomen envelopes
+replacing boxy torso volumes; three pectoralis skin portions, sternal
+paramedian ridges, costal margin, intercostal arcs, external oblique,
+paramedian rectus columns, fat/muscle-modulated tendinous intersections,
+linea alba dermis, umbilicus rim, erector spinae columns, scapular spine/
+medial border/infraspinous volume, three trapezius portions, latissimus
+sweep, iliac crest, gluteal fold, sacral dimples and gluteus medius contour.
+\item \textbf{Limbs:} swept elliptical upper arm/forearm/thigh/calf skin
+envelopes; three deltoid parts, biceps/triceps bellies, olecranon/epicondyle
+skin landmarks, forearm flexor/extensor groups and brachioradialis ridge,
+rectus femoris/vastus lateralis/medialis teardrops/hamstrings/sartorius/IT
+band, quadriceps/patellar tendon and tibial tuberosity, gastrocnemius/
+soleus/tibialis/Achilles ridges and malleoli.
+\item \textbf{Hands:} swept phalanges, palmar aponeurosis sheet with five
+finger bands, two palmar arches, dorsal metacarpal ridges, volar knuckle
+pads, dorsal knuckle/digit creases, fingertip pads, nail fold ridges, thenar
+opposition pad and palmar crease ridges; thenar/hypothenar fat pads remain.
+\item \textbf{Feet:} swept medial/lateral longitudinal arches and transverse
+metatarsal arch, plantar fascia band, heel fat chamber, toe pads, toe joint
+creases and toe nail folds; existing heel/midfoot/forefoot/toe skins remain.
+\item \textbf{Face:} corneal bulge, upper/lower eyelid margins following the
+eyeball, inner-corner caruncle, orbital fat, brow ridge and orbital rim skin,
+ear helix/antihelix/tragus/antitragus/earlobe/concha/canal opening, swept
+nose dorsum and cartilage core, septum/columella, alar creases, swept
+Cupid's-bow upper/lower lips, inner lip mucosa line, philtrum columns,
+nasolabial folds, chin pad and temporal fat.
+\item \textbf{Tissues/materials:} 15 layers remain distinct; new swept
+structures fill bone, muscle (depth-tagged), tendon, fascia/ligament, fat,
+skin epidermis/dermis, facial fat/cartilage, eye cornea, teeth/gums, nails
+and hair. Regional fat, visceral fat, facial and asymmetry controls still
+change the silhouette without scaling bones/muscles.
+\end{itemize}
+
+\subsection{Deformation improvements}
+
+Muscle paths are resampled deterministically, blended between origin and
+insertion bone transforms, and pulled toward the straight chord under
+activation shortening while the mid-belly expands and pennation shapes the
+profile. Tendons taper along smooth wrapped trajectories; finger/toe tendon
+paths follow articulated phalanges. Static tissue transforms rigidly with its
+owning bone delta (including swept station rotation through the primitive
+frame), while the new dynamic joint bridges follow both adjacent bones and
+add bend-dependent fill to avoid joint gaps. Breathing/heartbeat expand
+swept torso stations and radii; incremental region rebuilds are unchanged.
+
+\subsection{Body composition, skin and Human Character Studio}
+
+Regional fat thickness continues to drive all regional pads and now also
+shapes swept limb/torso envelopes; over-weight/obese presets expand abdominal
+and thigh silhouettes while bones/muscles remain bit-identical. Muscle
+definition reading through skin scales with muscle volume and tone and softens
+with adiposity (including tendinous intersections and intercostal detail).
+Skin configuration, wrinkle fields, pore/roughness/tension parameters and
+tissue layers are preserved.
+
+The Human Character Studio already exposed body proportions/asymmetry/posture,
+skeleton, joints, muscle volume/shape/contraction/activation, tendon/fascia,
+all regional fat controls, skin, face/ear/nose, hands (per-digit length/
+thickness/curl/spread, thumb opposition/rotation, gestures, nails, creases),
+feet (length/width/arch/heel/ankle/per-toe) and presets/expressions/gestures.
+This pass adds the \textbf{Anatomical Detail Level} control in Visualization
+Modes (bound to the real swept construction density) and exposes the new
+Deep Muscles, Superficial Muscles and Anatomical Regions modes automatically
+through the existing mode selector; no existing controls were removed.
+
+\subsection{Validation setup, automated tests and results}
+
+The validation scene documents (\fpath{assets/scenes/human-anatomy-validation.vkscene}
+and \fpath{assets/scenes/human-character.vkscene}) now author 17 catalogue
+views, appending Eye, Mouth, Left Index Finger, Left Shoulder, Torso and Left
+Leg close-ups to the existing front/back/left/right/three-quarter/top/face/
+hands/feet views. The validation stills project therefore produces 17 clean
+frames (one per view) or one selected view.
+
+CPU contract results:
+\begin{itemize}
+\item \code{scripts/test_human_anatomy.sh}: \textbf{1352 checks, 0 failures},
+including new swept-SDF direct distance/elliptic/taper/cap/bounds/Lipschitz/
+hash/sanitize tests, full-body dense finite/Lipschitz/normal checks, bilateral
+muscle mirror checks, body-type silhouette/fat/muscle invariance checks,
+facial landmark/eye/nose/ear/teeth placement checks, hand/foot swept geometry
+and articulation checks, detail-level reduction, elbow deformation continuity
+and all pose-preset finiteness checks. All prior 1253 checks still pass.
+\item \code{scripts/test_human_anatomy_validation.sh}: \textbf{218 checks, 0
+failures} (validation scene/project metadata, all 17 views against the
+catalogue, look-at bounds, deterministic round-trip and single-view project).
+\item \code{scripts/test_human_character.sh}: \textbf{1702 checks, 0
+failures} (legacy multilayer character/gait/validation regression set).
+\item \code{scripts/test_scene_documents.sh}: \textbf{390 checks, 0
+failures} (both updated scene documents validate and round-trip).
+\item \code{make -j8 debug}: succeeds with \textbf{zero compiler warnings}
+in \fpath{logs/build.log}; all shaders including the updated dynamic-SDF
+shading compile.
+\end{itemize}
+
+CPU performance measurements (\code{-O2}, default 1.75~m profile):
+complete multilayer build $\approx 0.91$~ms for 1352 primitives (424 swept),
+full deformer update $\approx 9.6$~ms, incremental nose-region update
+$\approx 0.32$~ms, ~2000 full-field CPU evaluations $\approx 409$~ms
+($\approx 0.20$~ms/point). The default GPU dynamic-body expansion uses
+$\approx 1933$ bodies (budget 2048); all eight body-type presets stay between
+1921 and 1963 bodies.
+
+\paragraph{GPU render verification limitation.}
+A Maximum-graphics headless validation still run was attempted under
+\code{xvfb-run} with \code{VULKAN\_GRAPHICS\_QUALITY=maximum}
+(\fpath{logs/human-anatomy/validation-swept.log}). The environment has no
+working display and the app aborted during startup before scene loading on a
+pre-existing sky equirectangular buffer-to-image validation overlap
+(\code{VUID-vkCmdCopyBufferToImage-pRegions-00173}). Consequently no new
+rendered screenshot could be captured in this environment; GPU rendering of
+the changed dynamic-SDF style and capsule-chain expansion is compiled and
+CPU-contract verified but not visually verified here.
+
+\subsection{Known limitations and future work}
+
+\begin{itemize}
+\item Elliptical swept cross-sections are exact on the CPU SDF; the unchanged
+GPU dynamic-SDF primitive set only supports circular capsules, so the GPU
+extension uses analytically expanded capsule chains with mean elliptical
+radius. Adding a native GPU swept-body record with cross-section planes would
+remove that approximation without changing the renderer architecture.
+\item The new skin surface detail is geometric SDF relief (ridges, folds,
+teeth, nails); microscopic pores/wrinkles remain material/shader and skin
+parameter driven rather than full-frequency geometric displacement, which
+keeps ray-marching stable and CPU construction fast.
+\item Detail level alters construction density/fine relief and is editor
+controlled; automatic screen-space/camera distance LOD selection across the
+existing octree path is not yet implemented.
+\item Deformation remains kinematic/volume-approximate (no finite-element
+soft-tissue or muscle-tendon force simulation); joint bridges and volume-
+preserving sweeps reduce gaps/interpenetration but extreme joints can still
+show local overlap.
+\item Rendering/validation stills in Maximum mode must be re-run on a machine
+with a working Vulkan display after the pre-existing sky upload validation
+abort is resolved.
+\end{itemize}
+
+\end{document}
+

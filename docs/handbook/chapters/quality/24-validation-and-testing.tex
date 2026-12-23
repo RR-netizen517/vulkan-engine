@@ -794,12 +794,15 @@ registry (27 botanical + 3 generic), five non-scalar age stages, roots/trunk/
 bark/features/seasons/flowers/fruits, deterministic specimens, document v2/v1
 migration, complete VK model export/LOD/stats and the 150-entry validation
 library; \fpath{scripts/generate_tree_assets.sh} wraps the headless
-generator. \fpath{tests/human_anatomy_test.cpp} (1253 checks),
+generator. \fpath{tests/human_anatomy_test.cpp} (1352 checks),
 \fpath{tests/human_character_test.cpp} (1702 checks) and
-\fpath{tests/human_anatomy_validation_test.cpp} (170 checks) cover the
-multilayer anatomy catalogues, grouped/incremental SDF deformation, extended
-gait, 150-track walk project, registry channels, validation scene metadata and
-clean one-frame-per-view stills project. \fpath{tests/madeira_cinematic_test.cpp}
+\fpath{tests/human_anatomy_validation_test.cpp} (218 checks) cover the
+multilayer anatomy catalogues, grouped/incremental SDF deformation, swept
+variable-elliptical SDF distance/taper/elliptic/bounds/Lipschitz/normal/hash
+contracts, full-body symmetry/fat/face/hand/foot checks, extended gait,
+150-track walk project, registry channels, validation scene metadata and clean
+one-frame-per-view stills project (17 views in the updated validation scene,
+including eye/mouth/finger/shoulder/torso/leg close-ups). \fpath{tests/madeira_cinematic_test.cpp}
 (124 checks) covers the 8 s / 30 FPS / 240-frame Madeira river cinematic
 document/project, real OSM Ribeira da Janela projection, DEM clearance and OSM
 woodland coverage. Maximum-mode GPU validation for these features is logged under

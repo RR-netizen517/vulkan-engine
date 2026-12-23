@@ -491,6 +491,108 @@
           "fovDeg": 30.0,
           "focusRegion": "right-foot",
           "closeUp": true
+        },
+        {
+          "key": "closeup-eye",
+          "displayName": "Eye Close-Up",
+          "position": [
+            0.18,
+            1.74,
+            0.58
+          ],
+          "target": [
+            0.032,
+            1.735,
+            0.09
+          ],
+          "fovDeg": 20.0,
+          "focusRegion": "left-eye",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-mouth",
+          "displayName": "Mouth Close-Up",
+          "position": [
+            0.1,
+            1.66,
+            0.6
+          ],
+          "target": [
+            0.0,
+            1.67,
+            0.1
+          ],
+          "fovDeg": 22.0,
+          "focusRegion": "mouth",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-finger-left",
+          "displayName": "Left Index Finger Close-Up",
+          "position": [
+            0.42,
+            0.9,
+            0.35
+          ],
+          "target": [
+            0.229,
+            0.855,
+            0.012
+          ],
+          "fovDeg": 24.0,
+          "focusRegion": "left-index-finger",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-shoulder-left",
+          "displayName": "Left Shoulder Close-Up",
+          "position": [
+            0.62,
+            1.55,
+            0.52
+          ],
+          "target": [
+            0.205,
+            1.46,
+            0.0
+          ],
+          "fovDeg": 28.0,
+          "focusRegion": "left-upper-arm",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-torso",
+          "displayName": "Torso Close-Up",
+          "position": [
+            0.05,
+            1.35,
+            0.9
+          ],
+          "target": [
+            0.0,
+            1.28,
+            0.03
+          ],
+          "fovDeg": 30.0,
+          "focusRegion": "thorax",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-leg-left",
+          "displayName": "Left Leg Close-Up",
+          "position": [
+            0.5,
+            0.55,
+            0.66
+          ],
+          "target": [
+            0.09,
+            0.52,
+            0.03
+          ],
+          "fovDeg": 28.0,
+          "focusRegion": "left-lower-leg",
+          "closeUp": true
         }
       ]
     }

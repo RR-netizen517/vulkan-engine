@@ -286,11 +286,13 @@ bool CharacterAnatomyDeformer::evaluateNormal(const glm::vec3& point,
                                               uint32_t layerMask) const {
     if (allPrimitives_.empty()) return false;
     const float eps = 0.0007f;
-    const float f0 = evaluateSdf(point, layerMask);
-    const float fx = evaluateSdf(point + glm::vec3(eps, 0.0f, 0.0f), layerMask);
-    const float fy = evaluateSdf(point + glm::vec3(0.0f, eps, 0.0f), layerMask);
-    const float fz = evaluateSdf(point + glm::vec3(0.0f, 0.0f, eps), layerMask);
-    glm::vec3 gradient(fx - f0, fy - f0, fz - f0);
+    const float fx = evaluateSdf(point + glm::vec3(eps, 0.0f, 0.0f), layerMask) -
+                     evaluateSdf(point - glm::vec3(eps, 0.0f, 0.0f), layerMask);
+    const float fy = evaluateSdf(point + glm::vec3(0.0f, eps, 0.0f), layerMask) -
+                     evaluateSdf(point - glm::vec3(0.0f, eps, 0.0f), layerMask);
+    const float fz = evaluateSdf(point + glm::vec3(0.0f, 0.0f, eps), layerMask) -
+                     evaluateSdf(point - glm::vec3(0.0f, 0.0f, eps), layerMask);
+    glm::vec3 gradient(fx, fy, fz);
     const float len = glm::length(gradient);
     if (!(len > 1.0e-10f)) return false;
     outNormal = gradient / len;

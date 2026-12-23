@@ -668,17 +668,27 @@ The Human Character Studio has evolved from the initial 17-region/18-bone slice
 into the multilayer anatomy system documented in
 \fpath{docs/human_anatomy_multilayer.tex}: \fpath{src/core/character/} now
 defines 133 stable bones, 36 granular regions, 15 tissue layers, 75 landmarks,
-133 individual muscles, 46 tendons and 60 fascia/aponeurosis/septa/retinacula/
+191 individual muscles, 46 tendons and 60 fascia/aponeurosis/septa/retinacula/
 sheath/capsule/ligament entries, plus regional/visceral/facial fat, skin
 modifiers/wrinkle masks, face/expressions/eyes/eyelids/gaze/jaw, hands/digits/
 nails/tendons/gestures/thumb, feet/arches/toes, posture, proportions,
 asymmetry, muscle activation/overrides, visualization modes, pose presets,
 validation cameras and a persistent profile JSON with legacy migration. The
-1.75 m default profile builds about \textbf{1498 layered primitives}
+complete full-body SDF pass documented in
+\fpath{docs/human_anatomy_complete_sdf.tex} adds the curvature-aware
+\code{SweptTube} primitive with variable elliptical cross-sections (424 swept
+structures in the default profile), swept skin/muscle/tendon construction,
+anatomical surface detail (torso, limbs, face, hands, feet), pose-driven
+joint soft-tissue bridges, an \code{anatomyDetail} LOD/detail control,
+18 visualization modes and 17 validation cameras. The 1.75 m default profile
+builds about \textbf{1352 layered primitives}
 (\fpath{src/geometry/character/CharacterAnatomyBuilder.*});
 \code{CharacterGeometryTemplate} evaluates grouped polynomial smooth unions
-within each tissue layer with hard cross-layer boundaries, rounded-box kind 11
-and material styles 0--23. \code{CharacterAnatomyDeformer} caches deformed
+within each tissue layer with hard cross-layer boundaries, rounded-box kind 11,
+swept-tube kind 4, central-difference normals and material styles 0--24
+(including \code{EyeCornea}); the controller publishes swept primitives as
+bounded analytic capsule chains on the unchanged dynamic-SDF path
+($\approx$1933 bodies of 2048). \code{CharacterAnatomyDeformer} caches deformed
 primitives per granular region and performs incremental dirty-region rebuilds
 with pose, volume-scaled muscle contraction, tendon trajectories, breathing,
 heartbeat, postural sway, facial/digit/jaw motion and diagnostics. The dynamic

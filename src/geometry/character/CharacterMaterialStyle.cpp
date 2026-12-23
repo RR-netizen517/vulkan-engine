@@ -29,6 +29,7 @@ const char* characterMaterialStyleKey(CharacterMaterialStyle style) {
         case CharacterMaterialStyle::Mucosa: return "style.mucosa";
         case CharacterMaterialStyle::Tongue: return "style.tongue";
         case CharacterMaterialStyle::Ligament: return "style.ligament";
+        case CharacterMaterialStyle::EyeCornea: return "style.eye.cornea";
         case CharacterMaterialStyle::Count: break;
     }
     return "style.unknown";
@@ -60,6 +61,7 @@ const char* characterMaterialStyleDisplayName(CharacterMaterialStyle style) {
         case CharacterMaterialStyle::Mucosa: return "Mucosa";
         case CharacterMaterialStyle::Tongue: return "Tongue";
         case CharacterMaterialStyle::Ligament: return "Ligament";
+        case CharacterMaterialStyle::EyeCornea: return "Eye Cornea";
         case CharacterMaterialStyle::Count: break;
     }
     return "Unknown";

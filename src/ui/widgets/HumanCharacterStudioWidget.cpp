@@ -235,6 +235,13 @@ void HumanCharacterStudioWidget::renderVisualizationModes() {
                         characterVisualizationLayerMask(
                             profile.visualizationMode));
     if (changedMask) controller_->commitAnatomyEdit(0);
+    if (ImGui::SliderFloat("Anatomical Detail Level", &profile.anatomyDetail,
+                           0.25f, 1.0f)) {
+        controller_->commitAnatomyEdit(kAllCharacterRegionsMask);
+    }
+    ImGui::TextDisabled("Detail level scales swept construction density and "
+                        "fine surface creases without changing anatomical "
+                        "identity; the GPU path stays analytic SDF.");
 
     ImGui::Separator();
     ImGui::Text("Layers");

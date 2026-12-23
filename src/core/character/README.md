@@ -19,7 +19,7 @@ and the multilayer specification/status in
 | `SkeletonPose.hpp/.cpp` | Per-instance root transform, local bone rotations and local offsets (sized to all bones). |
 | `CharacterSkeleton.hpp/.cpp` | Default 1.75 m humanoid skeleton (133 bones) with anatomical rest positions, primary chains preserved, joint types/limits, `setJointConstraint`, `clampPose`, world transforms/rotations and rest world helpers. |
 | `AnatomicalLandmark.hpp`, `AnatomicalLandmarkCatalogue.hpp/.cpp` | Named bony/joint/knuckle/insertion landmarks in local bone frames (75 default entries). |
-| `MuscleDefinition.hpp`, `MuscleCatalogue.hpp/.cpp` | Individual muscle definitions (origin/insertion bones+local points, rest path, varying belly cross-section profile, fibre direction/angle, volume, contraction/stretch/relax/bulge) and 133-muscle default catalogue. |
+| `MuscleDefinition.hpp`, `MuscleCatalogue.hpp/.cpp` | Individual muscle definitions (origin/insertion bones+local points, rest path, varying belly cross-section profile, fibre direction/angle, volume, contraction/stretch/relax/bulge) and 191-muscle default catalogue (including pectoralis major portions, biceps heads, rotator cuff, forearm flexor/extensor set, iliopsoas/pectineus, lower-leg long muscles). |
 | `TendonDefinition.hpp`, `TendonCatalogue.hpp/.cpp` | Tendon trajectories around joints (Achilles, biceps, triceps, patellar, quadriceps, wrist bundles, finger flexor/extensor bundles, rotator cuff, plantar band; 46 entries) with radius/tension/stiffness. |
 | `FasciaDefinition.hpp`, `FasciaCatalogue.hpp/.cpp` | Superficial/deep fascia, aponeuroses, septa, retinacula, tendon sheaths, joint capsules and ligaments (ACL/PCL/MCL/LCL/ankle/plantar plates; 60 entries). |
 | `BodyTypePreset.hpp/.cpp` | Very lean/athletic/muscular/average/overweight/obese/naturally broad/narrow presets. |
@@ -31,10 +31,10 @@ and the multilayer specification/status in
 | `PostureParameters.hpp/.cpp` | Forward head, rounded shoulders, thoracic kyphosis, lumbar lordosis, pelvic tilt, knee valgus, foot rotation, shoulder drop asymmetry; converts to clamped pose rotations; anatomical axes helper. |
 | `BodyProportions.hpp/.cpp` | Height, trunk widths/depths, limb segment length scales, muscle volume scale and shoulder/limb/muscle/facial/natural asymmetry + symmetry editing mode. |
 | `MuscleActivationState.hpp/.cpp` | Runtime activation map keyed by stable muscle id with animation-channel alias table (`BicepsLeft`, `QuadricepsLeft`, etc.). |
-| `CharacterVisualizationMode.hpp/.cpp` | 15 visualization modes (complete, skeleton, muscles, tendons, fascia, fat, skin, facial, hand, foot, SDF, SDF normals, octree, LOD, joint deformation) mapped to layer masks. |
+| `CharacterVisualizationMode.hpp/.cpp` | 18 visualization modes (complete, skeleton, muscles, tendons, fascia, fat, skin, facial, hand, foot, SDF, SDF normals, octree, LOD, joint deformation, deep muscles, superficial muscles, anatomical regions) mapped to layer masks. |
 | `PosePreset.hpp/.cpp`, `PosePresetCatalogue.hpp/.cpp` | Pose/demo preset enum (neutral, arms raised, elbow flexion, closed fist, open hand, squatting, sitting, forward bending, head rotation, facial expressions) applying real pose/hand/face state. |
-| `CharacterAnatomyProfile.hpp/.cpp` | Persistent aggregate of all anatomical controls, muscle volume/radius/contraction overrides, micro-motion (breathing/heartbeat/sway), visualization layer mask, deterministic JSON codec/validation/hash. |
-| `CharacterValidationCamera.hpp`, `CharacterAnatomyValidation.hpp/.cpp` | Standard validation camera views (front/back/left/right/three-quarter/top/face/hands/feet close-ups) and profile/camera validation helpers. |
+| `CharacterAnatomyProfile.hpp/.cpp` | Persistent aggregate of all anatomical controls, muscle volume/radius/contraction overrides, micro-motion (breathing/heartbeat/sway), `anatomyDetail` LOD/detail level (0.25–1.0), visualization layer mask, deterministic JSON codec/validation/hash. |
+| `CharacterValidationCamera.hpp`, `CharacterAnatomyValidation.hpp/.cpp` | 17 standard validation camera views (front/back/left/right/three-quarter/top plus face/eye/mouth/finger/hand/shoulder/torso/leg/foot close-ups) and profile/camera validation helpers. |
 | `CharacterDefinition.hpp/.cpp` | Persistent character asset (id/name/age/height, skeleton, anatomy profile, granular+legacy region keys/visibility) with deterministic JSON codec, backwards-compatible defaults and content hash. |
 | `CharacterGaitParameters.hpp/.cpp` | Reusable deterministic gait-cycle parameters and validation. |
 

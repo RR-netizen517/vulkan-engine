@@ -24,6 +24,101 @@ float clampBevel(float bevel, const glm::vec3& halfExtents) {
     return std::clamp(bevel, 0.0f, maxBevel);
 }
 
+constexpr size_t kMaxSweepSamples = 32;
+
+glm::vec3 perpendicularAxis(const glm::vec3& tangent) {
+    const glm::vec3 ref = std::abs(tangent.y) < 0.9f
+        ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 u = glm::cross(tangent, ref);
+    const float len = glm::length(u);
+    return len > 1.0e-6f ? u / len : glm::vec3(1.0f, 0.0f, 0.0f);
+}
+
+glm::vec3 sweepUpAt(const CharacterSweepSample& sample, const glm::vec3& tangent) {
+    glm::vec3 ref = sample.normal;
+    const float refLen = glm::length(ref);
+    glm::vec3 up = perpendicularAxis(tangent);
+    if (refLen > 1.0e-8f && std::isfinite(refLen)) {
+        ref /= refLen;
+        const glm::vec3 projected = ref - tangent * glm::dot(ref, tangent);
+        const float plen = glm::length(projected);
+        if (plen > 1.0e-6f) up = projected / plen;
+    }
+    return up;
+}
+
+float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
+    const auto& sweep = p.sweep;
+    if (sweep.empty()) return glm::length(q) - std::max(p.radii.x, 0.001f);
+    if (sweep.size() == 1) {
+        const float r = std::max(std::min(sweep[0].radii.x, sweep[0].radii.y),
+                                 1.0e-4f);
+        return glm::length(q - sweep[0].position) - r;
+    }
+    const size_t count = std::min(sweep.size(), kMaxSweepSamples);
+    float best = 1.0e30f;
+    for (size_t i = 0; i + 1 < count; ++i) {
+        const glm::vec3 a = sweep[i].position;
+        const glm::vec3 b = sweep[i + 1].position;
+        const glm::vec3 ab = b - a;
+        const float l2 = glm::dot(ab, ab);
+        if (l2 < 1.0e-12f) {
+            const float r = std::max(std::min(sweep[i].radii.x,
+                                              sweep[i].radii.y), 1.0e-4f);
+            best = std::min(best, glm::length(q - a) - r);
+            continue;
+        }
+        const glm::vec3 tangent = ab / std::sqrt(l2);
+        // Curvature-aware tangents at both stations.
+        glm::vec3 t0 = tangent;
+        glm::vec3 t1 = tangent;
+        if (i > 0) {
+            const glm::vec3 prev = a - sweep[i - 1].position;
+            const glm::vec3 combined = prev + ab;
+            if (glm::length(combined) > 1.0e-7f)
+                t0 = glm::normalize(combined);
+        }
+        if (i + 2 < count) {
+            const glm::vec3 next = sweep[i + 2].position - b;
+            const glm::vec3 combined = ab + next;
+            if (glm::length(combined) > 1.0e-7f)
+                t1 = glm::normalize(combined);
+        }
+        const glm::vec3 up0 = sweepUpAt(sweep[i], t0);
+        const glm::vec3 up1 = sweepUpAt(sweep[i + 1], t1);
+
+        const float t = std::clamp(glm::dot(q - a, ab) / l2, 0.0f, 1.0f);
+        const glm::vec3 closest = a + ab * t;
+        const glm::vec3 v = q - closest;
+        // Project interpolated up onto the segment tangent plane; the side
+        // axis is orthogonal so the cross-section frame stays right-handed
+        // and curvature-aware.
+        glm::vec3 up = glm::mix(up0, up1, t);
+        up -= tangent * glm::dot(up, tangent);
+        const float upLen = glm::length(up);
+        if (upLen < 1.0e-6f) up = perpendicularAxis(tangent);
+        else up /= upLen;
+        const glm::vec3 side = glm::cross(tangent, up);
+
+        const float ra = glm::mix(std::max(sweep[i].radii.x, 1.0e-4f),
+                                  std::max(sweep[i + 1].radii.x, 1.0e-4f), t);
+        const float rb = glm::mix(std::max(sweep[i].radii.y, 1.0e-4f),
+                                  std::max(sweep[i + 1].radii.y, 1.0e-4f), t);
+        const float cap = std::min(ra, rb);
+        const float x = glm::dot(v, side);
+        const float y = glm::dot(v, up);
+        const float z = glm::dot(v, tangent);
+        const float metric = std::sqrt((x * x) / (ra * ra) +
+                                       (y * y) / (rb * rb) +
+                                       (z * z) / (cap * cap));
+        // Conservative elliptical distance: exact along the smallest radius
+        // direction, safely under-estimated elsewhere (1-Lipschitz bound).
+        const float distance = (metric - 1.0f) * cap;
+        best = std::min(best, distance);
+    }
+    return best;
+}
+
 }  // namespace
 
 CharacterGeometryTemplate::CharacterGeometryTemplate() = default;
@@ -64,6 +159,29 @@ void CharacterGeometryTemplate::sanitizeAndComputeBounds() {
             p.bevel = 0.0f;
         } else if (p.kind == CharacterPrimitiveKind::RoundedBox) {
             p.bevel = clampBevel(p.bevel, p.radii);
+        } else if (p.kind == CharacterPrimitiveKind::SweptTube) {
+            p.bevel = 0.0f;
+            if (p.sweep.size() > kMaxSweepSamples)
+                p.sweep.resize(kMaxSweepSamples);
+            for (CharacterSweepSample& sample : p.sweep) {
+                sample.position = glm::vec3(
+                    std::isfinite(sample.position.x) ? sample.position.x : 0.0f,
+                    std::isfinite(sample.position.y) ? sample.position.y : 0.0f,
+                    std::isfinite(sample.position.z) ? sample.position.z : 0.0f);
+                if (!std::isfinite(sample.radii.x) || sample.radii.x <= 0.0f)
+                    sample.radii.x = 0.004f;
+                if (!std::isfinite(sample.radii.y) || sample.radii.y <= 0.0f)
+                    sample.radii.y = 0.004f;
+                if (!std::isfinite(sample.normal.x) ||
+                    !std::isfinite(sample.normal.y) ||
+                    !std::isfinite(sample.normal.z))
+                    sample.normal = glm::vec3(0.0f);
+            }
+            if (p.sweep.empty()) {
+                // Defensive fallback for malformed data: an ellipsoid from the
+                // aggregate radii still yields a finite conservative field.
+                p.kind = CharacterPrimitiveKind::Ellipsoid;
+            }
         } else {
             p.bevel = 0.0f;
         }
@@ -78,6 +196,7 @@ void CharacterGeometryTemplate::sanitizeAndComputeBounds() {
             p.bone = CharacterBoneId::Root;
         if (static_cast<uint32_t>(p.region) >= kCharacterRegionCount)
             p.region = CharacterRegion::Head;
+        if (p.depthLayer > 3u) p.depthLayer = 0u;
         maxBlend = std::max(maxBlend, p.blendRadius);
         glm::vec3 pMin(0.0f);
         glm::vec3 pMax(0.0f);
@@ -126,6 +245,8 @@ float CharacterGeometryTemplate::evaluatePrimitive(
         return glm::length(glm::max(d, glm::vec3(0.0f))) +
                std::min(std::max(d.x, std::max(d.y, d.z)), 0.0f) - bevel;
     }
+    if (p.kind == CharacterPrimitiveKind::SweptTube)
+        return evaluateSweptTube(p, q);
     // Tapered capsule / round cone (exact round-cone distance, Inigo Quilez).
     const float halfLength = std::max(p.radii.z, 1.0e-4f);
     const float r1 = p.radii.x;
@@ -154,6 +275,22 @@ float CharacterGeometryTemplate::evaluatePrimitive(
 
 void CharacterGeometryTemplate::computePrimitiveBounds(
     const CharacterPrimitive& p, glm::vec3& outMin, glm::vec3& outMax) {
+    if (p.kind == CharacterPrimitiveKind::SweptTube && !p.sweep.empty()) {
+        const glm::mat3 r = glm::mat3_cast(glm::normalize(p.rotation));
+        glm::vec3 mn(1.0e30f);
+        glm::vec3 mx(-1.0e30f);
+        const size_t count = std::min(p.sweep.size(), kMaxSweepSamples);
+        for (size_t i = 0; i < count; ++i) {
+            const CharacterSweepSample& s = p.sweep[i];
+            const glm::vec3 c = p.center + r * s.position;
+            const float rmax = std::max(s.radii.x, s.radii.y);
+            mn = glm::min(mn, c - glm::vec3(rmax));
+            mx = glm::max(mx, c + glm::vec3(rmax));
+        }
+        outMin = mn;
+        outMax = mx;
+        return;
+    }
     if (p.kind == CharacterPrimitiveKind::TaperedCapsule) {
         const glm::quat q = glm::normalize(p.rotation);
         const float halfLength = std::max(p.radii.z, 1.0e-4f);
@@ -261,11 +398,15 @@ glm::vec3 CharacterGeometryTemplate::normalLocal(
     const glm::vec3 size = localBoundsMax - localBoundsMin;
     const float extent = std::max(size.x, std::max(size.y, size.z));
     const float eps = std::max(0.0005f, extent * 0.001f);
-    const float f0 = evaluateLocal(localPoint);
-    const float fx = evaluateLocal(localPoint + glm::vec3(eps, 0.0f, 0.0f));
-    const float fy = evaluateLocal(localPoint + glm::vec3(0.0f, eps, 0.0f));
-    const float fz = evaluateLocal(localPoint + glm::vec3(0.0f, 0.0f, eps));
-    glm::vec3 gradient(fx - f0, fy - f0, fz - f0);
+    // Central differences give symmetric, stable gradients across smooth
+    // union seams and swept-tube segment boundaries.
+    const float fx = evaluateLocal(localPoint + glm::vec3(eps, 0.0f, 0.0f)) -
+                     evaluateLocal(localPoint - glm::vec3(eps, 0.0f, 0.0f));
+    const float fy = evaluateLocal(localPoint + glm::vec3(0.0f, eps, 0.0f)) -
+                     evaluateLocal(localPoint - glm::vec3(0.0f, eps, 0.0f));
+    const float fz = evaluateLocal(localPoint + glm::vec3(0.0f, 0.0f, eps)) -
+                     evaluateLocal(localPoint - glm::vec3(0.0f, 0.0f, eps));
+    glm::vec3 gradient(fx, fy, fz);
     const float length = glm::length(gradient);
     if (!(length > 1.0e-8f)) return glm::vec3(0.0f, 1.0f, 0.0f);
     return gradient / length;
@@ -293,7 +434,17 @@ uint64_t CharacterGeometryTemplate::computeContentHash() const {
             << "|" << p.rotation.x << "," << p.rotation.y << ","
             << p.rotation.z << "," << p.rotation.w
             << "|" << p.radii.x << "," << p.radii.y << "," << p.radii.z
-            << "|" << p.blendRadius << "|" << p.bevel;
+            << "|" << p.blendRadius << "|" << p.bevel
+            << "|" << p.depthLayer;
+        if (p.kind == CharacterPrimitiveKind::SweptTube) {
+            out << "|s" << p.sweep.size();
+            for (const CharacterSweepSample& s : p.sweep) {
+                out << ";" << s.position.x << "," << s.position.y << ","
+                    << s.position.z << "," << s.radii.x << "," << s.radii.y
+                    << "," << s.normal.x << "," << s.normal.y << ","
+                    << s.normal.z;
+            }
+        }
     }
     const std::string canonical = out.str();
     uint64_t hash = 1469598103934665603ull;

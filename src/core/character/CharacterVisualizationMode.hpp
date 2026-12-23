@@ -22,6 +22,9 @@ enum class CharacterVisualizationMode : uint32_t {
     Octree,
     Lod,
     JointDeformation,
+    DeepMuscles,
+    SuperficialMuscles,
+    Regions,
     Count
 };
 

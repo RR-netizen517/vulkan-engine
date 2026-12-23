@@ -247,6 +247,7 @@ void CharacterAnatomyProfile::sanitize() {
     heartbeatAmplitude = clampFinite(heartbeatAmplitude, 0.0f, 1.0f, 0.15f);
     posturalSwayAmplitude =
         clampFinite(posturalSwayAmplitude, 0.0f, 1.0f, 0.25f);
+    anatomyDetail = clampFinite(anatomyDetail, 0.25f, 1.0f, 1.0f);
     if (static_cast<uint32_t>(visualizationMode) >=
         kCharacterVisualizationModeCount)
         visualizationMode = CharacterVisualizationMode::Complete;
@@ -306,6 +307,7 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
         !eq(copy.heartbeatRateHz, heartbeatRateHz) ||
         !eq(copy.heartbeatAmplitude, heartbeatAmplitude) ||
         !eq(copy.posturalSwayAmplitude, posturalSwayAmplitude) ||
+        !eq(copy.anatomyDetail, anatomyDetail) ||
         copy.microMotionEnabled != microMotionEnabled) {
         if (error) *error = "micro-motion parameters out of range";
         return false;
@@ -525,6 +527,7 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(out, "heartbeatRateHz", heartbeatRateHz);
     setN(out, "heartbeatAmplitude", heartbeatAmplitude);
     setN(out, "posturalSwayAmplitude", posturalSwayAmplitude);
+    setN(out, "anatomyDetail", anatomyDetail);
     setB(out, "microMotionEnabled", microMotionEnabled);
     setS(out, "visualizationMode",
          characterVisualizationModeKey(visualizationMode));
@@ -720,6 +723,7 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
     readN(node, "heartbeatRateHz", loaded.heartbeatRateHz);
     readN(node, "heartbeatAmplitude", loaded.heartbeatAmplitude);
     readN(node, "posturalSwayAmplitude", loaded.posturalSwayAmplitude);
+    readN(node, "anatomyDetail", loaded.anatomyDetail);
     readB(node, "microMotionEnabled", loaded.microMotionEnabled);
     std::string modeKey;
     CharacterVisualizationMode mode;

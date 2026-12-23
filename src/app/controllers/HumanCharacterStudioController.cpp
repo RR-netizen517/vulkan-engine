@@ -8,6 +8,7 @@
 #include <string>
 
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/quaternion.hpp>
 
 #include "src/core/character/AnatomicalLandmarkCatalogue.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
@@ -223,6 +224,46 @@ void setBodyBounds(DynamicSdfBodyGpu& body, const glm::vec3& minPoint,
                    const glm::vec3& maxPoint) {
     body.boundsMin = glm::vec4(minPoint, 0.0f);
     body.boundsMax = glm::vec4(maxPoint, 0.0f);
+}
+
+glm::quat rotationFromYTo(const glm::vec3& direction) {
+    const float len = glm::length(direction);
+    if (len < 1.0e-7f) return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::vec3 d = direction / len;
+    if (d.y < -0.9999f)
+        return glm::angleAxis(glm::acos(-1.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    return glm::normalize(glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), d));
+}
+
+// The GPU dynamic-SDF path carries analytic capsules/ellipsoids/rounded boxes.
+// A curved swept anatomy primitive is published as a short chain of analytic
+// capsule bodies (never mesh data): evenly spaced stations, circular radius
+// equal to the mean elliptical cross-section radius. The capsule count scales
+// with the structure's length/radius ratio and stays bounded so the complete
+// body fits the 2048-body dynamic-SDF budget.
+uint32_t sweptCapsuleStations(const CharacterPrimitive& primitive) {
+    const size_t sampleCount = primitive.sweep.size();
+    if (sampleCount <= 2) return static_cast<uint32_t>(sampleCount);
+    float length = 0.0f;
+    float radiusSum = 0.0f;
+    for (size_t i = 0; i < sampleCount; ++i) {
+        radiusSum += 0.5f * (primitive.sweep[i].radii.x +
+                             primitive.sweep[i].radii.y);
+        if (i > 0)
+            length += glm::length(primitive.sweep[i].position -
+                                  primitive.sweep[i - 1].position);
+    }
+    const float avgRadius = std::max(radiusSum / static_cast<float>(sampleCount),
+                                     0.0008f);
+    const uint32_t maxCapsules = avgRadius < 0.010f ? 2u
+                               : avgRadius < 0.028f ? 3u : 4u;
+    const float ratio = length / std::max(avgRadius * 1.8f, 0.02f);
+    const uint32_t capsules = static_cast<uint32_t>(
+        std::clamp<int>(static_cast<int>(std::lround(ratio)), 1,
+                        static_cast<int>(maxCapsules)));
+    const uint32_t stations = std::min<uint32_t>(
+        capsules + 1u, static_cast<uint32_t>(sampleCount));
+    return std::max(stations, 2u);
 }
 
 }  // namespace
@@ -1099,8 +1140,61 @@ void HumanCharacterStudioController::rebuildBodies() {
         if ((layerMask & anatomicalLayerBit(prim.layer)) == 0u) continue;
         if (!character_.isRegionVisible(prim.region)) continue;
         if (!regionAllowedByVisualization(mode, prim.region)) continue;
+        if (mode == CharacterVisualizationMode::DeepMuscles &&
+            (prim.layer != AnatomicalLayer::Muscle || prim.depthLayer == 0u))
+            continue;
+        if (mode == CharacterVisualizationMode::SuperficialMuscles &&
+            (prim.layer != AnatomicalLayer::Muscle || prim.depthLayer != 0u))
+            continue;
         ++visibleCount;
         if (bodies_.size() >= kDynamicSdfMaxBodies) break;
+        const uint32_t seed =
+            (0x9e3779b9u ^ (static_cast<uint32_t>(prim.region) * 131u) ^
+             (static_cast<uint32_t>(pi) * 17u) ^
+             (static_cast<uint32_t>(prim.layer) * 7u));
+        if (prim.kind == CharacterPrimitiveKind::SweptTube &&
+            prim.sweep.size() >= 2) {
+            const uint32_t stations = sweptCapsuleStations(prim);
+            const size_t last = prim.sweep.size() - 1;
+            for (uint32_t s = 0; s + 1 < stations; ++s) {
+                if (bodies_.size() >= kDynamicSdfMaxBodies) break;
+                const size_t i0 = (stations > 1)
+                    ? (static_cast<size_t>(s) * last) / (stations - 1)
+                    : 0;
+                const size_t i1 = (stations > 1)
+                    ? (static_cast<size_t>(s + 1) * last) / (stations - 1)
+                    : last;
+                const glm::quat rotation = glm::normalize(prim.rotation);
+                const glm::vec3 a = prim.center +
+                    rotation * prim.sweep[i0].position;
+                const glm::vec3 b = prim.center +
+                    rotation * prim.sweep[i1].position;
+                const glm::vec3 delta = b - a;
+                const float length = glm::length(delta);
+                if (length < 1.0e-4f) continue;
+                const float rA = std::max(0.5f * (prim.sweep[i0].radii.x +
+                                                   prim.sweep[i0].radii.y),
+                                          0.0005f);
+                const float rB = std::max(0.5f * (prim.sweep[i1].radii.x +
+                                                   prim.sweep[i1].radii.y),
+                                          0.0005f);
+                DynamicSdfBodyGpu body{};
+                body.posType = glm::vec4((a + b) * 0.5f, 0.0f);
+                const glm::quat segRot = rotationFromYTo(delta);
+                body.rot = glm::vec4(segRot.x, segRot.y, segRot.z, segRot.w);
+                const float rmax = std::max(rA, rB) + 0.002f;
+                setBodyBounds(body, glm::min(a, b) - glm::vec3(rmax),
+                              glm::max(a, b) + glm::vec3(rmax));
+                body.shape = glm::vec4(rA, rB, length * 0.5f, 0.0f);
+                body.meta = glm::uvec4(seed + s * 13u,
+                                       static_cast<uint32_t>(prim.region),
+                                       static_cast<uint32_t>(prim.style),
+                                       DynamicSdfBodyGpu::kCapsule);
+                bodies_.push_back(body);
+                ++capsuleCount;
+            }
+            continue;
+        }
         glm::vec3 boundsMin(0.0f), boundsMax(0.0f);
         CharacterGeometryTemplate::computePrimitiveBounds(prim, boundsMin,
                                                            boundsMax);
@@ -1110,10 +1204,6 @@ void HumanCharacterStudioController::rebuildBodies() {
                              prim.rotation.z, prim.rotation.w);
         const glm::vec3 pad(0.003f);
         setBodyBounds(body, boundsMin - pad, boundsMax + pad);
-        const uint32_t seed =
-            (0x9e3779b9u ^ (static_cast<uint32_t>(prim.region) * 131u) ^
-             (static_cast<uint32_t>(pi) * 17u) ^
-             (static_cast<uint32_t>(prim.layer) * 7u));
         uint32_t type = DynamicSdfBodyGpu::kEllipsoid;
         if (prim.kind == CharacterPrimitiveKind::TaperedCapsule) {
             type = DynamicSdfBodyGpu::kCapsule;

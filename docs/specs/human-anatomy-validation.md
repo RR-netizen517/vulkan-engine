@@ -89,10 +89,12 @@ with far plane 200 m (authored `yawDeg 44.4`, `pitchDeg -7.1`).
   `squatting`, `sitting`, `forward-bending`, `head-rotation`, `smile`, `frown`,
   `surprise`, `angry`, `sadness`)
 - `visualizationMode`: `"complete"`
-- `views`: the 11 catalogue views with `key`, `displayName`, `position`,
+- `views`: the 17 catalogue views with `key`, `displayName`, `position`,
   `target`, `fovDeg`, `focusRegion` and `closeUp`: `front`, `back`, `left`,
   `right`, `three-quarter`, `top`, `closeup-face`, `closeup-hand-left`,
-  `closeup-hand-right`, `closeup-foot-left`, `closeup-foot-right`.
+  `closeup-hand-right`, `closeup-foot-left`, `closeup-foot-right`, plus
+  `closeup-eye`, `closeup-mouth`, `closeup-finger-left`,
+  `closeup-shoulder-left`, `closeup-torso` and `closeup-leg-left`.
 
 `HumanAnatomyValidationProject::validateDocumentViews()` verifies the authored
 views match `CharacterAnatomyValidation::cameraViews()` and validate; the
@@ -106,8 +108,8 @@ frame the 1.75 m character; close-ups are within 1.2 m of their targets.
 builds a clean (empty `overlayLayers`, no branding banner) PNG `ImageSequence`
 project with constant `camera.position`/`camera.target`/`camera.fov` tracks:
 
-- empty `viewKey`: 11 frames (`frame_000.png`..`frame_010.png`), one per
-  catalogue view in catalogue order, project duration `11/30 s` at 30 FPS;
+- empty `viewKey`: 17 frames (`frame_000.png`..`frame_016.png`), one per
+  catalogue view in catalogue order, project duration `17/30 s` at 30 FPS;
 - one catalogue key: 1 frame, duration `1/30 s`; unknown keys return an empty
   project.
 
@@ -147,7 +149,7 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
 `assets/animations/human_walk_4s.vkanim` / `human_walk_in_place_4s.vkanim`
 projects; `VULKAN_ANIMATION_PREVIEW_FRAME=<n>` selects one PNG still.
 
-All 11 validation views in one run (clean PNG stills + manifest + saved
+All 17 validation views in one run (clean PNG stills + manifest + saved
 validation project under `logs/human-anatomy/validation/`):
 
 ```bash
@@ -164,7 +166,10 @@ This writes `logs/human-anatomy/validation/frame_000.png` (front),
 `frame_004.png` (three-quarter), `frame_005.png` (top), `frame_006.png`
 (closeup-face), `frame_007.png` (closeup-hand-left), `frame_008.png`
 (closeup-hand-right), `frame_009.png` (closeup-foot-left), `frame_010.png`
-(closeup-foot-right), plus `manifest.json` and `human_anatomy_validation.vkanim`.
+(closeup-foot-right), `frame_011.png` (closeup-eye), `frame_012.png`
+(closeup-mouth), `frame_013.png` (closeup-finger-left), `frame_014.png`
+(closeup-shoulder-left), `frame_015.png` (closeup-torso), `frame_016.png`
+(closeup-leg-left), plus `manifest.json` and `human_anatomy_validation.vkanim`.
 
 Single view or preview frame (example: face close-up to its own log folder):
 

@@ -163,8 +163,8 @@ void testValidationScenes() {
         HumanAnatomyValidationProject::viewsFromDocument(validation);
     const std::vector<CharacterValidationCamera> catalogue =
         CharacterAnatomyValidation::cameraViews();
-    check(views.size() == catalogue.size() && views.size() == 11,
-          "validation scene authors all 11 catalogue camera views");
+    check(views.size() == catalogue.size() && views.size() == 17,
+          "validation scene authors all 17 catalogue camera views");
     for (size_t i = 0; i < std::min(views.size(), catalogue.size()); ++i) {
         check(views[i].key == catalogue[i].key &&
                   views[i].focusRegion == catalogue[i].focusRegion &&
@@ -298,11 +298,11 @@ void testValidationProject() {
           "validation project recipe requires character-anatomy");
     AnimationClock clock;
     project.configureClock(clock);
-    check(clock.frameCount() == 11,
-          "all-views validation clock has 11 frames (one per view)");
+    check(clock.frameCount() == 17,
+          "all-views validation clock has 17 frames (one per view)");
     check(nearf(static_cast<float>(project.durationSeconds),
-                11.0f / 30.0f, 1.0e-5f),
-          "all-views validation project duration is 11/30 s");
+                17.0f / 30.0f, 1.0e-5f),
+          "all-views validation project duration is 17/30 s");
     check(clock.frameDurationSeconds() > 1.0 / 30.0 - 1.0e-6 &&
               clock.frameDurationSeconds() < 1.0 / 30.0 + 1.0e-6,
           "validation project frame rate 30 FPS");
@@ -322,7 +322,7 @@ void testValidationProject() {
           "validation sequence renders PNG image sequence");
     const std::vector<CharacterValidationCamera> views =
         CharacterAnatomyValidation::cameraViews();
-    check(views.size() == 11, "catalogue has 11 validation views");
+    check(views.size() == 17, "catalogue has 17 validation views");
     for (size_t i = 0; i < views.size(); ++i) {
         const double t = static_cast<double>(i) / 30.0;
         AnimationValue posValue, targetValue, fovValue;

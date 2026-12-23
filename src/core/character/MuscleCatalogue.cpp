@@ -494,6 +494,165 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::LeftMetatarsal5, {0.121f, 0.04f, -0.002f},
                  0.012f, ProfileKind::Strap, 1, {0.018f, 0.0f, 0.012f});
 
+    // ── Additional shoulder / rotator cuff / arm structures ────────────
+    addBilateral(out, "biceps_long_head", "Biceps Brachii Long Head",
+                 CharacterRegion::LeftUpperArm, restWorld,
+                 CharacterBoneId::LeftScapula, {0.176f, 1.492f, -0.004f},
+                 CharacterBoneId::LeftRadius, {0.222f, 1.195f, 0.018f},
+                 0.017f, ProfileKind::Fusiform, 1, {0.012f, 0.0f, 0.016f});
+    addBilateral(out, "biceps_short_head", "Biceps Brachii Short Head",
+                 CharacterRegion::LeftUpperArm, restWorld,
+                 CharacterBoneId::LeftScapula, {0.166f, 1.486f, 0.026f},
+                 CharacterBoneId::LeftRadius, {0.220f, 1.195f, 0.016f},
+                 0.016f, ProfileKind::Fusiform, 1, {0.006f, 0.0f, 0.018f});
+    addBilateral(out, "coracobrachialis", "Coracobrachialis",
+                 CharacterRegion::LeftUpperArm, restWorld,
+                 CharacterBoneId::LeftScapula, {0.165f, 1.482f, 0.030f},
+                 CharacterBoneId::LeftHumerus, {0.214f, 1.315f, 0.006f},
+                 0.013f, ProfileKind::Fusiform, 2, {0.008f, 0.0f, 0.012f});
+    addBilateral(out, "teres_major", "Teres Major",
+                 CharacterRegion::LeftUpperArm, restWorld,
+                 CharacterBoneId::LeftScapula, {0.132f, 1.402f, -0.074f},
+                 CharacterBoneId::LeftHumerus, {0.204f, 1.432f, 0.002f},
+                 0.021f, ProfileKind::Convergent, 1, {0.0f, 0.012f, -0.016f});
+    addBilateral(out, "teres_minor", "Teres Minor",
+                 CharacterRegion::LeftUpperArm, restWorld,
+                 CharacterBoneId::LeftScapula, {0.140f, 1.452f, -0.078f},
+                 CharacterBoneId::LeftHumerus, {0.205f, 1.458f, -0.010f},
+                 0.013f, ProfileKind::Convergent, 2, {0.0f, 0.006f, -0.010f});
+    addBilateral(out, "infraspinatus", "Infraspinatus",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftScapula, {0.122f, 1.438f, -0.086f},
+                 CharacterBoneId::LeftHumerus, {0.200f, 1.462f, -0.008f},
+                 0.021f, ProfileKind::Convergent, 2, {0.0f, 0.008f, -0.014f});
+    addBilateral(out, "supraspinatus", "Supraspinatus",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftScapula, {0.102f, 1.482f, -0.060f},
+                 CharacterBoneId::LeftHumerus, {0.190f, 1.472f, 0.000f},
+                 0.015f, ProfileKind::Convergent, 2, {0.0f, 0.008f, -0.010f});
+    addBilateral(out, "subscapularis", "Subscapularis",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftScapula, {0.122f, 1.438f, -0.056f},
+                 CharacterBoneId::LeftHumerus, {0.195f, 1.462f, 0.010f},
+                 0.021f, ProfileKind::Convergent, 2, {0.0f, 0.008f, 0.012f});
+    addBilateral(out, "rhomboid_major", "Rhomboid Major",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::Thoracic3, {0.024f, 1.448f, -0.078f},
+                 CharacterBoneId::LeftScapula, {0.112f, 1.428f, -0.090f},
+                 0.015f, ProfileKind::Strap, 2, {0.0f, 0.004f, -0.010f});
+    addBilateral(out, "rhomboid_minor", "Rhomboid Minor",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::Cervical3, {0.018f, 1.552f, -0.058f},
+                 CharacterBoneId::LeftScapula, {0.108f, 1.468f, -0.084f},
+                 0.009f, ProfileKind::Strap, 2, {0.0f, 0.004f, -0.008f});
+    addBilateral(out, "multifidus", "Multifidus",
+                 CharacterRegion::Abdomen, restWorld,
+                 CharacterBoneId::Sacrum, {0.026f, 0.938f, -0.056f},
+                 CharacterBoneId::Thoracic2, {0.020f, 1.380f, -0.064f},
+                 0.013f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.010f});
+    addBilateral(out, "pectoralis_major_clavicular",
+                 "Pectoralis Major Clavicular Head",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftClavicle, {0.070f, 1.500f, 0.048f},
+                 CharacterBoneId::LeftHumerus, {0.186f, 1.450f, 0.030f},
+                 0.026f, ProfileKind::Convergent, 0, {0.0f, 0.018f, 0.016f});
+    addBilateral(out, "pectoralis_major_sternocostal",
+                 "Pectoralis Major Sternocostal Head",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::Sternum, {0.024f, 1.420f, 0.105f},
+                 CharacterBoneId::LeftHumerus, {0.188f, 1.432f, 0.029f},
+                 0.034f, ProfileKind::Convergent, 0, {0.0f, 0.022f, 0.020f});
+    addBilateral(out, "pectoralis_major_abdominal",
+                 "Pectoralis Major Abdominal Head",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftRibsLower, {0.045f, 1.300f, 0.085f},
+                 CharacterBoneId::LeftHumerus, {0.188f, 1.420f, 0.028f},
+                 0.024f, ProfileKind::Convergent, 1, {0.0f, 0.018f, 0.018f});
+
+    // ── Additional forearm musculature ─────────────────────────────────
+    addBilateral(out, "pronator_teres", "Pronator Teres",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.188f, 1.198f, 0.012f},
+                 CharacterBoneId::LeftRadius, {0.226f, 1.095f, 0.010f},
+                 0.013f, ProfileKind::Fusiform, 0, {0.006f, 0.0f, 0.016f});
+    addBilateral(out, "palmaris_longus", "Palmaris Longus",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.190f, 1.192f, 0.014f},
+                 CharacterBoneId::LeftCarpals, {0.205f, 0.950f, 0.014f},
+                 0.0075f, ProfileKind::LongStrap, 1, {0.006f, 0.0f, 0.016f});
+    addBilateral(out, "forearm_flexor_digitorum_profundus",
+                 "Forearm Flexor Digitorum Profundus",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftUlna, {0.195f, 1.180f, 0.002f},
+                 CharacterBoneId::LeftCarpals, {0.205f, 0.952f, 0.008f},
+                 0.015f, ProfileKind::Strap, 2, {0.005f, 0.0f, 0.016f});
+    addBilateral(out, "forearm_flexor_pollicis_longus",
+                 "Forearm Flexor Pollicis Longus",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftRadius, {0.214f, 1.175f, 0.006f},
+                 CharacterBoneId::LeftThumbDistal, {0.253f, 0.877f, 0.026f},
+                 0.0095f, ProfileKind::Fusiform, 2, {0.010f, 0.0f, 0.024f});
+    addBilateral(out, "forearm_extensor_carpi_radialis_longus",
+                 "Forearm Extensor Carpi Radialis Longus",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.226f, 1.262f, -0.010f},
+                 CharacterBoneId::LeftMetacarpal2, {0.229f, 0.940f, 0.004f},
+                 0.012f, ProfileKind::Strap, 0, {0.008f, 0.0f, 0.014f});
+    addBilateral(out, "forearm_extensor_carpi_radialis_brevis",
+                 "Forearm Extensor Carpi Radialis Brevis",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.228f, 1.232f, -0.012f},
+                 CharacterBoneId::LeftMetacarpal3, {0.212f, 0.940f, 0.004f},
+                 0.010f, ProfileKind::Strap, 0, {0.008f, 0.0f, 0.014f});
+    addBilateral(out, "forearm_extensor_digiti_minimi",
+                 "Forearm Extensor Digiti Minimi",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.225f, 1.222f, -0.018f},
+                 CharacterBoneId::LeftMetacarpal5, {0.178f, 0.942f, 0.0f},
+                 0.0075f, ProfileKind::Strap, 1, {0.008f, 0.0f, 0.016f});
+    addBilateral(out, "supinator", "Supinator",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.200f, 1.202f, 0.000f},
+                 CharacterBoneId::LeftRadius, {0.227f, 1.140f, 0.010f},
+                 0.012f, ProfileKind::Convergent, 2, {0.006f, 0.0f, 0.012f});
+    addBilateral(out, "pronator_quadratus", "Pronator Quadratus",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftUlna, {0.195f, 1.030f, 0.002f},
+                 CharacterBoneId::LeftRadius, {0.218f, 1.030f, 0.006f},
+                 0.009f, ProfileKind::Strap, 2, {0.004f, 0.0f, 0.010f});
+
+    // ── Additional hip / thigh and lower-leg musculature ───────────────
+    addBilateral(out, "iliopsoas", "Iliopsoas",
+                 CharacterRegion::LeftThigh, restWorld,
+                 CharacterBoneId::Lumbar3, {0.028f, 1.208f, 0.000f},
+                 CharacterBoneId::LeftFemur, {0.094f, 0.900f, 0.010f},
+                 0.021f, ProfileKind::Fusiform, 2, {0.024f, 0.0f, 0.020f});
+    addBilateral(out, "pectineus", "Pectineus",
+                 CharacterRegion::LeftThigh, restWorld,
+                 CharacterBoneId::Pelvis, {0.034f, 0.930f, 0.030f},
+                 CharacterBoneId::LeftFemur, {0.075f, 0.875f, 0.005f},
+                 0.015f, ProfileKind::Convergent, 2, {0.008f, 0.0f, 0.016f});
+    addBilateral(out, "extensor_digitorum_longus", "Extensor Digitorum Longus",
+                 CharacterRegion::LeftLowerLeg, restWorld,
+                 CharacterBoneId::LeftTibia, {0.104f, 0.456f, 0.020f},
+                 CharacterBoneId::LeftMetatarsal3, {0.090f, 0.040f, 0.020f},
+                 0.0135f, ProfileKind::Strap, 0, {0.012f, 0.0f, 0.016f});
+    addBilateral(out, "extensor_hallucis_longus", "Extensor Hallucis Longus",
+                 CharacterRegion::LeftLowerLeg, restWorld,
+                 CharacterBoneId::LeftFibula, {0.112f, 0.430f, 0.012f},
+                 CharacterBoneId::LeftHalluxDistal, {0.086f, 0.035f, 0.075f},
+                 0.0095f, ProfileKind::Strap, 1, {0.010f, 0.0f, 0.016f});
+    addBilateral(out, "flexor_digitorum_longus", "Flexor Digitorum Longus",
+                 CharacterRegion::LeftLowerLeg, restWorld,
+                 CharacterBoneId::LeftTibia, {0.092f, 0.440f, -0.020f},
+                 CharacterBoneId::LeftToe5Distal, {0.090f, 0.030f, 0.100f},
+                 0.0135f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.016f});
+    addBilateral(out, "flexor_hallucis_longus", "Flexor Hallucis Longus",
+                 CharacterRegion::LeftLowerLeg, restWorld,
+                 CharacterBoneId::LeftFibula, {0.112f, 0.420f, -0.022f},
+                 CharacterBoneId::LeftHalluxDistal, {0.086f, 0.035f, 0.072f},
+                 0.0125f, ProfileKind::Fusiform, 2, {0.0f, 0.0f, -0.014f});
+
     // ── Intrinsic hands ────────────────────────────────────────────────
     addBilateral(out, "thenar", "Thenar Muscles",
                  CharacterRegion::LeftThumb, restWorld,

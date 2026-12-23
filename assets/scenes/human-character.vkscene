@@ -291,8 +291,16 @@
         {
           "key": "front",
           "displayName": "Front",
-          "position": [0.0, 1.0, 3.2],
-          "target": [0.0, 0.95, 0.0],
+          "position": [
+            0.0,
+            1.0,
+            3.2
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
           "fovDeg": 35.0,
           "focusRegion": "thorax",
           "closeUp": false
@@ -300,8 +308,16 @@
         {
           "key": "back",
           "displayName": "Back",
-          "position": [0.0, 1.0, -3.2],
-          "target": [0.0, 0.95, 0.0],
+          "position": [
+            0.0,
+            1.0,
+            -3.2
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
           "fovDeg": 35.0,
           "focusRegion": "thorax",
           "closeUp": false
@@ -309,8 +325,16 @@
         {
           "key": "left",
           "displayName": "Left Side",
-          "position": [3.2, 1.0, 0.0],
-          "target": [0.0, 0.95, 0.0],
+          "position": [
+            3.2,
+            1.0,
+            0.0
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
           "fovDeg": 35.0,
           "focusRegion": "thorax",
           "closeUp": false
@@ -318,8 +342,16 @@
         {
           "key": "right",
           "displayName": "Right Side",
-          "position": [-3.2, 1.0, 0.0],
-          "target": [0.0, 0.95, 0.0],
+          "position": [
+            -3.2,
+            1.0,
+            0.0
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
           "fovDeg": 35.0,
           "focusRegion": "thorax",
           "closeUp": false
@@ -327,8 +359,16 @@
         {
           "key": "three-quarter",
           "displayName": "Three-Quarter",
-          "position": [2.25, 1.35, 2.3],
-          "target": [0.0, 0.95, 0.0],
+          "position": [
+            2.25,
+            1.35,
+            2.3
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
           "fovDeg": 36.0,
           "focusRegion": "thorax",
           "closeUp": false
@@ -336,8 +376,16 @@
         {
           "key": "top",
           "displayName": "Top",
-          "position": [0.0, 3.6, 0.01],
-          "target": [0.0, 0.95, 0.0],
+          "position": [
+            0.0,
+            3.6,
+            0.01
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
           "fovDeg": 35.0,
           "focusRegion": "head",
           "closeUp": false
@@ -345,8 +393,16 @@
         {
           "key": "closeup-face",
           "displayName": "Face Close-Up",
-          "position": [0.22, 1.72, 0.78],
-          "target": [0.0, 1.71, 0.09],
+          "position": [
+            0.22,
+            1.72,
+            0.78
+          ],
+          "target": [
+            0.0,
+            1.71,
+            0.09
+          ],
           "fovDeg": 28.0,
           "focusRegion": "face",
           "closeUp": true
@@ -354,8 +410,16 @@
         {
           "key": "closeup-hand-left",
           "displayName": "Left Hand Close-Up",
-          "position": [0.72, 1.02, 0.42],
-          "target": [0.205, 0.9, 0.0],
+          "position": [
+            0.72,
+            1.02,
+            0.42
+          ],
+          "target": [
+            0.205,
+            0.9,
+            0.0
+          ],
           "fovDeg": 28.0,
           "focusRegion": "left-hand",
           "closeUp": true
@@ -363,8 +427,16 @@
         {
           "key": "closeup-hand-right",
           "displayName": "Right Hand Close-Up",
-          "position": [-0.72, 1.02, 0.42],
-          "target": [-0.205, 0.9, 0.0],
+          "position": [
+            -0.72,
+            1.02,
+            0.42
+          ],
+          "target": [
+            -0.205,
+            0.9,
+            0.0
+          ],
           "fovDeg": 28.0,
           "focusRegion": "right-hand",
           "closeUp": true
@@ -372,8 +444,16 @@
         {
           "key": "closeup-foot-left",
           "displayName": "Left Foot Close-Up",
-          "position": [0.42, 0.22, 0.62],
-          "target": [0.09, 0.05, 0.05],
+          "position": [
+            0.42,
+            0.22,
+            0.62
+          ],
+          "target": [
+            0.09,
+            0.05,
+            0.05
+          ],
           "fovDeg": 30.0,
           "focusRegion": "left-foot",
           "closeUp": true
@@ -381,10 +461,120 @@
         {
           "key": "closeup-foot-right",
           "displayName": "Right Foot Close-Up",
-          "position": [-0.42, 0.22, 0.62],
-          "target": [-0.09, 0.05, 0.05],
+          "position": [
+            -0.42,
+            0.22,
+            0.62
+          ],
+          "target": [
+            -0.09,
+            0.05,
+            0.05
+          ],
           "fovDeg": 30.0,
           "focusRegion": "right-foot",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-eye",
+          "displayName": "Eye Close-Up",
+          "position": [
+            0.18,
+            1.74,
+            0.58
+          ],
+          "target": [
+            0.032,
+            1.735,
+            0.09
+          ],
+          "fovDeg": 20.0,
+          "focusRegion": "left-eye",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-mouth",
+          "displayName": "Mouth Close-Up",
+          "position": [
+            0.1,
+            1.66,
+            0.6
+          ],
+          "target": [
+            0.0,
+            1.67,
+            0.1
+          ],
+          "fovDeg": 22.0,
+          "focusRegion": "mouth",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-finger-left",
+          "displayName": "Left Index Finger Close-Up",
+          "position": [
+            0.42,
+            0.9,
+            0.35
+          ],
+          "target": [
+            0.229,
+            0.855,
+            0.012
+          ],
+          "fovDeg": 24.0,
+          "focusRegion": "left-index-finger",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-shoulder-left",
+          "displayName": "Left Shoulder Close-Up",
+          "position": [
+            0.62,
+            1.55,
+            0.52
+          ],
+          "target": [
+            0.205,
+            1.46,
+            0.0
+          ],
+          "fovDeg": 28.0,
+          "focusRegion": "left-upper-arm",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-torso",
+          "displayName": "Torso Close-Up",
+          "position": [
+            0.05,
+            1.35,
+            0.9
+          ],
+          "target": [
+            0.0,
+            1.28,
+            0.03
+          ],
+          "fovDeg": 30.0,
+          "focusRegion": "thorax",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-leg-left",
+          "displayName": "Left Leg Close-Up",
+          "position": [
+            0.5,
+            0.55,
+            0.66
+          ],
+          "target": [
+            0.09,
+            0.52,
+            0.03
+          ],
+          "fovDeg": 28.0,
+          "focusRegion": "left-lower-leg",
           "closeUp": true
         }
       ]

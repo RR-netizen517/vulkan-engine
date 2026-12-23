@@ -1283,7 +1283,9 @@ static void testProfileVisualizationAndPresets() {
     const char* cameraKeys[] = {
         "front", "back", "left", "right", "three-quarter", "top",
         "closeup-face", "closeup-hand-left", "closeup-hand-right",
-        "closeup-foot-left", "closeup-foot-right"};
+        "closeup-foot-left", "closeup-foot-right", "closeup-eye",
+        "closeup-mouth", "closeup-finger-left", "closeup-shoulder-left",
+        "closeup-torso", "closeup-leg-left"};
     for (const char* key : cameraKeys) {
         const CharacterValidationCamera* cam =
             CharacterAnatomyValidation::findCamera(key);
@@ -1900,12 +1902,471 @@ static void testExtendedGait() {
           "gait animates new finger/toe/clavicle/scapula bones while jaw rests");
 }
 
+static void testSweptAnatomySdf() {
+    // Direct swept-tube primitive distance, elliptical profile, taper, caps.
+    auto makeSweep = [](const std::vector<glm::vec3>& pts,
+                        const std::vector<glm::vec2>& radii,
+                        const glm::vec3& normal) {
+        CharacterPrimitive p;
+        p.kind = CharacterPrimitiveKind::SweptTube;
+        glm::vec3 c(0.0f);
+        for (const glm::vec3& v : pts) c += v;
+        c /= static_cast<float>(pts.size());
+        p.center = c;
+        p.rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        p.radii = glm::vec3(radii[0].x, radii[0].y, 0.1f);
+        p.layer = AnatomicalLayer::Muscle;
+        p.style = CharacterMaterialStyle::Muscle;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            CharacterSweepSample s;
+            s.position = pts[i] - c;
+            s.radii = radii[i];
+            s.normal = normal;
+            p.sweep.push_back(s);
+        }
+        return p;
+    };
+    {
+        const auto p = makeSweep({{0, -0.1f, 0}, {0, 0.1f, 0}},
+                                 {{0.02f, 0.02f}, {0.02f, 0.02f}},
+                                 {0, 0, 1});
+        const float center = CharacterGeometryTemplate::evaluatePrimitive(
+            p, {0.0f, 0.0f, 0.0f});
+        const float radial = CharacterGeometryTemplate::evaluatePrimitive(
+            p, {0.03f, 0.0f, 0.0f});
+        const float beyondCap = CharacterGeometryTemplate::evaluatePrimitive(
+            p, {0.0f, 0.13f, 0.0f});
+        check(closef(center, -0.02f, 1.0e-3f) &&
+                  closef(radial, 0.01f, 1.0e-3f) &&
+                  closef(beyondCap, 0.01f, 1.5e-3f),
+              "swept tube distance matches conservative elliptical metric");
+        // Elliptical cross-section: wide along X, thin along Z.
+        const auto e = makeSweep({{0, -0.08f, 0}, {0, 0.08f, 0}},
+                                 {{0.05f, 0.02f}, {0.05f, 0.02f}},
+                                 {0, 0, 1});
+        const float wide = CharacterGeometryTemplate::evaluatePrimitive(
+            e, {0.04f, 0.0f, 0.0f});
+        const float thin = CharacterGeometryTemplate::evaluatePrimitive(
+            e, {0.0f, 0.0f, 0.03f});
+        check(wide < 0.0f && thin > 0.0f,
+              "swept elliptical cross-section is anisotropic");
+        // Variable taper.
+        const auto t = makeSweep({{0, -0.10f, 0}, {0, 0.10f, 0}},
+                                 {{0.03f, 0.03f}, {0.012f, 0.012f}},
+                                 {0, 0, 1});
+        const float lowerR = CharacterGeometryTemplate::evaluatePrimitive(
+            t, {0.025f, -0.09f, 0.0f});
+        const float upperR = CharacterGeometryTemplate::evaluatePrimitive(
+            t, {0.025f, 0.09f, 0.0f});
+        check(lowerR < 0.0f && upperR > 0.0f,
+              "swept tube cross-section radius varies along path");
+        // Conservative bounds enclose the swept path plus maximum radius.
+        glm::vec3 mn, mx;
+        CharacterGeometryTemplate::computePrimitiveBounds(t, mn, mx);
+        bool boundsOk = true;
+        for (const CharacterSweepSample& sample : t.sweep) {
+            const glm::vec3 world = t.center + sample.position;
+            const float r = std::max(sample.radii.x, sample.radii.y);
+            if (world.x - r < mn.x - 1.0e-4f || world.x + r > mx.x + 1.0e-4f ||
+                world.y - r < mn.y - 1.0e-4f || world.y + r > mx.y + 1.0e-4f ||
+                world.z - r < mn.z - 1.0e-4f || world.z + r > mx.z + 1.0e-4f)
+                boundsOk = false;
+        }
+        check(boundsOk, "swept tube bounds enclose path and radii");
+        // Curved multi-station path: finite, Lipschitz and hash-sensitive.
+        const auto curved = makeSweep(
+            {{0.0f, 0.0f, 0.0f}, {0.04f, 0.04f, 0.01f},
+             {0.02f, 0.09f, 0.03f}, {-0.03f, 0.13f, 0.02f}},
+            {{0.018f, 0.014f}, {0.022f, 0.016f}, {0.016f, 0.012f},
+             {0.010f, 0.009f}},
+            {0.0f, 0.0f, 1.0f});
+        bool finite = true, lipschitz = true;
+        const glm::vec3 dir = glm::normalize(glm::vec3(0.4f, 0.7f, -0.5f));
+        const float step = 0.001f;
+        for (int i = 0; i < 120; ++i) {
+            const float t = static_cast<float>(i) / 119.0f;
+            const glm::vec3 p0(-0.06f + 0.16f * t, -0.02f + 0.20f * t,
+                               0.06f - 0.12f * t);
+            const float f0 = CharacterGeometryTemplate::evaluatePrimitive(
+                curved, p0);
+            const float f1 = CharacterGeometryTemplate::evaluatePrimitive(
+                curved, p0 + dir * step);
+            if (!std::isfinite(f0) || !std::isfinite(f1)) finite = false;
+            if (std::abs(f1 - f0) > step * 1.15f + 1.0e-5f) lipschitz = false;
+        }
+        check(finite, "curved swept tube evaluates finite values");
+        check(lipschitz, "curved swept tube is locally 1-Lipschitz");
+        CharacterPrimitive modified = curved;
+        modified.sweep[1].radii.x += 0.004f;
+        CharacterGeometryTemplate tplA({curved});
+        CharacterGeometryTemplate tplB({modified});
+        check(tplA.computeContentHash() != tplB.computeContentHash(),
+              "swept sample radii participate in content hash");
+        // Sanitization clamps malformed stations and excessive counts.
+        CharacterPrimitive bad = curved;
+        bad.sweep[0].radii = {0.0f, -0.01f};
+        bad.sweep[1].normal = {0.0f, 0.0f, 0.0f};
+        for (int i = 0; i < 40; ++i) bad.sweep.push_back(curved.sweep[1]);
+        CharacterGeometryTemplate sanitized({bad});
+        bool sanitizedOk = sanitized.primitives[0].sweep.size() <= 32 &&
+            sanitized.primitives[0].sweep[0].radii.x > 0.0f &&
+            sanitized.primitives[0].sweep[0].radii.y > 0.0f &&
+            std::isfinite(sanitized.evaluateLocal({0.0f, 0.0f, 0.0f}));
+        check(sanitizedOk, "swept sanitize handles degenerate stations/counts");
+    }
+
+    // Builder uses swept primitives across all main anatomical groups.
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile profile = CharacterAnatomyProfile::defaultHuman();
+    const auto primsA = CharacterAnatomyBuilder::buildAll(skeleton, profile);
+    const auto primsB = CharacterAnatomyBuilder::buildAll(skeleton, profile);
+    int sweptTotal = 0, sweptMuscle = 0, sweptSkin = 0, sweptTendon = 0;
+    for (const CharacterPrimitive& p : primsA) {
+        if (p.kind != CharacterPrimitiveKind::SweptTube) continue;
+        ++sweptTotal;
+        if (p.layer == AnatomicalLayer::Muscle) ++sweptMuscle;
+        if (p.layer == AnatomicalLayer::SkinEpidermis) ++sweptSkin;
+        if (p.layer == AnatomicalLayer::Tendon) ++sweptTendon;
+    }
+    check(sweptTotal > 300 && sweptMuscle >= 150 && sweptSkin > 60 &&
+              sweptTendon >= 40,
+          "builder generates swept muscles/skin/tendons across the body");
+    check(primitivesEqual(primsA, primsB) && primsA.size() == primsB.size(),
+          "swept anatomy construction is deterministic");
+    bool sweptFinite = true;
+    for (const CharacterPrimitive& p : primsA) {
+        if (p.kind != CharacterPrimitiveKind::SweptTube) continue;
+        if (p.sweep.size() < 2 || p.sweep.size() > 32) sweptFinite = false;
+        for (const CharacterSweepSample& sample : p.sweep) {
+            if (!finiteVec3(sample.position) ||
+                !std::isfinite(sample.radii.x) || sample.radii.x <= 0.0f ||
+                !std::isfinite(sample.radii.y) || sample.radii.y <= 0.0f ||
+                !finiteVec3(sample.normal))
+                sweptFinite = false;
+        }
+    }
+    check(sweptFinite, "all swept stations finite with positive radii");
+
+    // Left/right muscle symmetry.
+    float mirrorError = 0.0f;
+    int mirrorPairs = 0;
+    for (size_t i = 0; i < primsA.size(); ++i) {
+        const CharacterPrimitive& p = primsA[i];
+        if (p.layer != AnatomicalLayer::Muscle) continue;
+        if (!characterRegionIsLeft(p.region)) continue;
+        CharacterRegion rightRegion = p.region;
+        switch (p.region) {
+            case CharacterRegion::LeftUpperArm: rightRegion = CharacterRegion::RightUpperArm; break;
+            case CharacterRegion::LeftForearm: rightRegion = CharacterRegion::RightForearm; break;
+            case CharacterRegion::LeftHand: rightRegion = CharacterRegion::RightHand; break;
+            case CharacterRegion::LeftThigh: rightRegion = CharacterRegion::RightThigh; break;
+            case CharacterRegion::LeftLowerLeg: rightRegion = CharacterRegion::RightLowerLeg; break;
+            case CharacterRegion::LeftFoot: rightRegion = CharacterRegion::RightFoot; break;
+            case CharacterRegion::LeftThumb: rightRegion = CharacterRegion::RightThumb; break;
+            case CharacterRegion::LeftIndexFinger: rightRegion = CharacterRegion::RightIndexFinger; break;
+            case CharacterRegion::LeftMiddleFinger: rightRegion = CharacterRegion::RightMiddleFinger; break;
+            case CharacterRegion::LeftRingFinger: rightRegion = CharacterRegion::RightRingFinger; break;
+            case CharacterRegion::LeftLittleFinger: rightRegion = CharacterRegion::RightLittleFinger; break;
+            default: continue;
+        }
+        // Find a mirrored center match.
+        bool found = false;
+        for (const CharacterPrimitive& q : primsA) {
+            if (q.layer != AnatomicalLayer::Muscle || q.region != rightRegion)
+                continue;
+            const glm::vec3 mirrored(-p.center.x, p.center.y, p.center.z);
+            if (glm::length(q.center - mirrored) < 6.0e-3f) {
+                mirrorError = std::max(mirrorError,
+                    glm::length(q.radii - p.radii));
+                found = true;
+                break;
+            }
+        }
+        if (found) ++mirrorPairs;
+    }
+    check(mirrorPairs > 50 && mirrorError < 0.008f,
+          "bilateral muscles are mirrored in position and swept radii");
+
+    // Dense finite/lipschitz/normals check on complete anatomy.
+    CharacterGeometryTemplate full(primsA);
+    bool denseFinite = true, denseLipschitz = true;
+    const glm::vec3 dir = glm::normalize(glm::vec3(0.3f, 0.8f, 0.5f));
+    const float step = 0.0015f;
+    for (int i = 0; i < 400; ++i) {
+        const float u = static_cast<float>((i * 37) % 100) / 100.0f;
+        const float v = static_cast<float>((i * 53) % 100) / 100.0f;
+        const float w = static_cast<float>((i * 71) % 100) / 100.0f;
+        const glm::vec3 p(-0.32f + 0.64f * u, 0.02f + 1.78f * v,
+                          -0.20f + 0.40f * w);
+        const float f0 = full.evaluateLocal(p);
+        const float f1 = full.evaluateLocal(p + dir * step);
+        if (!std::isfinite(f0) || !std::isfinite(f1)) denseFinite = false;
+        if (std::abs(f1 - f0) > step * 1.15f + 2.0e-5f) denseLipschitz = false;
+    }
+    check(denseFinite, "complete anatomy field finite across body volume");
+    check(denseLipschitz, "complete anatomy field respects Lipschitz bound");
+    bool normalsOk = true;
+    for (int i = 0; i < 80; ++i) {
+        const float u = static_cast<float>((i * 41) % 100) / 100.0f;
+        const float v = static_cast<float>((i * 67) % 100) / 100.0f;
+        const glm::vec3 p(0.0f, 0.15f + 1.55f * v, 0.14f + 0.1f * u);
+        const glm::vec3 n = full.normalLocal(p);
+        if (!finiteVec3(n) || !closef(glm::length(n), 1.0f, 1.0e-3f))
+            normalsOk = false;
+    }
+    check(normalsOk, "complete anatomy normals finite and unit length");
+
+    // Body composition: fat changes silhouette regionally, bones/muscles stay.
+    {
+        CharacterAnatomyProfile obese = profile;
+        obese.fat.applyPreset(BodyTypePreset::Obese);
+        const auto obesePrims =
+            CharacterAnatomyBuilder::buildAll(skeleton, obese);
+        auto regionSkinBounds = [](const std::vector<CharacterPrimitive>& list,
+                                   CharacterRegion region) {
+            glm::vec3 mn(1.0e30f), mx(-1.0e30f);
+            for (const CharacterPrimitive& p : list) {
+                if (p.layer != AnatomicalLayer::SkinEpidermis ||
+                    p.region != region) continue;
+                glm::vec3 a, b;
+                CharacterGeometryTemplate::computePrimitiveBounds(p, a, b);
+                mn = glm::min(mn, a);
+                mx = glm::max(mx, b);
+            }
+            return mx - mn;
+        };
+        const glm::vec3 abdomenLean = regionSkinBounds(
+            primsA, CharacterRegion::Abdomen);
+        const glm::vec3 abdomenObese = regionSkinBounds(
+            obesePrims, CharacterRegion::Abdomen);
+        const glm::vec3 thighLean = regionSkinBounds(
+            primsA, CharacterRegion::LeftThigh);
+        const glm::vec3 thighObese = regionSkinBounds(
+            obesePrims, CharacterRegion::LeftThigh);
+        check(abdomenObese.x > abdomenLean.x + 0.01f &&
+                  abdomenObese.z > abdomenLean.z + 0.01f &&
+                  thighObese.x > thighLean.x + 0.005f,
+              "body fat expands abdominal and thigh silhouettes regionally");
+        int boneDiff = 0, muscleDiff = 0;
+        for (size_t i = 0; i < primsA.size() &&
+                           i < obesePrims.size(); ++i) {
+            if (primsA[i].layer != obesePrims[i].layer) { ++boneDiff; continue; }
+            if (primsA[i].layer == AnatomicalLayer::Bone &&
+                (glm::length(primsA[i].center - obesePrims[i].center) > 1e-6f ||
+                 glm::length(primsA[i].radii - obesePrims[i].radii) > 1e-6f))
+                ++boneDiff;
+            if (primsA[i].layer == AnatomicalLayer::Muscle &&
+                (glm::length(primsA[i].center - obesePrims[i].center) > 1e-6f ||
+                 glm::length(primsA[i].radii - obesePrims[i].radii) > 1e-6f))
+                ++muscleDiff;
+        }
+        check(boneDiff == 0 && muscleDiff == 0,
+              "body fat never scales underlying bone/muscle geometry");
+        // Articular/fat/body-type stability across all presets.
+        bool allPresetsValid = true;
+        for (size_t i = 0; i < kBodyTypePresetCount; ++i) {
+            CharacterAnatomyProfile p = CharacterAnatomyProfile::defaultHuman();
+            p.applyBodyType(static_cast<BodyTypePreset>(i));
+            p.sanitize();
+            if (!p.validate()) allPresetsValid = false;
+            const auto list = CharacterAnatomyBuilder::buildAll(skeleton, p);
+            if (list.size() < 900) allPresetsValid = false;
+            for (const CharacterPrimitive& prim : list) {
+                if (!primitiveFinite(prim)) allPresetsValid = false;
+            }
+        }
+        check(allPresetsValid,
+              "all body type presets build finite valid anatomy");
+    }
+
+    // Facial structure placement against the landmark skeleton.
+    {
+        const auto landmarks =
+            AnatomicalLandmarkCatalogue::createDefaultHuman(skeleton);
+        const auto rest = skeleton.restWorld();
+        const AnatomicalLandmark* eyeLandmark =
+            AnatomicalLandmarkCatalogue::find(landmarks, "landmark.eye_left");
+        const auto eyePrims = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::LeftEye);
+        auto eyeSclera = filterPrimitives(eyePrims,
+            [](const CharacterPrimitive& p) {
+                return p.style == CharacterMaterialStyle::EyeSclera;
+            });
+        bool eyeAligned = false;
+        if (eyeLandmark && !eyeSclera.empty()) {
+            const glm::vec3 landmarkWorld = glm::vec3(
+                rest[static_cast<size_t>(eyeLandmark->bone)] *
+                glm::vec4(eyeLandmark->localPosition, 1.0f));
+            eyeAligned = glm::length(landmarkWorld - eyeSclera[0]->center) < 0.01f;
+        }
+        check(eyeAligned, "eyeball geometry aligns with anatomical eye landmark");
+        auto mouthPrims = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::Mouth);
+        auto mouthTeeth = filterPrimitives(mouthPrims,
+            [](const CharacterPrimitive& p) {
+                return p.layer == AnatomicalLayer::TeethGums &&
+                       p.style == CharacterMaterialStyle::Teeth;
+            });
+        check(mouthTeeth.size() >= 20,
+              "mouth region builds individual teeth geometry");
+        auto noseSwept = filterPrimitives(
+            CharacterAnatomyBuilder::buildRegion(
+                skeleton, profile, CharacterRegion::Nose),
+            [](const CharacterPrimitive& p) {
+                return p.kind == CharacterPrimitiveKind::SweptTube &&
+                       p.layer == AnatomicalLayer::SkinEpidermis;
+            });
+        check(!noseSwept.empty(), "nose dorsum uses a swept SDF");
+        auto earSwept = filterPrimitives(
+            CharacterAnatomyBuilder::buildRegion(
+                skeleton, profile, CharacterRegion::LeftEar),
+            [](const CharacterPrimitive& p) {
+                return p.kind == CharacterPrimitiveKind::SweptTube;
+            });
+        check(earSwept.size() >= 2, "ear helix/antihelix use swept SDFs");
+    }
+
+    // Hand/foot articulation, swept digits and finger/foot close-up stability.
+    {
+        bool handsOk = true;
+        for (int side = 0; side < 2; ++side) {
+            const CharacterRegion hand = side == 0 ? CharacterRegion::LeftHand
+                                                    : CharacterRegion::RightHand;
+            const auto handPrims = CharacterAnatomyBuilder::buildRegion(
+                skeleton, profile, hand);
+            int swept = 0;
+            for (const CharacterPrimitive& p : handPrims)
+                if (p.kind == CharacterPrimitiveKind::SweptTube) ++swept;
+            if (swept < 4) handsOk = false;
+        }
+        check(handsOk, "both hands include swept palmar/aponeurosis geometry");
+        CharacterAnatomyProfile fistProfile = profile;
+        fistProfile.leftHand.setGesture(HandGesture::Fist);
+        const auto fistPrims = CharacterAnatomyBuilder::buildRegion(
+            skeleton, fistProfile, CharacterRegion::LeftIndexFinger);
+        bool fistFinite = true;
+        for (const CharacterPrimitive& p : fistPrims) {
+            if (!primitiveFinite(p)) fistFinite = false;
+            if (p.kind == CharacterPrimitiveKind::SweptTube) {
+                for (const CharacterSweepSample& sample : p.sweep) {
+                    if (!finiteVec3(sample.position) ||
+                        !std::isfinite(sample.radii.x) ||
+                        !std::isfinite(sample.radii.y))
+                        fistFinite = false;
+                }
+            }
+        }
+        check(fistFinite, "fist articulation keeps swept finger geometry finite");
+        const auto footPrims = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::LeftFoot);
+        int footSwept = 0;
+        for (const CharacterPrimitive& p : footPrims)
+            if (p.kind == CharacterPrimitiveKind::SweptTube) ++footSwept;
+        check(footSwept >= 5, "foot includes swept arch/fascia geometry");
+        // Detail level reduction still yields valid anatomy.
+        CharacterAnatomyProfile coarse = profile;
+        coarse.anatomyDetail = 0.4f;
+        const auto coarsePrims =
+            CharacterAnatomyBuilder::buildAll(skeleton, coarse);
+        bool coarseOk = coarsePrims.size() > 900;
+        for (const CharacterPrimitive& p : coarsePrims)
+            if (!primitiveFinite(p)) coarseOk = false;
+        CharacterGeometryTemplate coarseTemplate(coarsePrims);
+        if (!std::isfinite(coarseTemplate.evaluateLocal({0.0f, 1.7f, 0.1f})))
+            coarseOk = false;
+        check(coarseOk && coarse.contentHash() != profile.contentHash(),
+              "anatomical detail level reduces construction while staying valid");
+    }
+
+    // Deformation continuity and finite gradients across poses/configs.
+    {
+        CharacterAnatomyDeformer def;
+        def.configure(skeleton, profile);
+        SkeletonPose pose;
+        def.update(pose, nullptr, 0.0f, 0.0f, true);
+        bool gradientOk = true;
+        for (int i = 0; i < 60; ++i) {
+            const float u = static_cast<float>((i * 29) % 100) / 100.0f;
+            const float v = static_cast<float>((i * 61) % 100) / 100.0f;
+            const glm::vec3 p(-0.22f + 0.44f * u, 0.15f + 1.55f * v,
+                              0.16f + 0.05f * u);
+            if (!std::isfinite(def.evaluateSdf(p))) gradientOk = false;
+            glm::vec3 n;
+            if (def.evaluateNormal(p, n)) {
+                if (!finiteVec3(n) || !closef(glm::length(n), 1.0f, 1.0e-3f))
+                    gradientOk = false;
+            }
+        }
+        check(gradientOk, "deformer SDF/normals finite and normalized");
+        auto sampleGrid = [&](const SkeletonPose& p) {
+            std::vector<float> out;
+            out.reserve(200);
+            for (int i = 0; i < 200; ++i) {
+                const float u = static_cast<float>((i * 17) % 100) / 100.0f;
+                const float v = static_cast<float>((i * 43) % 100) / 100.0f;
+                out.push_back(def.evaluateSdf(
+                    {-0.20f + 0.40f * u, 1.12f + 0.16f * v, 0.02f + 0.12f * v}));
+            }
+            return out;
+        };
+        (void)sampleGrid;
+        SkeletonPose p0, p1;
+        p0.localRotations[static_cast<size_t>(CharacterBoneId::LeftElbow)] =
+            glm::angleAxis(glm::radians(-65.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        p1.localRotations[static_cast<size_t>(CharacterBoneId::LeftElbow)] =
+            glm::angleAxis(glm::radians(-66.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        auto fieldNearElbow = [&](const SkeletonPose& p) {
+            def.update(p, nullptr, 0.0f, 0.0f, false);
+            std::vector<float> values;
+            for (int i = 0; i < 64; ++i) {
+                const float u = static_cast<float>((i * 13) % 64) / 63.0f;
+                const float v = static_cast<float>((i * 29) % 64) / 63.0f;
+                values.push_back(def.evaluateSdf(
+                    {0.13f + 0.16f * u, 1.13f + 0.16f * v, -0.08f + 0.16f * v}));
+            }
+            return values;
+        };
+        const auto f0 = fieldNearElbow(p0);
+        const auto f1 = fieldNearElbow(p1);
+        float maxDelta = 0.0f;
+        for (size_t i = 0; i < f0.size() && i < f1.size(); ++i)
+            maxDelta = std::max(maxDelta, std::abs(f1[i] - f0[i]));
+        check(maxDelta < 0.02f,
+              "elbow deformation field is continuous over small angle step");
+        // Pose extremes remain finite.
+        bool poseFinite = true;
+        for (size_t presetIndex = 0; presetIndex < kPosePresetCount;
+             ++presetIndex) {
+            SkeletonPose posePreset;
+            HandParameters lh, rh;
+            FacialParameters face;
+            PosePresetCatalogue::apply(static_cast<PosePreset>(presetIndex),
+                                       posePreset, &lh, &rh, &face);
+            def.update(posePreset, nullptr, 0.0f, 0.0f, false);
+            for (const CharacterPrimitive& p : def.primitives()) {
+                if (!primitiveFinite(p)) poseFinite = false;
+                if (p.kind == CharacterPrimitiveKind::SweptTube) {
+                    for (const CharacterSweepSample& sample : p.sweep) {
+                        if (!finiteVec3(sample.position) ||
+                            !std::isfinite(sample.radii.x) ||
+                            !std::isfinite(sample.radii.y) ||
+                            !finiteVec3(sample.normal))
+                            poseFinite = false;
+                    }
+                }
+            }
+        }
+        check(poseFinite, "all pose presets keep swept anatomy finite");
+    }
+}
+
 int main() {
     testStableIdsAndSkeleton();
     testCatalogues();
     testFatSkinFaceHandsFeetPosture();
     testProfileVisualizationAndPresets();
     testMultilayerSdfAndDeformation();
+    testSweptAnatomySdf();
     testExtendedGait();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";

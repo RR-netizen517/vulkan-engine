@@ -42,6 +42,7 @@ public:
     float heartbeatRateHz = 1.20f;
     float heartbeatAmplitude = 0.15f;
     float posturalSwayAmplitude = 0.25f;
+    float anatomyDetail = 1.0f;  // 0.25 coarse .. 1.0 full detail
     bool microMotionEnabled = true;
 
     CharacterVisualizationMode visualizationMode =

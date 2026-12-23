@@ -78,6 +78,7 @@ const uint RM_CHAR_STYLE_SKIN_DERMIS = 20u;
 const uint RM_CHAR_STYLE_MUCOSA = 21u;
 const uint RM_CHAR_STYLE_TONGUE = 22u;
 const uint RM_CHAR_STYLE_LIGAMENT = 23u;
+const uint RM_CHAR_STYLE_EYE_CORNEA = 24u;
 
 bool rmDynIsCharacterType(uint type) {
     return type == RM_DYN_CAPSULE || type == RM_DYN_ELLIPSOID ||
@@ -488,6 +489,7 @@ vec3 rmDynamicAlbedoAt(uint idx, vec3 worldPos) {
         if (style == RM_CHAR_STYLE_MUCOSA) return vec3(0.70, 0.24, 0.25);
         if (style == RM_CHAR_STYLE_TONGUE) return vec3(0.66, 0.22, 0.24);
         if (style == RM_CHAR_STYLE_LIGAMENT) return vec3(0.72, 0.68, 0.58);
+        if (style == RM_CHAR_STYLE_EYE_CORNEA) return vec3(0.78, 0.86, 0.90);
         return vec3(0.66, 0.46, 0.35);
     }
     if (type == RM_DYN_MORTAR_BLOCK || type == RM_DYN_MORTAR_LATTICE) {
@@ -622,6 +624,7 @@ void rmDynamicSurfaceDetail(uint idx, vec3 worldPos, out float ao, out float wea
             ao = 1.0 - 0.14 * smoothstep(0.72, 1.0, pore);
         } else if (style == RM_CHAR_STYLE_TENDON ||
                    style == RM_CHAR_STYLE_LIGAMENT ||
+                   style == RM_CHAR_STYLE_EYE_CORNEA ||
                    style == RM_CHAR_STYLE_FASCIA) {
             const float fibre = 0.5 + 0.5 * sin(local.y * 640.0 +
                                                local.x * 70.0);

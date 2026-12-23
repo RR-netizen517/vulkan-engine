@@ -126,6 +126,12 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             roughness = 0.16;
             specStrength = 0.70;
             envStrength = 0.30;
+        } else if (style == RM_CHAR_STYLE_EYE_CORNEA) {
+            roughness = 0.06;
+            metallic = 0.0;
+            specStrength = 0.95;
+            envStrength = 0.45;
+            albedo = vec3(0.82, 0.90, 0.94);
         } else if (style == RM_CHAR_STYLE_EYE_IRIS) {
             const float radial = 0.5 + 0.5 * sin(atan(local.y, local.x) * 26.0 +
                                                  seed);

@@ -46,6 +46,12 @@ const char* characterVisualizationModeKey(CharacterVisualizationMode mode) {
         case CharacterVisualizationMode::Lod: return "lod";
         case CharacterVisualizationMode::JointDeformation:
             return "joint-deformation";
+        case CharacterVisualizationMode::DeepMuscles:
+            return "deep-muscles";
+        case CharacterVisualizationMode::SuperficialMuscles:
+            return "superficial-muscles";
+        case CharacterVisualizationMode::Regions:
+            return "regions";
         case CharacterVisualizationMode::Count: break;
     }
     return "unknown";
@@ -70,6 +76,12 @@ const char* characterVisualizationModeDisplayName(
         case CharacterVisualizationMode::Lod: return "LOD";
         case CharacterVisualizationMode::JointDeformation:
             return "Joint Deformation";
+        case CharacterVisualizationMode::DeepMuscles:
+            return "Deep Muscles";
+        case CharacterVisualizationMode::SuperficialMuscles:
+            return "Superficial Muscles";
+        case CharacterVisualizationMode::Regions:
+            return "Anatomical Regions";
         case CharacterVisualizationMode::Count: break;
     }
     return "Unknown";
@@ -119,6 +131,14 @@ uint32_t characterVisualizationLayerMask(CharacterVisualizationMode mode) {
         case CharacterVisualizationMode::Foot:
             return kExtremityMask;
         case CharacterVisualizationMode::JointDeformation:
+            return kSurfaceMask |
+                   anatomicalLayerBit(AnatomicalLayer::Muscle) |
+                   anatomicalLayerBit(AnatomicalLayer::Tendon) |
+                   anatomicalLayerBit(AnatomicalLayer::Bone);
+        case CharacterVisualizationMode::DeepMuscles:
+        case CharacterVisualizationMode::SuperficialMuscles:
+            return anatomicalLayerBit(AnatomicalLayer::Muscle);
+        case CharacterVisualizationMode::Regions:
             return kSurfaceMask |
                    anatomicalLayerBit(AnatomicalLayer::Muscle) |
                    anatomicalLayerBit(AnatomicalLayer::Tendon) |
