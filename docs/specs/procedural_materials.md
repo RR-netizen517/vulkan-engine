@@ -726,7 +726,7 @@ resident on frame 0. No octree or terrain rebuild is needed for widget edits.
    variations generated (≥33 including startup base 0), Open World root budget
    reused, validation clean.
 
-Other env hooks: `VULKAN_PROCEDURAL_WATER=1` (opt-in full procedural water-only secondary shading variant; default uses the flat water module with baked procedural fallback), `VULKAN_PROCEDURAL_TEST_EDIT=brick|color|group|all_families|all_bases|preview|resolution`,
+Other env hooks: `VULKAN_DISABLE_PROCEDURAL_SHADING=1` (compatibility fallback: keeps the procedural geometry trace/displacement but skips queueing the very large live procedural shading module and binds the flat shading module with baked texture layers, for drivers whose compiler crashes on that pipeline), `VULKAN_PROCEDURAL_WATER=1` (opt-in full procedural water-only secondary shading variant; default uses the flat water module with baked procedural fallback), `VULKAN_PROCEDURAL_TEST_EDIT=brick|color|group|all_families|all_bases|preview|resolution`,
 `VULKAN_PROCEDURAL_STATS` (state summary logging), `VULKAN_SDF_MATERIALS_TEST=0..8` /
 `VULKAN_SDF_MATERIAL_SCENE=1` (dedicated SDF Materials scene), `VULKAN_SDF_QUALITY=performance|balanced|high|ultra`
 (procedural SDF quality preset override) and `VULKAN_GENERATE_SCENE=sdf-materials|sdf`.

@@ -494,9 +494,12 @@ visual \code{seSampleGraphLayer()} was wrapped in
 modules. Currently \code{SurfaceRuntime.glsl} includes
 \code{ProceduralSdfGraph.glsl}, so flat/geometry-only modules compile the Graph
 interpreter; \code{MyApp} sets
-\code{proceduralShadeNeeded = activeProceduralMaterial \&\& !virtualDebugView \&\& !wallSceneActive},
+\code{proceduralShadeNeeded = activeProceduralMaterial \&\& !virtualDebugView \&\& !wallSceneActive \&\& !proceduralShadingDisabled}
+(where \code{proceduralShadingDisabled} reads the optional
+\code{VULKAN_DISABLE_PROCEDURAL_SHADING} compatibility switch for drivers that
+cannot build the large procedural solid-shading pipeline),
 so Graph layers/masks no longer request the heavy procedural shading variant
-only live procedural materials do.
+and only live procedural materials do (unless that switch is set).
 
 \subsection{Mapping and reference-frame behaviour}
 

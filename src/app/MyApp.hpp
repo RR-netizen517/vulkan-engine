@@ -5291,8 +5291,16 @@ public:
         // Graph layers/masks and Graph-driven geometry evaluate through the
         // data-driven Graph runtime compiled into the fast flat path; they no
         // longer request the heavy full procedural shading variant.
+        // Optional compatibility switch for drivers whose compiler cannot
+        // build the very large live procedural shading module (e.g. RADV
+        // Mesa 25.2 on Rembrandt): keep the procedural geometry trace and
+        // procedural displacement active, but bind the flat shading module
+        // (baked texture layers) instead of queueing that pipeline.
+        const bool proceduralShadingDisabled =
+            std::getenv("VULKAN_DISABLE_PROCEDURAL_SHADING") != nullptr;
         const bool proceduralShadeNeeded =
-            activeProceduralMaterial && !virtualDebugView && !wallSceneActive;
+            activeProceduralMaterial && !virtualDebugView && !wallSceneActive &&
+            !proceduralShadingDisabled;
         if (sceneRenderer && sceneRenderer->octreeRaymarchRenderer) {
             sceneRenderer->octreeRaymarchRenderer->setProceduralShaderRequired(
                 activeProceduralSdf && uboStatic.displacementEnabled != 0u &&

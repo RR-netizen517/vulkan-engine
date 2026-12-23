@@ -264,7 +264,12 @@ and never dereferences the renderer after teardown. March-telemetry debug
 views use the same mailbox pattern at Low priority and are skipped until the
 telemetry pipeline is ready. The full procedural water-shading module is
 opt-in with \code{VULKAN_PROCEDURAL_WATER=1} because its cold RADV compile
-exceeded the host memory and time budget.
+exceeded the host memory and time budget. On the reference RADV Mesa 25.2 host
+the live procedural solid-shading pipeline itself reproducibly crashes the
+driver compiler (about 5\,GB RSS before \(\mathtt{libvulkan\_radeon.so}\)
+segfaults); \code{VULKAN_DISABLE_PROCEDURAL_SHADING=1} provides a clean
+compatibility fallback that keeps the procedural geometry trace/displacement
+and the flat shading module (baked texture layers).
 
 The experimental Shared Virtual SDF Octree path follows the same rule. Its
 separate trace module is queued asynchronously at High priority when SVSO
@@ -337,6 +342,12 @@ creation. \\
 \code{VULKAN_PIPELINE_BINARIES} & unset & \code{1} enables optional
 \code{VK_KHR_pipeline_binary} extraction, storage and restore when all
 entry points resolve; unsupported drivers report unavailable. \\
+\code{VULKAN_DISABLE_PROCEDURAL_SHADING} & unset & Any value keeps the
+procedural geometry trace/displacement but skips the live procedural solid
+shading request and binds the flat shading module with baked texture layers;
+compatibility fallback for drivers whose compiler crashes on the large
+procedural solid-shading pipeline (RADV Mesa 25.2 Rembrandt). The selected
+variant logs as \code{trace=procedural shade=flat}. \\
 \bottomrule
 \end{tabularx}
 \caption{Pipeline runtime toggles used by diagnostics and benchmarks.}
