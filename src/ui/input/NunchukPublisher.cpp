@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -60,6 +61,11 @@ void NunchukPublisher::disconnect() {
 
 void NunchukPublisher::connect() {
     if (autoConnecting.load()) return;
+    // Headless/offline runs do not use controller input; avoid spawning the
+    // wiiuse Bluetooth scan thread there (it can crash during long renders).
+    const char* hideUi = std::getenv("VULKAN_HIDE_UI");
+    const char* autotest = std::getenv("VULKAN_ANIMATION_AUTOTEST");
+    if ((hideUi && *hideUi) || (autotest && *autotest)) return;
     stopThread = false;
     autoConnecting = true;
     connectThread = std::thread(&NunchukPublisher::autoConnectLoop, this);

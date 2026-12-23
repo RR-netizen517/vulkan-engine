@@ -831,13 +831,15 @@ the unused surface fields: \code{baseColor} light stripe green, \code{emission}
 dark stripe green, \code{density/absorption/scattering} line paint RGB,
 \code{roughness} turf roughness, with \code{turbulence=0}.
 
-\code{SdfPitchGrassConfig}/\code{sceneConfiguration.pitchGrass} defaults
-describe a real \textbf{105 $\times$ 68 m} pitch: \code{bladesPerCell=48} per
-\code{cellSize=0.125 m} (about \textbf{3072 blades/m²}), 25--45 mm blade
-lengths, 3--5 mm root widths, 1.0 coverage, 5.25 m mowing stripes, 0.12 m white
-line paint width, 0.22 line wear, wind lean 0.10/0.025 gain, 25/90 m LOD, 6 mm
-base lift and turf roughness 0.84. Each cell repeats 48 deterministic
-low-discrepancy-rooted curved two-segment tapered SDF blades (capped
+\code{SdfPitchGrassConfig} defaults describe a real \textbf{105 $\times$ 68 m}
+pitch (48 blades per 0.125 m cell, 3072 blades/m²), while the stadium scene
+authors the denser tuned field: \code{bladesPerCell=64} per
+\code{cellSize=0.08 m} (\textbf{10000 blades/m²}), 25--45 mm blade lengths,
+4--7 mm root widths, 1.0 coverage, 5.25 m mowing stripes, 0.12 m white line
+paint width, 0.22 line wear, wind lean 0.10/0.025 gain, 35/130 m LOD, 6 mm
+base lift and turf roughness 0.84. Each cell repeats up to 128 deterministic
+R2 low-discrepancy-rooted curved two-segment tapered SDF blades with
+per-cell phase/twist offsets and per-blade jitter (no mini-grid slots; capped
 \code{sdfPitchTaper}, finite pointed tip, \code{sdPitchBlade}) unioned with a
 20 mm painted flat turf base slab; cell-plant and neighbour bounds keep sphere
 tracing conservative without arrays. \code{sdfPitchLineMask} evaluates analytic

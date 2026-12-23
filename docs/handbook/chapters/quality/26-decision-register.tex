@@ -906,8 +906,9 @@ silhouette and crisp markings without raised line SDF boxes, mesh
 tessellation or biome vegetation samples. \textbf{Decision:} add
 \code{SdfPrimitiveType::PitchGrass = 14}, CPU twin \code{SdfPitchGrass} and
 \code{SdfPitchGrass.glsl}; pack parameters in the existing 48 B definition;
-evaluate 48 curved two-segment tapered blades per 0.125 m cell (3072 blades/m²,
-25--45 mm tall, 3--5 mm wide) plus a painted flat turf slab with analytic
+evaluate curved two-segment tapered blades per cell (stadium config: 64 blades
+per 0.08 m = 10000 blades/m², 25--45 mm tall, 4--7 mm wide, R2 low-discrepancy
+roots with a per-cell offset and per-blade jitter) plus a painted flat turf slab with analytic
 touch/goal/halfway lines, centre circle/spot, penalty/six-yard boxes, penalty
 spots/arcs, corner arcs, 4 mm edges/wear, 5.25 m mowing stripes and wind/LOD;
 tie hit epsilon and the sphere-trace step floor to blade radius in

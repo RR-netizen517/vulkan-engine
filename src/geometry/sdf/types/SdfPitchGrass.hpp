@@ -44,7 +44,7 @@ public:
     // Centre/penalty spot radius (metres).
     inline static constexpr float kSpotRadius = 0.15f;
     // Hard per-cell blade loop bound shared with the shader.
-    inline static constexpr int kMaxBladesPerCell = 64;
+    inline static constexpr int kMaxBladesPerCell = 128;
     // Maximum per-blade tip curve as a fraction of blade height; root inset
     // in both twins reserves room for kMaxCurve + sin(windMaxLean).
     inline static constexpr float kMaxCurve = 0.22f;

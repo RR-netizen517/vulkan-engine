@@ -5489,6 +5489,19 @@ void MyApp::checkAnimationAutoTest() {
             useRemote || !sceneRenderer || !sceneRenderer->octreeRaymarchRenderer ||
             (raymarchSamplesPublished_ && !raymarchSamplesFuture_.valid());
         const bool sdfGrassReady = useRemote || sdfGrassSceneReady();
+        // Dedicated pitch scenes (stadium) have no biome raymarch samples, so
+        // their SDF grass readiness is the uploaded pitch scene itself.
+        const scene::SceneType* waitSceneType =
+            sceneManager_ ? sceneManager_->activeType() : nullptr;
+        const SceneDocument* waitDocument =
+            waitSceneType && waitSceneType->document
+                ? waitSceneType->document.get() : nullptr;
+        const bool waitPitchActive =
+            waitDocument != nullptr && settings.sdfVegetation.enabled &&
+            SdfPitchGrass::configFromConfiguration(
+                waitDocument->sceneConfiguration).enabled;
+        const bool waitPitchReady = !waitPitchActive ||
+            (sdfPitchSceneBuilt_ && !sdfPitchScene_.containers().empty());
         const bool sdfLeafActiveForWait =
             settings.sdfVegetation.enabled && settings.sdfVegetation.sdfLeaves;
         const bool sdfLeafReady = useRemote || !sceneRenderer ||
@@ -5504,9 +5517,14 @@ void MyApp::checkAnimationAutoTest() {
         // before recording frames.
         const bool sceneForestAssetsReadyNow =
             useRemote || sceneForestAssetsReady();
-        if (sceneContentReady() && !sceneContentLoading() && raymarchReady &&
-            proceduralPipelinesReady && samplesReady && sdfGrassReady &&
-            sdfLeafReady && globalTreesReady && sceneForestAssetsReadyNow) {
+        const bool readyNow = sceneContentReady() && !sceneContentLoading() &&
+            proceduralPipelinesReady &&
+            (waitPitchActive
+                 ? waitPitchReady
+                 : (raymarchReady && samplesReady && sdfGrassReady &&
+                    sdfLeafReady && globalTreesReady &&
+                    sceneForestAssetsReadyNow));
+        if (readyNow) {
             // Require consecutive ready frames so the first post-content frame
             // has a chance to request and adopt the live procedural shader
             // variant before the offline render starts.

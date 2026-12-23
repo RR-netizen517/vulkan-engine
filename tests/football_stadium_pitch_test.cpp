@@ -117,13 +117,13 @@ void testSceneConfigurationAndModel() {
     check(cfg.bladeLengthMin >= 0.024f && cfg.bladeLengthMax <= 0.046f &&
               cfg.bladeLengthMin <= cfg.bladeLengthMax,
           "blade length is mown football turf range 25-45 mm");
-    check(cfg.bladeWidthMin >= 0.0029f && cfg.bladeWidthMax <= 0.0052f &&
+    check(cfg.bladeWidthMin >= 0.0039f && cfg.bladeWidthMax <= 0.0072f &&
               cfg.bladeWidthMin <= cfg.bladeWidthMax,
-          "blade width is 3-5 mm");
-    check(cfg.bladesPerCell >= 32 && cfg.bladesPerCell <= 64,
-          "32-64+ thick blades per repetition cell");
-    check(cfg.cellSize >= 0.10f && cfg.cellSize <= 0.20f,
-          "cell size is 10-20 cm");
+          "blade width is wider 4-7 mm");
+    check(cfg.bladesPerCell >= 48 && cfg.bladesPerCell <= 96,
+          "48-96 thick blades per repetition cell");
+    check(cfg.cellSize >= 0.075f && cfg.cellSize <= 0.15f,
+          "cell size is 7.5-15 cm");
     nearf(cfg.coverage, 1.0f, 1.0e-4f, "full turf coverage");
     nearf(cfg.mowingStripeWidth, 5.25f, 1.0e-4f,
           "mowing stripe width 5.25 m");
@@ -139,11 +139,11 @@ void testSceneConfigurationAndModel() {
           "near/far blade LOD configured");
 
     const float density = SdfPitchGrass::bladeDensityPerSquareMeter(cfg);
-    check(density > 1000.0f && density < 6000.0f,
-          "dense mown turf > 1000 blades/m^2 (" +
+    check(density > 5000.0f && density < 14000.0f,
+          "dense mown turf > 5000 blades/m^2 (" +
               std::to_string(density) + ")");
-    nearf(density, 3072.0f, 4.0f,
-          "48 blades / 0.125 m cell = 3072 blades/m^2");
+    nearf(density, 10000.0f, 4.0f,
+          "64 blades / 0.08 m cell = 10000 blades/m^2");
 
     // Deterministic parsing and packing.
     const SdfPitchGrassConfig cfg2 =

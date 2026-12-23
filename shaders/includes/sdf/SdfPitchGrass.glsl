@@ -3,12 +3,15 @@
 
 // Dedicated football-pitch SDF grass primitive (SDF_PRIM_PITCH_GRASS = 14):
 //
-//   * dense mown turf: every small rectangular cell (requested ~12.5 cm)
-//     repeats 48 deterministic curved, tapered round-cone blades (25-45 mm
-//     tall, 3-5 mm wide at the root) via low-discrepancy root distribution;
-//     the union is evaluated one cell at a time and bounded by the current
-//     cell plant box and the distance to neighbour cells, so sphere tracing
-//     stays conservative without arrays or geometry.
+//   * dense mown turf: every small rectangular cell repeats up to 128
+//     deterministic curved, tapered round-cone blades (configurable mown
+//     length/width; the stadium authors 64 blades per 8 cm cell = 10000/m^2,
+//     25-45 mm tall and 4-7 mm wide at the root) via an R2 low-discrepancy
+//     sequence with per-cell phase/twist offsets and per-blade jitter, so the
+//     repeated patch does not expose mini-grid rows; the union is evaluated
+//     one cell at a time and bounded by the current cell plant box and the
+//     distance to neighbour cells, so sphere tracing stays conservative
+//     without arrays or geometry.
 //   * painted flat turf base: an exact thin slab below local y=0 whose top
 //     face is the painted pitch surface. Analytic football markings are
 //     evaluated in pitch-local metres (touchlines, goal lines, halfway line,
@@ -71,7 +74,7 @@ PitchGrassParams pitchGrassParams(vec4 p0, vec4 p1) {
     uint ry = floatBitsToUint(p1.y);
     uint rz = floatBitsToUint(p1.z);
     uint rw = floatBitsToUint(p1.w);
-    pr.blades = clamp(int(ry & 255u), 0, 64);
+    pr.blades = clamp(int(ry & 255u), 0, 128);
     pr.coverage = float((ry >> 8u) & 255u) / 255.0;
     pr.minLenFrac = float((ry >> 16u) & 255u) / 255.0;
     pr.minWidthFrac = float((ry >> 24u) & 255u) / 255.0;
@@ -208,8 +211,14 @@ float sdPitchGrassPatch(vec3 p, vec4 p0, vec4 p1, float seed, float time,
         vec2 windDirN = (dot(windDir, windDir) > 1.0e-8)
             ? normalize(windDir) : vec2(1.0, 0.0);
         vec3 up = sdfVegLeanedUp(windDir, windAmp);
-        int count = clamp(pr.blades, 0, 64);
-        for (int i = 0; i < 64; ++i) {
+        // Low-discrepancy R2 root distribution per cell. Each cell receives a
+        // random phase offset and every blade receives an independent jitter,
+        // so the repeated patch no longer exposes rows/columns of a mini-grid
+        // or a lattice aligned with the cell boundary.
+        const vec2 r2Root = vec2(0.7548776662466927, 0.5698402909980532);
+        vec2 cellRootOffset = sdfVegHash2(cellSeed + 5.3);
+        int count = clamp(pr.blades, 0, 128);
+        for (int i = 0; i < 128; ++i) {
             if (i >= count) break;
             float fi = float(i) + cellSeed * 37.0;
             vec2 hRoot = sdfVegHash2(fi + 3.1);
@@ -221,15 +230,14 @@ float sdPitchGrassPatch(vec3 p, vec4 p0, vec4 p1, float seed, float time,
                 bladeKeep = smoothstep(0.0, 0.18, keep);
             }
             if (bladeKeep <= 0.002) continue;
-            // Fill the cell with a jittered mini-grid: every blade gets its
-            // own deterministic shift inside its slot so neighbouring blades
-            // never line up in rows, while coverage stays even.
-            float side = max(ceil(sqrt(float(count))), 1.0);
-            vec2 slot = vec2(mod(float(i), side), floor(float(i) / side));
-            vec2 jitter = fract(vec2(hRoot.x * 1.31 + hShape.y * 0.17,
-                                     hRoot.y * 1.57 + hShape.x * 0.29));
-            vec2 seq = clamp((slot + jitter) / side, vec2(0.0), vec2(1.0));
-            vec2 rootXZ = (seq * 2.0 - 1.0) * rootMax;
+            // R2 low-discrepancy sequence + per-cell phase offset + per-blade
+            // jitter (fract wraps without edge clumping): roots fill the cell
+            // uniformly without slot rows and no two cells repeat the same
+            // local pattern.
+            vec2 u = fract(cellRootOffset +
+                           (float(i) + 0.37) * r2Root +
+                           (hRoot - 0.5) * 0.22);
+            vec2 rootXZ = (u * 2.0 - 1.0) * rootMax;
             vec3 root = vec3(rootXZ.x, 0.0, rootXZ.y);
             float bladeH =
                 pr.maxH * mix(pr.minLenFrac, 1.0, hShape.x) * bladeKeep;
@@ -238,7 +246,7 @@ float sdPitchGrassPatch(vec3 p, vec4 p0, vec4 p1, float seed, float time,
                                        sdfVegHash1(fi + 41.7)),
                                0.0004) * bladeKeep;
             if (bladeH < 0.002 || radius < 0.0002) continue;
-            float tipFrac = 0.16 + 0.10 * fract(hShape.y * 3.7);
+            float tipFrac = 0.20 + 0.14 * fract(hShape.y * 3.7);
             float ang = hShape.y * 6.28318530718;
             vec2 bendDir = vec2(cos(ang), sin(ang)) +
                            windDirN * (0.35 + 0.35 * clamp(windAmp * 4.0, 0.0, 1.0));

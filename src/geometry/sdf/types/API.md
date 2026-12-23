@@ -23,7 +23,7 @@ CPU scene builder owning the canonical GPU-layout vectors; namespace `sdf_gpu`.
 
 ### `SdfPitchGrass` (`SdfPitchGrass.hpp`)
 CPU authoring, parameter packing, analytic-marking twin and scene builder for the dedicated football-pitch SDF grass primitive (`SdfPrimitiveType::PitchGrass = 14`).
-- Constants: `kSlabThickness = 0.02f` m, `kSpotRadius = 0.15f` m, `kMaxBladesPerCell = 64`, `kMaxCurve = 0.22f`.
+- Constants: `kSlabThickness = 0.02f` m, `kSpotRadius = 0.15f` m, `kMaxBladesPerCell = 128`, `kMaxCurve = 0.22f`.
 - `static SdfPitchGrassConfig configFromConfiguration(const geojson::Value& sceneConfiguration)` — parses `pitch` (`length`, `width`, `runOff`, `topY` -> `surfaceY` fallback) and `sceneConfiguration.pitchGrass` (`enabled`, dimensions, `surfaceY`, `baseLift`, blade length/width/thickness alias, `bladesPerCell`, `cellSize`, `coverage`, mowing stripe width/colours, `greenVariation`, `lineWidth`, `lineColor`, `lineWear`, `windMaxLean`, `windGain`, `lodNear`, `lodFar`, `boundsPadding`, `seed`, `turfRoughness`); missing block returns disabled defaults.
 - `static void sanitize(SdfPitchGrassConfig&)` — clamps all fields into shader/quantisation ranges (including a minimum `cellSize` that keeps the conservative blade root inset positive).
 - `static SdfDefinition makeDefinition(const SdfPitchGrassConfig&)` / `static SdfMaterial makeMaterial(const SdfPitchGrassConfig&)` — 48 B definition packing and material colour/roughness mapping.
