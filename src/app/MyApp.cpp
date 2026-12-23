@@ -5532,7 +5532,7 @@ void MyApp::checkAnimationAutoTest() {
         const bool readyNow = sceneContentReady() && !sceneContentLoading() &&
             proceduralPipelinesReady &&
             (waitPitchActive
-                 ? waitPitchReady
+                 ? (waitPitchReady && raymarchReady && samplesReady)
                  : (raymarchReady && samplesReady && sdfGrassReady &&
                     sdfLeafReady && globalTreesReady &&
                     sceneForestAssetsReadyNow));
