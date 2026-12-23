@@ -51,11 +51,10 @@ void copyBufferToImageLayers(VulkanApp* app, VkBuffer buffer, VkImage image,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, layer, 1);
         }
 
-        VkBufferImageCopy regions[foliage::kLeafTypeCount]{};
         for (int cell = 0; cell < foliage::kLeafTypeCount; ++cell) {
             const int column = cell % foliage::kAtlasColumns;
             const int row = cell / foliage::kAtlasColumns;
-            VkBufferImageCopy& region = regions[cell];
+            VkBufferImageCopy region{};
             region.bufferOffset =
                 static_cast<VkDeviceSize>(row * cellHeight) *
                     static_cast<VkDeviceSize>(atlasWidth) * 4ull +
@@ -69,11 +68,10 @@ void copyBufferToImageLayers(VulkanApp* app, VkBuffer buffer, VkImage image,
             region.imageOffset = {0, 0, 0};
             region.imageExtent = {static_cast<uint32_t>(cellWidth),
                                   static_cast<uint32_t>(cellHeight), 1};
+            vkCmdCopyBufferToImage(cmd, buffer, image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                                   &region);
         }
-        vkCmdCopyBufferToImage(cmd, buffer, image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               static_cast<uint32_t>(foliage::kLeafTypeCount),
-                               regions);
 
         // Per-layer mip chain: no cross-cell bleeding because each atlas cell
         // is its own array layer with clamp-to-edge sampling.
