@@ -204,3 +204,16 @@ Visual validation, Maximum-quality frame capture, final MP4 encoding and
 camera tuning are performed by the main session (this subagent does not run
 the app/GPU or modify existing `assets/scenes/madeira.vkscene`,
 `output/**` or global docs).
+## Delivered Maximum-quality render (23 December 2026)
+
+The integrated headless Maximum run (`VULKAN_TREE_SYNC_FOREST=1`,
+`VULKAN_NO_AUDIO=1`, `VULKAN_DISABLE_PROCEDURAL_SHADING=1`) painted 677 inland
+rivers into the opaque terrain in 687.9 s, built the full nine-layer treebiome
+forest synchronously (9,264 instances across three families x three
+generations, plus the three authored foreground layers), and rendered
+`output/animations/madeira_river_cinematic_banner.mp4` at 1920x1080 H.264,
+30/1 FPS, 240 frames, 8.0 s (28 MB, image sequence 997.4 s) with the 480 px
+green-keyed branding banner. The render log contains no validation
+errors/VUIDs/device loss or failed frames; the updated project is in
+`assets/animations/madeira_river_cinematic.vkanim` and mirrored to
+`output/animations/`.
