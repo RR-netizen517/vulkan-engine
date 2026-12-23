@@ -732,9 +732,19 @@ stairs) were carved into the bowl/facade with concrete portals and paving.
 The previous update section is retained as the earlier render record; final
 re-render validation is captured with the updated stadium outputs. Both
 stadium flyby projects were subsequently extended to 16\,s / 30\,FPS /
-480\,frames (every camera/environment key uniformly scaled x2) and deliver
-16\,s 1920$\times$1080 H.264 banner MP4s; `scripts/render_cinematics.sh`
-expects 480 frames / 16.0\,s for the spring and night targets.
+480\,frames (every camera/environment key uniformly scaled x2) and delivered
+as 16\,s 1920$\times$1080 H.264 banner MP4s; `scripts/render_cinematics.sh`
+expects 480 frames / 16.0\,s for the spring and night targets. Final
+Maximum-quality renders completed 480/480 frames on both scenes with
+validation-clean logs; the spring film encoded normally (156\,MB, sequence
+2691.6\,s), while the night run lost its X connection during the encoder
+step after all 480 PNG frames were written, so its MP4 (90\,MB, sequence
+2306.1\,s) was encoded with FFmpeg H.264/yuv420p CRF 18 at 30\,FPS from the
+same rendered frames. Both were verified by \code{ffprobe} as H.264
+1920$\times$1080 30/1\,FPS, 480 frames, 16.000\,s; inspection frames and
+contact sheets are under \fpath{logs/stadium-pitch/gpu/banner_16s/} and
+\fpath{logs/stadium-pitch/gpu/spring_16s_contact.jpg},
+\fpath{logs/stadium-pitch/gpu/night_16s_contact.jpg}.
 
 \section{Update: 23 December 2026 --- eight-second banner flybys and SDF pitch turf}
 \label{sec:update-dec23}
@@ -765,8 +775,8 @@ frames/duration, H.264):
 \toprule
 Output & Frames / duration & Size & Image sequence \\
 \midrule
-\fpath{output/animations/football_stadium_spring_flyby_banner.mp4} & 240 / 8.0\,s & 87.0\,MB & 1320.8\,s \\
-\fpath{output/animations/football_stadium_night_flyby_banner.mp4} & 240 / 8.0\,s & 59.6\,MB & 1130.0\,s \\
+\fpath{output/animations/football_stadium_spring_flyby_banner.mp4} & 480 / 16.0\,s & 156\,MB & 2691.6\,s \\
+\fpath{output/animations/football_stadium_night_flyby_banner.mp4} & 480 / 16.0\,s & 90\,MB & 2306.1\,s \\
 \bottomrule
 \end{tabular}
 \end{center}
