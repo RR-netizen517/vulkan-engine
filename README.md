@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/branding/logo.png" width="240" alt="Vulkan Engine logo">
-</p>
-
 # Vulkan Engine
 
 [![v0.5.0 brick-text cinematic scene — click to play the MP4](docs/media/brick-text-cinematic.gif)](output/animations/brick_text_v050.mp4)
