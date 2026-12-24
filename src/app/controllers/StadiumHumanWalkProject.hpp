@@ -27,8 +27,8 @@ public:
     static constexpr double kDurationSeconds = 8.0;
     static constexpr int kFrameRate = 30;
     static constexpr int kFrameCount = 240;
-    static constexpr int kDefaultWidth = 1920;
-    static constexpr int kDefaultHeight = 1080;
+    static constexpr int kDefaultWidth = 1280;
+    static constexpr int kDefaultHeight = 720;
     static constexpr const char* kProjectFileName =
         "stadium_human_walk_8s.vkanim";
     static constexpr const char* kVideoFileName =
@@ -81,7 +81,7 @@ public:
                                          const SceneDocument* document,
                                          const RenderSettings& settings);
 
-    // Convenience defaults for 1920x1080 H.264 MP4 with audio off, Custom
+    // Convenience defaults for 1280x720 H.264 MP4 with audio off, Custom
     // quality and -1 overrides (caller Maximum preset preserved).
     static RenderSettings defaultRenderSettings(
         const std::string& outputDirectory = "output/animations");

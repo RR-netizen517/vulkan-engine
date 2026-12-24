@@ -227,7 +227,7 @@ void testProject(const SceneDocument& document) {
           "branding overlay validates: " + error);
 
     const RenderSettings& seqRs = seq.renderSettings;
-    check(seqRs.width == 1920 && seqRs.height == 1080 &&
+    check(seqRs.width == 1280 && seqRs.height == 720 &&
               seqRs.outputMode == OutputMode::Mp4 &&
               seqRs.videoCodec == VideoCodec::H264 &&
               seqRs.videoPath == "stadium_human_walk_8s_banner.mp4" &&
@@ -238,7 +238,7 @@ void testProject(const SceneDocument& document) {
               seqRs.frameStart == -1 && seqRs.frameEnd == -1 &&
               !seqRs.streamingEncode &&
               seqRs.outputDirectory == "output/animations",
-          "8 s H.264 1920x1080 banner MP4 settings, audio off, Custom -1 overrides");
+          "8 s H.264 1280x720 banner MP4 settings, audio off, Custom -1 overrides");
     check(project.renderSettings.videoPath == seqRs.videoPath &&
               project.renderSettings.audioEnabled == false &&
               allRenderOverridesMinusOne(project.renderSettings),

@@ -22,7 +22,7 @@ data-driven football stadium with the multilayer-anatomy human walker:
 | `src/app/MyApp.cpp/.hpp` | `activeSceneHasHumanCharacter()` generalises character configuration/update and dynamic-SDF body upload to any active scene document carrying a `sceneConfiguration.character` block; `VULKAN_ANIMATION_AUTOTEST=stadium_human_walk` branch requests the new scene, builds/saves `stadium_human_walk_8s.vkanim` and starts the offline render. |
 | `src/world/scenes/SceneType.hpp` | `kFootballStadiumHumanWalkType = "football-stadium-human-walk"`. |
 | `tests/stadium_human_walk_test.cpp`, `scripts/test_stadium_human_walk.sh` | 91-check CPU contract test (scene document, recipe, camera beats, roof clearance, gait/root tracks, banner, render settings, aliases); logs under `logs/stadium-human-walk/`. |
-| `scripts/render_cinematics.sh stadium_human_walk` | Final Maximum-quality 1920x1080 H.264 render/export target (`logs/stadium-human-walk/human-walk-banner/render/`), copies the project to `assets/animations/` and the MP4/project to `output/animations/`. |
+| `scripts/render_cinematics.sh stadium_human_walk` | Final Maximum-quality 1280x720 H.264 render/export target (`logs/stadium-human-walk/human-walk-banner/render/`), copies the project to `assets/animations/` and the MP4/project to `output/animations/`. |
 
 ## Human walker
 
@@ -70,7 +70,7 @@ translation/look-rotation smoothness, and the final exterior framing.
 - One sequence **Entrance Follow Goal Exit**, 8.0 s, 30 FPS, 240 frames, cut,
   default bottom-left 480 px transparent VP9-alpha WebM `branding-banner`
   overlay (`OverlayLayer::brandingDefaults()`).
-- `1920x1080`, H.264 MP4, CRF 18, audio disabled, `Custom` quality with `-1`
+- `1280x720`, H.264 MP4, CRF 18, audio disabled, `Custom` quality with `-1`
   overrides (caller Maximum graphics preset preserved), `streamingEncode =
   false`; video `stadium_human_walk_8s_banner.mp4`, project
   `stadium_human_walk_8s.vkanim`.
@@ -90,7 +90,7 @@ translation/look-rotation smoothness, and the final exterior framing.
 # CPU contract (91 checks; no Vulkan device)
 bash scripts/test_stadium_human_walk.sh
 
-# Maximum-quality final render (240 frames, 1920x1080, H.264 + banner)
+# Maximum-quality final render (240 frames, 1280x720, H.264 + banner)
 bash scripts/render_cinematics.sh stadium_human_walk
 
 # Single-frame preview at reduced resolution

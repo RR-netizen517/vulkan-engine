@@ -437,7 +437,7 @@ same `SceneProgramScene` model-program path and copies the nine stadium model
 references/pitch blocks from `football-stadium.vkscene` while adding the
 multilayer human `sceneConfiguration.character` definition from
 `human-character.vkscene` and a `cinematicCharacterWalk` metadata block
-(`enabled`, `pitchTopY = 0.1`, start `(0, 0.1, 33)`, goal `(-52.5, 0.1, 0)`,
+(`enabled`, `pitchTopY = 0.1`, start `(0, 0.1, 33)` on the pitch near the +Z tunnel side, goal `(-52.5, 0.1, 0)`,
 `speed = 1.35`, `cycleSeconds = 0.9`). Its required features add `dynamic-sdf`,
 `character`, `human-character`, `character-anatomy` and `stadium-human-walk`;
 `MyApp::activeSceneHasHumanCharacter()` detects the `character` block, configures
