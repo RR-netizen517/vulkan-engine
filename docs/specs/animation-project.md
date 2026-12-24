@@ -176,8 +176,17 @@ keeps intrinsic aspect). Image layers reference `imagePath`; video layers carry
 `videoPath`, `videoLoop` and `videoStartSeconds` and are decoded sequentially
 through `OverlayVideoDecoder` on the optional FFmpeg dependency (`HAVE_FFMPEG`);
 text layers carry `text`,
-`fontPath`, `fontSize`, `lineHeight`, `color` and optional `shadow`. Image and
-video layers optionally enable a dominant-channel chroma key (`chromaKey`,
+`fontPath`, `fontSize`, `lineHeight`, `color` and optional `shadow`. Every
+layer carries `blendMode` (`MaterialBlendMode` serialized as lowercase JSON
+keys: `normal`, `darken`, `multiply`, `color-burn`, `linear-burn`,
+`darker-color`, `lighten`, `screen`, `color-dodge`, `lighter-color`,
+`overlay`, `difference`, `exclusion`, `subtract`, `divide`, `hue`,
+`saturation`, `color`, `luminosity`; default `normal`). `brandingDefaults()`
+selects `screen` for the banner, and legacy `branding-banner` video layers
+missing `blendMode` migrate to `screen` on load (other layers default to
+`normal`). `OverlayCompositor` applies all 19 Photoshop/W3C blend modes
+matching `shaders/includes/BlendModes.glsl`; `normal` keeps plain source-over.
+Image and video layers optionally enable a dominant-channel chroma key (`chromaKey`,
 `chromaKeyColor` default green `[0,1,0]`, `chromaKeySimilarity` default `0.60`,
 `chromaKeySmoothness` default `0.20`) that converts key-coloured pixels to
 alpha, un-premultiplies partially keyed edge pixels and suppresses key-colour
@@ -185,10 +194,7 @@ spill, so green-screen assets disappear in final exports. New sequences and
 older documents without the field get `OverlayLayer::brandingDefaults()`: one
 enabled looping `branding-banner` video layer at `(0,0)` with `width=0`,
 `height=480` (proportional width 853.333 px from the clip's 1280x720 aspect),
-`assets/branding/developed-by-banner.webm`, transparent VP9 alpha and `chromaKey=false` (the green chroma fields/ramps remain initialized as optional manual keying defaults); exact legacy default green-keyed MP4 layers migrate to the WebM with `chromaKey=false` on load. An explicit empty `overlayLayers` array stays empty. Layers
-remain editable per sequence in the Animation Studio **2D Overlays (Image /
-Video / Text)** section; the field is validated and included in the
-deterministic JSON/content hash.
+`assets/branding/developed-by-banner.webm`, transparent VP9 alpha, `chromaKey=false` and `blendMode=screen` (the green chroma fields/ramps remain initialized as optional manual keying defaults); exact legacy default green-keyed MP4 layers migrate to the WebM with `chromaKey=false`, and missing `blendMode` on `branding-banner` layers migrates to `screen`, on load. An explicit empty `overlayLayers` array stays empty. Layers remain editable per sequence in the Animation Studio **2D Overlays (Image / Video / Text)** section (including a Blend Mode combo for Image/Video/Text layers); the field is validated and included in the deterministic JSON/content hash.
 
 ## Assets
 

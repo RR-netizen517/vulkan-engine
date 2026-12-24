@@ -155,9 +155,10 @@ sequence at 30 FPS (240 frames):
 - Every sequence carries `OverlayLayer::brandingDefaults()`: one enabled,
   looping, transparent VP9-alpha WebM video overlay `branding-banner` at
   bottom-left `x=0, y=0`, `width=0` (proportional from height), `height=480`,
-  `assets/branding/developed-by-banner.webm`, `chromaKey=false` (chroma fields
-  retain green `(0,1,0)`, similarity 0.60 / smoothness 0.20 for optional manual
-  keying); legacy default green-keyed MP4 overlays migrate on load.
+  `assets/branding/developed-by-banner.webm`, `chromaKey=false`,
+  `blendMode=screen` (chroma fields retain green `(0,1,0)`, similarity 0.60 /
+  smoothness 0.20 for optional manual keying); legacy default green-keyed MP4
+  overlays and missing `blendMode` on branding layers migrate on load.
 - New exports use the new `_banner.mp4` name; existing animation outputs are
   not replaced.
 

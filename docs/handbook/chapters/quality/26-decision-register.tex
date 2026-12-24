@@ -88,7 +88,7 @@ ADR-33 & \statusCurrent & OSM rivers painted into the opaque terrain with paint-
 ADR-34 & \statusCurrent & Dedicated football-pitch SDF grass primitive \code{PitchGrass=14} (105x68 m painted turf + analytic markings, dense curved blades, 48 B packing, radius-tied hit epsilon), built independently of biome vegetation samples. & \fpath{src/geometry/sdf/types/SdfPitchGrass.*}, \fpath{shaders/includes/sdf/SdfPitchGrass.glsl}, \fpath{shaders/renderer/sdf/SdfRenderer.frag}, \fpath{tests/football_stadium_pitch_test.cpp}. \\
 ADR-35 & \statusCurrent & Multilayer human anatomy data/geometry system (133 bones/36 regions/15 layers, grouped multisublayer SDF, incremental deformer, 2048 dynamic bodies), 150-track kinematic walk animation and clean validation stills project/scene. & \fpath{src/core/character/}, \fpath{src/geometry/character/}, \fpath{src/world/characters/}, \fpath{docs/human_anatomy_multilayer.tex}, \fpath{docs/specs/human-anatomy-validation.md}. \\
 ADR-36 & \statusCurrent & Tree Lab botanical library (30 species entries, five non-scalar stages, roots/bark/features/season/flowers/fruits), v2 documents with complete VK model export/LOD metadata, 150-entry committed validation library and wired \code{tree-lab-validation} scene. & \fpath{src/world/trees/}, \fpath{src/world/scenes/components/TreeLabValidationScene.*}, \fpath{assets/trees/library/}, \fpath{docs/tree_lab_botanical_evolution.tex}. \\
-ADR-37 & \statusCurrent & Branding banner default (\code{OverlayLayer::brandingDefaults()}, single 480 px transparent VP9-alpha WebM looping video with \code{chromaKey=false}; exact legacy green-keyed MP4 default auto-migrates on load; optional chroma key and legacy MP4 remain for old/green-screen projects) on every sequence/preset with \code{*_banner.mp4} outputs preserving legacy clean MP4s; real-world 1 m texture-scale convention (\code{painterScale=1.0}) for all built-in scenes except Main. & \fpath{src/core/animation/OverlayLayer.*}, \fpath{assets/branding/README.md}, \fpath{scripts/render_cinematics.sh}, \fpath{assets/animations/README.md}, \fpath{assets/scenes/README.md}, \fpath{docs/specs/scene-document.md}. \\
+ADR-37 & \statusCurrent & Branding banner default (\code{OverlayLayer::brandingDefaults()}, single 480 px transparent VP9-alpha WebM looping video with \code{chromaKey=false} and \code{blendMode=screen}; exact legacy green-keyed MP4 default and missing-branding-blendMode projects auto-migrate on load; optional chroma key, per-layer lab Blend Mode combo and legacy MP4 remain) on every sequence/preset with \code{*_banner.mp4} outputs preserving legacy clean MP4s; real-world 1 m texture-scale convention (\code{painterScale=1.0}) for all built-in scenes except Main. & \fpath{src/core/animation/OverlayLayer.*}, \fpath{assets/branding/README.md}, \fpath{scripts/render_cinematics.sh}, \fpath{assets/animations/README.md}, \fpath{assets/scenes/README.md}, \fpath{docs/specs/scene-document.md}. \\
 \bottomrule
 \end{longtable}
 
@@ -981,13 +981,16 @@ while built-in scenes otherwise moved to real-world metric texturing.
 \textbf{Decision:} define \code{OverlayLayer::brandingDefaults()} as the single
 enabled looping transparent VP9-alpha WebM video layer \code{branding-banner}
 at bottom-left (\code{x=0,y=0,width=0} proportional, \code{height=480},
-\code{chromaKey=false}, \code{assets/branding/developed-by-banner.webm};
+\code{chromaKey=false}, \code{blendMode=Screen},
+\code{assets/branding/developed-by-banner.webm};
 1280$\times$720, 30\,FPS, 120 frames / 4\,s seamless loop, \code{yuva420p}
 alpha encoded with \code{-auto-alt-ref 0}) and apply it to every
 sequence/preset; projects whose \code{branding-banner} overlay exactly matches
 the legacy green-keyed MP4 default (similarity 0.60/smoothness 0.20,
 \code{assets/branding/developed-by-banner.mp4}) auto-migrate on load to the
-WebM and \code{chromaKey=false}. Optional chroma-key removal remains available
+WebM, \code{chromaKey=false} and \code{blendMode=Screen}; branding layers
+missing \code{blendMode} also default to Screen, and the studio lab exposes a
+Blend Mode combo over all 19 \code{MaterialBlendMode} modes. Optional chroma-key removal remains available
 as a general overlay tool for green-screen footage, and the legacy MP4 and
 old projects stay supported. Update all tracked projects to
 \code{*_banner.mp4} video paths (new v0.5.1 brick sign with glyph \code{1},

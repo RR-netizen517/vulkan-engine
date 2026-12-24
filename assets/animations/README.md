@@ -10,7 +10,7 @@ are never stored in `.vkanim` files; the referenced `.vkscene` document and
 its scene program reconstruct the scene. Every sequence includes the single
 bottom-left 480 px tall transparent looping `branding-banner` overlay
 (`assets/branding/developed-by-banner.webm`; `x=0, y=0, width=0` proportional
-width 853.333 px at 480 px height, start 0, `chromaKey=false`), decoded as
+width 853.333 px at 480 px height, start 0, `chromaKey=false`, `blendMode=screen`), decoded as
 VP9 alpha (`yuva420p`) through FFmpeg's forced `libvpx-vp9` decoder. Projects
 whose `branding-banner` overlay exactly matches the legacy default green-keyed
 MP4 layer (similarity 0.60 / smoothness 0.20) auto-migrate on load to the WebM

@@ -5,7 +5,7 @@ are staged to `bin/assets/`, so runtime paths are `assets/<kind>/...` relative
 to the app's working directory (`bin/`). Branding media is staged too because
 Animation Studio's default 2D overlay layer composites the transparent
 VP9-alpha animated video banner `assets/branding/developed-by-banner.webm`
-(`chromaKey=false`) over exported animation frames; the legacy green-screen
+(`chromaKey=false`, `blendMode=Screen`) over exported animation frames; the legacy green-screen
 `developed-by-banner.mp4` stays for older projects and optional chroma-key
 workflows, and `logo.png` remains available for image overlay layers.
 

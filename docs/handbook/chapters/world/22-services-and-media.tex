@@ -841,8 +841,8 @@ is emitted, \code{OverlayCompositor} composites the sequence's editable 2D
 \code{overlayLayers} (\code{stb\_image} PNG layers, Video layers decoded per
 frame timestamp through \code{OverlayVideoDecoder} on the optional FFmpeg
 dependency, and \code{stb\_truetype} multiline text; bottom-left pixel
-coordinates, per-layer opacity, optional drop shadow) over the final sRGB
-frame. Video layers decode top-down RGBA8 frames with alpha preserved:
+coordinates, per-layer opacity, optional drop shadow, and per-layer
+\code{MaterialBlendMode} blending) over the final sRGB frame. Video layers decode top-down RGBA8 frames with alpha preserved:
 \code{OverlayVideoDecoder} forces the \code{libvpx-vp9} decoder for VP9 WebM
 alpha (native \code{vp9} drops alpha) and also accepts MP4 fallback input.
 Image and video layers use the decoded frame alpha and may optionally apply a
@@ -850,19 +850,26 @@ dominant-channel chroma key (\code{chromaKey}, key colour, similarity and
 smoothness) that turns keyed pixels transparent, un-premultiplies partially
 keyed edges against the key colour and suppresses spill; chroma key is applied
 only when the layer enables it and remains a general tool for green-screen
-footage. Every sequence defaults to the branding overlay
+footage. All layers carry \code{blendMode} (\code{MaterialBlendMode}, JSON key
+\code{blendMode} with lowercase names, default \code{normal}); the CPU
+compositor implements all 19 Photoshop/W3C modes matching
+\fpath{shaders/includes/BlendModes.glsl} (Normal keeps exact source-over;
+Screen computes $1-(1-\mathrm{dst})(1-\mathrm{src})$) and the lab's 2D
+Overlays panel exposes a Blend Mode combo for Image/Video/Text layers. Every
+sequence defaults to the branding overlay
 \code{OverlayLayer::brandingDefaults()}: a single enabled, looping
 transparent \code{Video} layer id \code{branding-banner} at \code{x=0, y=0}
 with \code{width=0} (proportional from the 1280$\times$720 source aspect:
 853.333 px wide at \code{height=480}), \code{videoLoop=true},
-\code{videoStartSeconds=0}, \code{chromaKey=false} and asset
-\code{assets/branding/developed-by-banner.webm} (1280$\times$720, 30\,FPS,
-120 frames / 4\,s seamless loop, VP9 \code{yuva420p} straight alpha encoded
-with \code{-auto-alt-ref 0}). Projects whose \code{branding-banner} overlay
-exactly matches the legacy default green-keyed MP4 layer (similarity
+\code{videoStartSeconds=0}, \code{chromaKey=false}, \code{blendMode=screen}
+and asset \code{assets/branding/developed-by-banner.webm} (1280$\times$720,
+30\,FPS, 120 frames / 4\,s seamless loop, VP9 \code{yuva420p} straight alpha
+encoded with \code{-auto-alt-ref 0}). Projects whose \code{branding-banner}
+overlay exactly matches the legacy default green-keyed MP4 layer (similarity
 0.60/smoothness 0.20, \code{assets/branding/developed-by-banner.mp4})
-auto-migrate on load to the WebM and \code{chromaKey=false}; the legacy MP4
-remains for older projects. It is applied to every sequence/preset (the web
+auto-migrate on load to the WebM and \code{chromaKey=false}; branding layers
+missing \code{blendMode} default to \code{screen} (other layers to
+\code{normal}), while the legacy MP4 remains for older projects. It is applied to every sequence/preset (the web
 graph-editor dist was rebuilt accordingly), and all 12 tracked banner projects
 carry the branding banner (stored legacy defaults migrate on load) plus a
 \code{*_banner.mp4} \code{videoPath}: \code{brick_text_v051} (new v0.5.1 sign
@@ -875,27 +882,33 @@ are preserved as legacy), \code{procedural_biomes}, \code{matrix_sphere},
 clean MP4s remain preserved under \fpath{output/animations/}; new exports use
 the \code{*_banner.mp4} names. The dedicated clean anatomy validation stills
 project is the deliberate exception with empty overlays. The banner itself is a procedurally
-rendered straight-alpha 3D octree/SDF logo (smooth wobbly smooth-union SDF
-blob as blue frosted glass with reflections, a surface-following 3D plasma
-Voronoi texture and camera-view-generated plasma pulse lines, SDF-like ripple
-rings cycling outward from the shape across the octree cluster, an extra-soft
-wide laser-carved tunnel, and a subtle emissive lens flare at the SDF-centre
-focus modulated by text-ray arrival pulses; frames are transparent outside the
-bottom-left ROI so no green-screen keying is needed)
-and smooth rounded Russo One raymarched
-3D SDF blob-animated ``developed by'' / ``hdlopesrocha'' wordmark (colonless,
-real rounded-extrusion 3D SDF normals and lighting, procedural 3D material with
-raymarched volumetric lightning, no drop shadow, adaptive octree cubes and
-outward-cycling SDF iso-contour ripples around the text), intense comet-like
-plasma rays emitted from behind the ``hdlopesrocha''
-wordmark (text composited on top) that stream into the subtle lens flare at
-the SDF-centre focus (no standalone beam or orb) while illuminating the
-crossed octree cube edges and node vertices with warm light and haloed glints,
-and a noise-cycled laser-aligned tunnel that is smoothly carved and healed
+rendered straight-alpha 3D octree/SDF logo (a smooth 3D Perlin-animated blob
+SDF: breathing ellipsoid displaced by multi-octave 3D Perlin gradient noise
+translated along closed circular time paths for a seamless shape morph;
+rendered as blue frosted glass with reflections, a surface-following 3D plasma
+Voronoi texture, camera-view-generated plasma pulse lines and outward-cycling
+SDF ripple rings around the shape only; an extra-soft wide tunnel removed with
+wide smooth-subtraction blend $k=0.38$/radius 0.43 and a smooth
+solid-to-carved morph so the rim melts and heals gradually with cool
+plasma-lit walls; no orb, focal lens flare, hotspot, radial spikes or embers;
+frames are transparent outside the bottom-left ROI so no green-screen keying
+is needed)
+and smooth rounded Russo One raymarched 3D SDF blob-animated ``developed by'' /
+``hdlopesrocha'' wordmark (colonless, real rounded-extrusion 3D SDF normals
+and lighting, procedural 3D material with raymarched volumetric lightning, no
+drop shadow, no cube lattices and no SDF contour lines around the text), a
+Perlin-wave plasma field originating strictly from behind the ``hdlopesrocha''
+glyph band (text composited on top; multi-octave Perlin domain warps shape
+inward-travelling spiral plasma sheets converging on the removed-matter centre
+in cool cyan/ice/violet with bright crests; no rays, sparks, orb or lens
+flare) that also lights crossed octree edges and nodes cyan/white via a shared
+plasma-light field, and a noise-cycled carve axis whose smooth tunnel heals
 while the octree nodes retract around it; layers can be added
 (image/video/text), edited,
 reordered, hidden, cleared or reset per animation in the Animation Studio
-**2D Overlays (Image / Video / Text)** panel. Older projects without
+**2D Overlays (Image / Video / Text)** panel, where a Blend Mode combo
+selects any \code{MaterialBlendMode} for each layer (the banner defaults to
+Screen). Older projects without
 \code{overlayLayers} receive the branding defaults on load, while an explicit
 empty array remains empty. The v2 render manifest
 (\code{RenderManifest}) serialises project/sequence/scene identity hashes,

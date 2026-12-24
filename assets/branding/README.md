@@ -3,8 +3,8 @@
 Project logo artwork, animated branding media and README/social branding.
 This folder is staged to `bin/assets/branding/` so Animation Studio's default
 2D overlay layer can composite the transparent VP9-alpha animated banner
-`developed-by-banner.webm` (alpha preserved, `chromaKey=false`) over exported
-animation frames; the legacy green-screen `developed-by-banner.mp4` remains
+`developed-by-banner.webm` (alpha preserved, `chromaKey=false`,
+`blendMode=Screen`) over exported animation frames; the legacy green-screen `developed-by-banner.mp4` remains
 for older projects and optional chroma-key workflows, while `logo.png` stays
 available for image overlay layers and static branding.
 
@@ -14,7 +14,7 @@ available for image overlay layers and static branding.
 |---|---|
 | `logo.png` | Production logo: 512x512 RGBA PNG with a transparent background, translucent cube/glow artwork, an organically feathered outer alpha and a tightly cropped emblem that fills the frame edge-to-edge vertically; also used by the README and image overlay layers. |
 | `logo-master.webp` | 1600x1600 RGB AI-generated master image (`opencode/muse-image-2.0`), preserved as the source for deterministic post-processing. The master carries the emblem on a navy backdrop; the final logo removes it. |
-| `developed-by-banner.webm` | Default Animation Studio animated 3D branding banner: 1280x720, 30 FPS, 120 frames / 4 s seamless VP9 loop with `yuva420p` straight alpha (encoded with `-auto-alt-ref 0`), transparent outside the bottom-left ROI. Bottom-left shows a smooth wobbly 3D sphere-traced SDF blob as blue frosted glass with reflections, a surface-following plasma Voronoi texture and camera-view-generated plasma pulse lines, an extra-soft wide ray-carved tunnel healed over the loop, and a subtle emissive lens flare at the SDF-centre focus modulated by text-ray arrival pulses (no orb); a morphing adaptive octree whose nodes subdivide/deform with the carved SDF, retract around the tunnel, and illuminate/warm at cube edges and vertices crossed by the wordmark rays (warm ray-light glow plus haloed white-hot node glints); a bold rounded Russo One raymarched 3D SDF wordmark "developed by" / "hdlopesrocha" (colonless) with smooth rounded-extrusion normals, procedural volumetric material, raymarched volumetric lightning, adaptive wireframe octree cubes and outward-cycling SDF contour ripples around the glyphs, plus outward-cycling SDF ripple rings around the shape and intense comet-like plasma rays emitted from behind "hdlopesrocha" that arc into the subtle SDF-centre lens flare with the wordmark composited on top. Animation Studio's default overlay is this transparent Video layer with `chromaKey=false`. |
+| `developed-by-banner.webm` | Default Animation Studio animated 3D branding banner: 1280x720, 30 FPS, 120 frames / 4 s seamless VP9 loop with `yuva420p` straight alpha (encoded with `-auto-alt-ref 0`), transparent outside the bottom-left ROI. Bottom-left shows a 3D Perlin-animated smooth blob SDF (animated multi-octave 3D Perlin-displaced ellipsoid) as blue frosted glass with reflections, a surface-following plasma Voronoi texture and camera-view-generated plasma pulse lines, outward-cycling SDF ripple rings around the shape, and an extra-soft smooth-subtraction/smooth-morph tunnel removed and healed over the loop with cool plasma-lit walls (no orb or lens flare); a morphing adaptive wireframe octree whose nodes subdivide/deform with the carved SDF, retract around the tunnel, and light up cyan/white at cube edges and vertices crossed by the Perlin plasma; a bold rounded Russo One raymarched 3D SDF wordmark "developed by" / "hdlopesrocha" (colonless) with smooth rounded-extrusion normals, procedural volumetric material, raymarched volumetric lightning and soft glow (no cube lattices, no SDF contour lines), plus a Perlin-wave plasma field originating only from behind "hdlopesrocha" and converging into the centre of the removed matter with the wordmark composited on top. Animation Studio's default overlay is this transparent Video layer with `chromaKey=false` and `blendMode=Screen`. |
 | `developed-by-banner.mp4` | Legacy green-screen H.264 version of the same 1280x720, 30 FPS, 120 frames / 4 s seamless banner on a pure `#00FF00` chroma-key field, kept for older projects and optional green-screen workflows (generated only on request via `--output ...mp4`). Older Animation Studio projects with the exact legacy default overlay (MP4, green key, similarity 0.60, smoothness 0.20) auto-migrate on load to the WebM with `chromaKey=false`. |
 
 ## Design
@@ -109,63 +109,56 @@ key-edge artifacts — and encodes them as VP9 `yuva420p` alpha
 (`-auto-alt-ref 0`). Legacy green-screen H.264 MP4 output remains available
 on request via `--output ...mp4`:
 
-- **3D octree + SDF logo** — a smooth wobbly smooth-union SDF blob (breathing
-  ellipsoid plus heavily smooth-blended lobes, matching the original logo's
-  organic form) is sphere-traced as **blue frosted glass**: deep translucent
-  blue glass body, blurred internal scattering rim, procedural sky/light
-  environment reflections weighted by Fresnel, and broad soft + tight
-  specular highlights. Its surface carries a true 3D plasma Voronoi material
-  evaluated on surface points (F2-F1 glowing cell borders, per-cell plasma tone
-  variation and domain-warped plasma flow) plus plasma pulsed lines generated
-  from the camera view direction (wavefront sheets along the view vector and
-  concentric pulses expanding from the view axis, evaluated in 3D so they wrap
-  around the wobbling blob). The laser's noise-cycled direction carves an
-  extra-soft, wide tunnel (smooth-subtraction blend k=0.27, radius 0.40) along
-  its active 3D ray from the visible surface entry inward; carve progress
-  follows a raised cosine loop (solid at the seam, fully open mid-loop) and the
-  tunnel walls glow emissive with amber/plasma light. Around it an adaptive
-  octree is rebuilt from the carved SDF corner signs each frame: surface cells
-  subdivide, interior-solid nodes are skipped, cube corners deform along the
-  SDF gradient, and nodes along the current laser tunnel shrink/retract or
-  disappear according to the local removal amount. SDF-like ripple rings are
-  emitted from the shape and cycle outward across the octree cluster twice per
-  4 s loop, fading as they expand.
+- **3D octree + SDF logo** — a smooth 3D Perlin-animated blob SDF (a gently
+  breathing ellipsoid whose surface is smoothly displaced by multi-octave 3D
+  Perlin gradient noise, with the noise domain translated along closed circular
+  time paths so the 4 s shape morph is seamless and derivative-continuous) is
+  sphere-traced as **blue frosted glass**: deep translucent blue glass body, blurred internal
+  scattering rim, procedural sky/light environment reflections weighted by
+  Fresnel, and broad soft + tight specular highlights. Its surface carries a
+  true 3D plasma Voronoi material evaluated on surface points (F2-F1 glowing
+  cell borders, per-cell plasma tone variation and domain-warped plasma flow)
+  plus plasma pulsed lines generated from the camera view direction (wavefront
+  sheets along the view vector and concentric pulses expanding from the view
+  axis, evaluated in 3D so they wrap around the wobbling blob). The carve axis
+  removes an extra-soft, wide tunnel using a wide smooth-subtraction blend
+  (`k=0.38`, radius `0.43`) plus a smooth solid-to-carved morph so the rim,
+  wall melt and healing over the raised-cosine loop are gradual with no pop at
+  the seam; tunnel walls glow cool plasma cyan/ice (no amber orb or lens
+  flare). Around it an adaptive octree is rebuilt from the carved SDF corner
+  signs each frame: surface cells subdivide, interior-solid nodes are skipped,
+  cube corners deform along the SDF gradient, and nodes along the tunnel
+  shrink/retract or disappear according to the local removal amount. SDF-like
+  ripple rings are emitted from the shape and cycle outward across the octree
+  cluster twice per 4 s loop, fading as they expand.
 - **Real smoothed 3D SDF text with procedural volumetric material** —
   "developed by" and "hdlopesrocha" use the smooth rounded Russo One font
-  (no drop shadow, no dark keyline, no stacked slices): each frame's exact 2D
-  glyph SDF (Felzenszwalb EDT, warped by a column wave and travelling metaball
-  bulges so the letters blob-animate) is turned into a rounded-extrusion 3D SDF
-  and sphere-traced with real 3D normals and lighting. The text carries a
-  procedural 3D material (flowing fBm tone, strata/cell bands, cyan/teal
-  gradient, key light, specular highlight, Fresnel rim) and raymarched
-  volumetric lightning: domain-warped 3D electric filaments are evaluated on
-  the surface and integrated at several interior depths along the view ray,
-  then emitted with a soft glow bloom. The same adaptive octree cube effect is
-  applied to the text: quadtree-like cubes are rebuilt each frame from the
-  warped text SDF, deform along its gradient, and surround/overlay the glyphs
-  as transparent wireframe cubes (cube faces are left unfilled and patch
-  borders feather to zero, so the alpha output stays free of translucent
-  rectangular blocks over light footage), while SDF iso-contour ripples around
-  each glyph cycle outward four times per loop.
-- **Ray animation** — the standalone laser beam and the glowing orb are both
-  gone. 26 intense comet-like plasma rays are emitted from behind the
-  "hdlopesrocha" wordmark glyphs (cool-white source glints, white-hot cores
-  with amber/cyan curved trails) and stream into the SDF-centre focus inside
-  the soft carved hole. The text is composited on top of the ray/glint layer,
-  so rays emerge from the back of the letters and the wordmark stays crisp.
-  A deterministic per-spark arrival pulse (`focus_pulse`) gently modulates the
-  **subtle emissive lens flare** at the focus (reduced-strength inner core,
-  warm bloom, anamorphic horizontal/vertical streaks, six-point star needles,
-  cyan/violet halo rings and ghost discs along the optic axis) while the
-  tunnel walls glow emissive. Where the wordmark rays cross the adaptive
-  **octree**, they illuminate its cube edges and node vertices: the
-  shared `text_ray_paths` geometry feeds `octree_ray_light_field`, a warm
-  per-pixel light halo along every active ray trail that brightens/warms
-  crossed octree pixels and strengthens their alpha, while projected cube
-  vertices near a ray get warm haloed white-hot node glints. Around the
-  surface hole the carved crater keeps its pulsing glow, radial energy spikes
-  and orbiting plasma embers while the retracting octree nodes and soft tunnel
-  follow the noise-cycled carve axis.
+  (colonless `developed by`; no drop shadow, no dark keyline, no stacked
+  slices, **no cube lattices and no SDF contour lines on the text**): each
+  frame's exact 2D glyph SDF (Felzenszwalb EDT, warped by a column wave and
+  travelling metaball bulges so the letters blob-animate) is turned into a
+  rounded-extrusion 3D SDF and sphere-traced with real 3D normals and lighting.
+  The text carries a procedural 3D material (flowing fBm tone, strata/cell
+  bands, cyan/teal gradient, key light, specular highlight, Fresnel rim) and
+  raymarched volumetric lightning: domain-warped 3D electric filaments are
+  evaluated on the surface and integrated at several interior depths along the
+  view ray, then emitted with a soft glow bloom; patch borders feather smoothly
+  to transparent alpha so no rectangular halo appears on light footage.
+- **Perlin plasma animation** — a Perlin-wave plasma field originates only from
+  behind the "hdlopesrocha" wordmark glyph band and funnels into the centre of
+  the laser-removed matter; it never emits from "developed by" or elsewhere.
+  Multi-octave Perlin domain warps shape coherent spiral plasma sheets whose
+  phases travel inward from the text to the removed-tunnel centre in a cool
+  cyan/ice/violet palette with bright crests. There are no discrete ray beams,
+  sparks, orb, focal lens flare, central hotspot, radial spikes or embers. The
+  wordmark is composited on top so the plasma emerges from behind the letters.
+  Where the plasma crosses the adaptive **octree**, the shared
+  `text_plasma_field` intensity feeds `octree_plasma_light_field`, a cool
+  cyan/white per-pixel plasma-light field that brightens crossed octree pixels
+  and strengthens their alpha while projected cube vertices near the plasma
+  receive haloed node glints. Around the removed tunnel the soft smooth-carved
+  rim heals over the loop while the retracting octree nodes follow the
+  noise-cycled carve axis.
 
 The clip is a seamless 4 s loop. The default transparent WebM is encoded from
 straight-alpha frames; the legacy green-screen MP4 (`#00FF00` backdrop) stays
@@ -181,12 +174,16 @@ Frames and the transparent-alpha three-background contact sheet are written
 under `logs/branding-banner/` (ignored). In Animation Studio the default
 `brandingDefaults()` overlay is this transparent Video layer at `(0,0)`
 intrinsic 1280x720 with `height=480` (`width=0`, proportional 853.333 px wide),
-`chromaKey=false` and asset `assets/branding/developed-by-banner.webm`;
-`OverlayVideoDecoder` (FFmpeg) forces `libvpx-vp9` so the VP9 alpha survives
-(native `vp9` drops alpha) and returns top-down RGBA8 frames, and
-`OverlayCompositor` blends with the decoded alpha. Chroma-key support remains
-as an optional general overlay feature for green-screen footage, and the
-legacy `assets/branding/developed-by-banner.mp4` file remains for older
-projects; existing projects whose `branding-banner` overlay exactly matches
-the old green-keyed MP4 defaults (similarity `0.60`, smoothness `0.20`)
-auto-migrate on load to the WebM and `chromaKey=false`.
+`chromaKey=false`, `blendMode=Screen` (Photoshop/W3C screen: `1 - (1 - dst) *
+(1 - src)`, brightening without darkening) and asset
+`assets/branding/developed-by-banner.webm`; `OverlayVideoDecoder` (FFmpeg)
+forces `libvpx-vp9` so the VP9 alpha survives (native `vp9` drops alpha) and
+returns top-down RGBA8 frames, and `OverlayCompositor` blends with the decoded
+alpha using the layer's `MaterialBlendMode` (all 19 modes matching
+`BlendModes.glsl`; the lab's 2D Overlays panel exposes a Blend Mode combo per
+layer). Chroma-key support remains as an optional general overlay feature for
+green-screen footage, and the legacy `assets/branding/developed-by-banner.mp4`
+file remains for older projects; existing projects whose `branding-banner`
+overlay matches the old default (missing `blendMode`, or exact legacy
+green-keyed MP4 defaults similarity `0.60`, smoothness `0.20`) auto-migrate on
+load to the WebM, `chromaKey=false` and `blendMode=Screen`.
