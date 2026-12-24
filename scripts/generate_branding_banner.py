@@ -6,9 +6,11 @@ transparent alpha background (VP9 alpha WebM by default; legacy green-screen
 MP4 optional via an .mp4 --output path). Bottom-left holds the engine branding
 as an actual 3D scene:
 
-* **3D octree + SDF logo** - a more blobby, smoother smooth-union SDF blob
-  (breathing ellipsoid merged with enlarged, wide-k smooth-blended lobes,
-  inspired by the original logo) is sphere-traced as blue frosted glass with
+* **3D octree + SDF logo** - a smooth 3D Perlin-animated blob SDF (a gently
+  breathing ellipsoid whose surface is smoothly displaced by multi-octave 3D
+  Perlin gradient noise with the noise domain translated along closed circular
+  time paths, so the 4 s shape morph is blobby, smooth and seamless) is
+  sphere-traced as blue frosted glass with
   blurred internal glow, Fresnel sky/light reflections, broad soft specular
   highlights, a surface-following 3D plasma Voronoi texture and
   camera-view-generated plasma pulse lines, plus SDF-like ripple rings cycling
@@ -192,44 +194,51 @@ def sd_ellipsoid(p, r):
 
 
 def sdf_blob_base(p, ph):
-    """Smooth wobbly smooth-union SDF blob (more blobby organic form)."""
+    """Smooth 3D Perlin-animated blob SDF (seamless circular time domain).
+
+    The base ellipsoid breathes gently while two octaves of smooth 3D Perlin
+    gradient noise displace its surface; translating the noise domain along
+    closed circular paths keeps the 4 s animation loop seamless with continuous
+    derivatives. Low frequency and conservative amplitude preserve a blobby,
+    smooth silhouette for the glass shader, octree and smooth carve.
+    """
     p = np.asarray(p, dtype=np.float32)
     rad = np.array(
         [
-            0.88 + 0.055 * math.sin(ph),
-            0.80 + 0.050 * math.sin(ph + 0.6),
-            0.84 + 0.055 * math.cos(ph),
+            0.89 + 0.04 * math.sin(ph),
+            0.83 + 0.035 * math.sin(ph + 0.7),
+            0.86 + 0.04 * math.cos(ph),
         ],
         dtype=np.float32,
     )
     d = sd_ellipsoid(p, rad)
 
-    # Bigger, softer-blended lobes: larger smooth-union radii (k) merge every
-    # bulb into one cloud-like organic blob instead of distinct bumps.
-    c2 = np.array(
-        [-0.40 + 0.085 * math.sin(ph + 0.5), 0.17 + 0.065 * math.cos(ph + 0.2), 0.04 + 0.08 * math.sin(ph)],
-        dtype=np.float32,
+    off1 = (
+        0.62 * math.sin(ph),
+        0.62 * math.cos(ph),
+        0.40 * math.sin(ph + 1.1),
     )
-    d = smin(d, np.linalg.norm(p - c2, axis=-1) - (0.53 + 0.050 * math.sin(ph + 0.5)), 0.74)
-
-    c3 = np.array(
-        [0.20 + 0.075 * math.cos(ph + 0.4), -0.39 + 0.080 * math.sin(ph + 0.9), 0.08 + 0.06 * math.cos(ph + 0.3)],
-        dtype=np.float32,
+    off2 = (
+        -0.42 * math.sin(ph + 0.6),
+        0.42 * math.cos(ph + 0.6),
+        -0.36 * math.cos(ph),
     )
-    d = smin(d, np.linalg.norm(p - c3, axis=-1) - (0.51 + 0.045 * math.sin(ph + 1.1)), 0.76)
-
-    c4 = np.array(
-        [0.35 + 0.060 * math.sin(ph + 0.2), 0.35 + 0.055 * math.cos(ph + 0.5), 0.02 + 0.045 * math.sin(ph + 0.8)],
-        dtype=np.float32,
+    n_broad = perlin_fbm3(
+        p[:, 0] * 1.14 + off1[0],
+        p[:, 1] * 1.14 + off1[1],
+        p[:, 2] * 1.14 + off1[2],
+        101,
+        2,
     )
-    d = smin(d, np.linalg.norm(p - c4, axis=-1) - (0.43 + 0.038 * math.cos(ph + 0.4)), 0.66)
-
-    c5 = np.array(
-        [-0.22 + 0.055 * math.cos(ph + 0.8), -0.27 + 0.055 * math.sin(ph + 0.3), -0.07 + 0.05 * math.sin(ph + 1.4)],
-        dtype=np.float32,
+    n_detail = perlin3(
+        p[:, 0] * 1.92 + off2[0],
+        p[:, 1] * 1.92 + off2[1],
+        p[:, 2] * 1.92 + off2[2],
+        211,
     )
-    d = smin(d, np.linalg.norm(p - c5, axis=-1) - (0.39 + 0.035 * math.sin(ph + 0.9)), 0.68)
-    return d
+    # Smooth radial Perlin displacement: broad organic bulges + gentle ripples.
+    displacement = 0.29 * n_broad + 0.055 * n_detail
+    return (d - displacement).astype(np.float32)
 
 
 @lru_cache(maxsize=256)
@@ -337,6 +346,63 @@ def perlin_fbm(x: np.ndarray, y: np.ndarray, seed: int, octaves: int = 3) -> np.
             x * freq + 13.7 * o,
             y * freq - 9.1 * o,
             seed + 53 * o,
+        )
+        norm += amp
+        amp *= 0.5
+        freq *= 2.03
+    return (total / norm).astype(np.float32)
+
+
+def perlin3(x: np.ndarray, y: np.ndarray, z: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Smooth 3D Perlin gradient noise in roughly [-1, 1]."""
+    x = np.asarray(x, dtype=np.float32)
+    y = np.asarray(y, dtype=np.float32)
+    z = np.asarray(z, dtype=np.float32)
+    xi = np.floor(x).astype(np.int64)
+    yi = np.floor(y).astype(np.int64)
+    zi = np.floor(z).astype(np.int64)
+    xf = (x - xi).astype(np.float32)
+    yf = (y - yi).astype(np.float32)
+    zf = (z - zi).astype(np.float32)
+    u = xf * xf * xf * (xf * (xf * 6.0 - 15.0) + 10.0)
+    v = yf * yf * yf * (yf * (yf * 6.0 - 15.0) + 10.0)
+    w = zf * zf * zf * (zf * (zf * 6.0 - 15.0) + 10.0)
+
+    def corner(ix, iy, iz, dx, dy, dz):
+        gx = hash3(ix, iy, iz, seed) * 2.0 - 1.0
+        gy = hash3(ix, iy, iz, seed + 37) * 2.0 - 1.0
+        gz = hash3(ix, iy, iz, seed + 73) * 2.0 - 1.0
+        inv = 1.0 / np.sqrt(gx * gx + gy * gy + gz * gz + 1.0e-4)
+        return (gx * dx + gy * dy + gz * dz) * inv
+
+    n000 = corner(xi, yi, zi, xf, yf, zf)
+    n100 = corner(xi + 1, yi, zi, xf - 1.0, yf, zf)
+    n010 = corner(xi, yi + 1, zi, xf, yf - 1.0, zf)
+    n110 = corner(xi + 1, yi + 1, zi, xf - 1.0, yf - 1.0, zf)
+    n001 = corner(xi, yi, zi + 1, xf, yf, zf - 1.0)
+    n101 = corner(xi + 1, yi, zi + 1, xf - 1.0, yf, zf - 1.0)
+    n011 = corner(xi, yi + 1, zi + 1, xf, yf - 1.0, zf - 1.0)
+    n111 = corner(xi + 1, yi + 1, zi + 1, xf - 1.0, yf - 1.0, zf - 1.0)
+    nx00 = n000 * (1.0 - u) + n100 * u
+    nx10 = n010 * (1.0 - u) + n110 * u
+    nx01 = n001 * (1.0 - u) + n101 * u
+    nx11 = n011 * (1.0 - u) + n111 * u
+    ny0 = nx00 * (1.0 - v) + nx10 * v
+    ny1 = nx01 * (1.0 - v) + nx11 * v
+    return ((ny0 * (1.0 - w) + ny1 * w) * 1.35).astype(np.float32)
+
+
+def perlin_fbm3(x: np.ndarray, y: np.ndarray, z: np.ndarray, seed: int, octaves: int = 2) -> np.ndarray:
+    total = np.zeros_like(x, dtype=np.float32)
+    amp = 1.0
+    norm = 0.0
+    freq = 1.0
+    for o in range(octaves):
+        total += amp * perlin3(
+            x * freq + 11.3 * o,
+            y * freq - 7.9 * o,
+            z * freq + 4.7 * o,
+            seed + 59 * o,
         )
         norm += amp
         amp *= 0.5
