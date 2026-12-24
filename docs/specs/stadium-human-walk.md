@@ -122,5 +122,20 @@ pitch-SDF readiness, builds/saves `stadium_human_walk_8s.vkanim` (default
   scene documents including `football-stadium-human-walk`).
 - `scripts/test_human_character.sh` — **1702 checks, 0 failures** (shared
   `appendGaitTracks` refactor preserves the 4 s 150-track walk project).
-- Maximum-quality final render verification is reported in the delivery
-  report once complete.
+- **Delivered render (24 December 2026):** `output/animations/stadium_human_walk_8s_banner.mp4`
+  (46,344,606 bytes, H.264 CRF 18, 1280x720, 30/1 FPS, 240 frames, 8.000 s,
+  45 MB, audio disabled, bottom-left 480 px branding banner) and matching
+  `output/animations/stadium_human_walk_8s.vkanim` /
+  `assets/animations/stadium_human_walk_8s.vkanim` (153 tracks, single 8 s
+  sequence). Render settings: `VULKAN_ANIMATION_AUTOTEST=stadium_human_walk`,
+  `VULKAN_GRAPHICS_QUALITY=maximum`, `VULKAN_ANIMATION_WIDTH=1280`,
+  `VULKAN_ANIMATION_HEIGHT=720`, `VULKAN_DISABLE_PROCEDURAL_SHADING=1` (avoids
+  the existing RADV procedural solid-shading pipeline crash on this host; all
+  Maximum shadow/reflection/refraction/GI/cloud/SDF-pitch-grass paths stay
+  enabled), `VULKAN_NO_AUDIO=1`, validation layers enabled (log clean: 0
+  validation errors, 0 failed frames, 198 rendered + 42 resumed PNG frames =
+  240, 8.000 s encoded). Log: `logs/stadium-human-walk/human-walk-banner/render/run.log`;
+  inspection frames 0/30/60/90/120/150/180/210/239 and `contact_sheet.png`
+  under `logs/stadium-human-walk/frames/`. The 1080p Maximum path was also
+  attempted and hit the AMDGPU GPU-watchdog context loss around frames 56-57
+  with the 730 dynamic SDF character bodies; 1280x720 HD completes cleanly.
