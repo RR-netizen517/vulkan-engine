@@ -5,7 +5,7 @@
 //
 //   * dense mown turf: every small rectangular cell repeats up to 128
 //     deterministic curved, tapered round-cone blades (configurable mown
-//     length/width; the stadium authors 64 blades per 8 cm cell = 10000/m^2,
+//     length/width; the stadium authors 48 blades per 10 cm cell = 4800/m^2,
 //     25-45 mm tall and 4-7 mm wide at the root) via an R2 low-discrepancy
 //     sequence with per-cell phase/twist offsets and per-blade jitter, so the
 //     repeated patch does not expose mini-grid rows; the union is evaluated

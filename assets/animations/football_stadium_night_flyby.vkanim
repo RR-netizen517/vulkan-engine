@@ -106,8 +106,8 @@
         "bladeLengthMax": 0.045,
         "bladeWidthMin": 0.004,
         "bladeWidthMax": 0.007,
-        "bladesPerCell": 64,
-        "cellSize": 0.08,
+        "bladesPerCell": 48,
+        "cellSize": 0.1,
         "coverage": 1,
         "mowingStripeWidth": 5.25,
         "stripeColorLight": [
@@ -130,8 +130,8 @@
         "lineWear": 0.22,
         "windMaxLean": 0.1,
         "windGain": 0.025,
-        "lodNear": 35,
-        "lodFar": 130,
+        "lodNear": 15,
+        "lodFar": 55,
         "boundsPadding": 0.05,
         "seed": 20261221,
         "turfRoughness": 0.84

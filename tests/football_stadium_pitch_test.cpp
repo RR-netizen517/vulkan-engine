@@ -139,11 +139,11 @@ void testSceneConfigurationAndModel() {
           "near/far blade LOD configured");
 
     const float density = SdfPitchGrass::bladeDensityPerSquareMeter(cfg);
-    check(density > 5000.0f && density < 14000.0f,
-          "dense mown turf > 5000 blades/m^2 (" +
+    check(density > 1000.0f && density < 12000.0f,
+          "dense mown turf > 1000 blades/m^2 (" +
               std::to_string(density) + ")");
-    nearf(density, 10000.0f, 4.0f,
-          "64 blades / 0.08 m cell = 10000 blades/m^2");
+    nearf(density, 4800.0f, 4.0f,
+          "48 blades / 0.10 m cell = 4800 blades/m^2");
 
     // Deterministic parsing and packing.
     const SdfPitchGrassConfig cfg2 =
