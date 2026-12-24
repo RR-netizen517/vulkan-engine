@@ -531,7 +531,8 @@ ExportRecovery::Report ExportRecovery::analyze(const std::string& manifestPath,
     }
 
     report.manifestValid = true;
-    if (!loaded.sameIdentity(identity)) {
+    if (!loaded.sameIdentity(identity) &&
+        !loaded.sameIdentityForResume(identity)) {
         report.identityMatches = false;
         report.manifest = loaded;
         report.mismatchReason = describeIdentityMismatch(loaded, identity);

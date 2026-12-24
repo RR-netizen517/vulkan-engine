@@ -75,6 +75,10 @@ public:
 
     // True when the identity fields that invalidate cached frames match.
     bool sameIdentity(const RenderManifest& other) const;
+    // Resume-friendly identity check that ignores the project hash (the
+    // project serialization embeds the RenderSettings resume/overwrite flags,
+    // which change the hash when resume mode is enabled).
+    bool sameIdentityForResume(const RenderManifest& other) const;
 
     std::string serialize() const;
     bool deserialize(const std::string& json, std::string* error = nullptr);

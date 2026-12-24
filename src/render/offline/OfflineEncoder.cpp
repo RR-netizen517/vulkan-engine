@@ -323,7 +323,7 @@ bool OfflineEncoder::start(const Config& config, std::string* error) {
         config_.manifestPath = manifestPath;
         if (rs.resume && !rs.overwriteExisting && !manifestPath.empty()) {
             if (config_.hasResumeManifest &&
-                config_.resumeManifest.sameIdentity(identity)) {
+                config_.resumeManifest.sameIdentityForResume(identity)) {
                 manifest_ = config_.resumeManifest;
                 manifest_.projectName = identity.projectName;
                 manifest_.sceneIdentity = identity.sceneIdentity;

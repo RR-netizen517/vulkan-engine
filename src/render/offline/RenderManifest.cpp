@@ -122,11 +122,15 @@ void RenderManifest::markFailed(int frameIndex, const std::string& error) {
 }
 
 bool RenderManifest::sameIdentity(const RenderManifest& other) const {
+    return projectHash == other.projectHash &&
+           sameIdentityForResume(other);
+}
+
+bool RenderManifest::sameIdentityForResume(const RenderManifest& other) const {
     return projectName == other.projectName &&
            sequenceName == other.sequenceName &&
            sequenceIndex == other.sequenceIndex &&
            sceneIdentity == other.sceneIdentity &&
-           projectHash == other.projectHash &&
            settingsHash == other.settingsHash &&
            sceneVersion == other.sceneVersion &&
            width == other.width && height == other.height &&
