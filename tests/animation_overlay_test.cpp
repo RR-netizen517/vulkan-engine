@@ -1,11 +1,13 @@
 // Automated CPU test for Animation Studio 2D overlay layers: default
-// transparent VP9-alpha video banner branding, optional chroma-key green
-// removal validation, PNG logo compositing, two-line 32 px text rasterization,
-// opacity blending and layer ordering. Build/run via scripts/test_animation_studio.sh.
+// transparent VP9-alpha video banner branding with Screen blending, optional
+// chroma-key green removal validation, PNG logo compositing, blend-mode math
+// (Screen/Multiply/Normal, transparent pixels, opacity), two-line 32 px text
+// rasterization and layer ordering. Build/run via scripts/test_animation_studio.sh.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -81,6 +83,8 @@ void testBrandingDefaults() {
               "branding video is bottom-left anchored at 480 px height with proportional width");
         check(!banner.chromaKey,
               "branding video does not enable chroma key by default");
+        check(banner.blendMode == MaterialBlendMode::Screen,
+              "branding video defaults to Screen blend mode");
         check(banner.chromaKeyColor == glm::vec3(0.0f, 1.0f, 0.0f),
               "branding video retains default green key colour for optional use");
         check(std::abs(banner.chromaKeySimilarity - 0.60f) < 1.0e-5f &&
@@ -100,6 +104,24 @@ void testBrandingDefaults() {
     badKey = layers.empty() ? OverlayLayer{} : layers[0];
     badKey.videoStartSeconds = -1.0f;
     check(!badKey.validate(&err), "negative video start offset rejected");
+    OverlayLayer badBlend = layers.empty() ? OverlayLayer{} : layers[0];
+    badBlend.blendMode = static_cast<MaterialBlendMode>(99);
+    check(!badBlend.validate(&err) && err.find("blendMode") != std::string::npos,
+          "invalid overlay blend mode rejected");
+    check(std::string(overlayBlendModeName(MaterialBlendMode::ColorBurn)) ==
+              "color-burn" &&
+              std::string(overlayBlendModeName(MaterialBlendMode::Screen)) ==
+                  "screen",
+          "overlay blend mode JSON keys are stable lowercase names");
+    check(overlayBlendModeFromName("Color Burn") ==
+              MaterialBlendMode::ColorBurn &&
+              overlayBlendModeFromName("SCREEN") ==
+                  MaterialBlendMode::Screen &&
+              overlayBlendModeFromName("color-dodge") ==
+                  MaterialBlendMode::ColorDodge &&
+              overlayBlendModeFromName("not-a-mode") ==
+                  MaterialBlendMode::Normal,
+          "overlay blend mode names parse case/space/hyphen tolerantly");
 }
 
 void testBrandingVideoComposite() {
@@ -186,6 +208,143 @@ void testBrandingVideoComposite() {
 #endif
 }
 
+void testBlendModeMath() {
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load("assets/branding/logo.png", &width,
+                                      &height, &channels, 4);
+    if (!pixels) {
+        pixels = stbi_load("../assets/branding/logo.png", &width, &height,
+                           &channels, 4);
+    }
+    check(pixels != nullptr, "logo PNG decodes for blend mode math");
+    if (!pixels) return;
+    check(width == 512 && height == 512, "logo PNG is 512x512");
+    if (width != 512 || height != 512) {
+        stbi_image_free(pixels);
+        return;
+    }
+    int opaqueX = -1, opaqueY = -1;
+    int clearX = -1, clearY = -1;
+    for (int y = 0; y < height && (opaqueX < 0 || clearX < 0); ++y) {
+        for (int x = 0; x < width; ++x) {
+            const uint8_t alpha =
+                pixels[(static_cast<size_t>(y) * width + x) * 4 + 3];
+            if (alpha == 255 && opaqueX < 0) {
+                opaqueX = x;
+                opaqueY = y;
+            }
+            if (alpha == 0 && clearX < 0) {
+                clearX = x;
+                clearY = y;
+            }
+            if (opaqueX >= 0 && clearX >= 0) break;
+        }
+    }
+    check(opaqueX >= 0 && clearX >= 0,
+          "logo provides opaque and transparent test pixels");
+
+    const uint32_t blendW = 512, blendH = 512;
+    auto solidFrame = [&]() {
+        std::vector<uint8_t> frame(static_cast<size_t>(blendW) * blendH * 4);
+        for (size_t i = 0; i < frame.size(); i += 4) {
+            frame[i + 0] = 30u;
+            frame[i + 1] = 60u;
+            frame[i + 2] = 90u;
+            frame[i + 3] = 255u;
+        }
+        return frame;
+    };
+    auto imageLayer = [&](MaterialBlendMode mode, float opacity = 1.0f) {
+        OverlayLayer layer;
+        layer.id = "logo-blend";
+        layer.name = "Logo Blend";
+        layer.type = OverlayLayerType::Image;
+        layer.imagePath = "assets/branding/logo.png";
+        layer.x = 0.0f;
+        layer.y = 0.0f;
+        layer.width = static_cast<float>(blendW);
+        layer.height = static_cast<float>(blendH);
+        layer.opacity = opacity;
+        layer.blendMode = mode;
+        return layer;
+    };
+    auto framePixel = [&](const std::vector<uint8_t>& frame, int x, int y) {
+        const size_t offset =
+            (static_cast<size_t>(y) * blendW + static_cast<size_t>(x)) * 4;
+        return &frame[offset];
+    };
+
+    std::string err;
+    OverlayCompositor normalComp({imageLayer(MaterialBlendMode::Normal)});
+    OverlayCompositor screenComp({imageLayer(MaterialBlendMode::Screen)});
+    OverlayCompositor multiplyComp({imageLayer(MaterialBlendMode::Multiply)});
+    OverlayCompositor screenHalfComp(
+        {imageLayer(MaterialBlendMode::Screen, 0.5f)});
+    check(normalComp.prepare(&err) && screenComp.prepare(&err) &&
+              multiplyComp.prepare(&err) && screenHalfComp.prepare(&err),
+          "blend-mode overlay compositors prepare");
+
+    auto normalFrame = solidFrame();
+    auto screenFrame = solidFrame();
+    auto multiplyFrame = solidFrame();
+    auto screenHalfFrame = solidFrame();
+    check(normalComp.composite(normalFrame, blendW, blendH, &err) &&
+              screenComp.composite(screenFrame, blendW, blendH, &err) &&
+              multiplyComp.composite(multiplyFrame, blendW, blendH, &err) &&
+              screenHalfComp.composite(screenHalfFrame, blendW, blendH, &err),
+          "blend-mode overlays composite");
+
+    if (opaqueX >= 0 && opaqueY >= 0) {
+        const size_t srcOffset =
+            (static_cast<size_t>(opaqueY) * width + opaqueX) * 4;
+        const uint8_t* normalPixel =
+            framePixel(normalFrame, opaqueX, opaqueY);
+        const uint8_t* screenPixel =
+            framePixel(screenFrame, opaqueX, opaqueY);
+        const uint8_t* multiplyPixel =
+            framePixel(multiplyFrame, opaqueX, opaqueY);
+        const uint8_t* screenHalfPixel =
+            framePixel(screenHalfFrame, opaqueX, opaqueY);
+        bool normalExact = true;
+        bool screenExact = true;
+        bool multiplyExact = true;
+        bool screenHalfExact = true;
+        for (int c = 0; c < 3; ++c) {
+            const float src = pixels[srcOffset + c] / 255.0f;
+            const float dst = static_cast<float>(30 + 30 * c) / 255.0f;
+            const float screenBlend =
+                1.0f - (1.0f - dst) * (1.0f - src);
+            const float multiplyBlend = dst * src;
+            const int expectedScreen = static_cast<int>(
+                std::clamp(std::lround(screenBlend * 255.0f), 0l, 255l));
+            const int expectedMultiply = static_cast<int>(
+                std::clamp(std::lround(multiplyBlend * 255.0f), 0l, 255l));
+            const float halfBlend = dst * 0.5f + screenBlend * 0.5f;
+            const int expectedHalf = static_cast<int>(
+                std::clamp(std::lround(halfBlend * 255.0f), 0l, 255l));
+            if (normalPixel[c] != pixels[srcOffset + c]) normalExact = false;
+            if (screenPixel[c] != expectedScreen) screenExact = false;
+            if (multiplyPixel[c] != expectedMultiply) multiplyExact = false;
+            if (screenHalfPixel[c] != expectedHalf) screenHalfExact = false;
+        }
+        check(normalExact, "Normal blend preserves exact source-over result");
+        check(screenExact,
+              "Screen blend equals round((1-(1-dst)*(1-src))*255)");
+        check(multiplyExact, "Multiply blend equals round(dst*src*255)");
+        check(screenHalfExact,
+              "Screen blend honors layer opacity over the base frame");
+        check(normalPixel[3] == 255u && screenPixel[3] == 255u &&
+                  multiplyPixel[3] == 255u && screenHalfPixel[3] == 255u,
+              "blended destination alpha remains 255");
+    }
+    if (clearX >= 0 && clearY >= 0) {
+        const uint8_t* p = framePixel(screenFrame, clearX, clearY);
+        check(p[0] == 30u && p[1] == 60u && p[2] == 90u && p[3] == 255u,
+              "transparent Screen pixels leave the base frame unchanged");
+    }
+    stbi_image_free(pixels);
+}
+
 void testImagesTextAndOrdering() {
     // Direct image decoding/compositing still works alongside the video path.
     OverlayLayer background;
@@ -270,6 +429,7 @@ void testImagesTextAndOrdering() {
 int main() {
     testBrandingDefaults();
     testBrandingVideoComposite();
+    testBlendModeMath();
     testImagesTextAndOrdering();
     std::printf("animation overlay test: %d checks, %d failure(s)\n",
                 gChecks, gFailures);

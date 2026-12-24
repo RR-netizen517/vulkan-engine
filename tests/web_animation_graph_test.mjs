@@ -165,6 +165,7 @@ test('default overlay layers match the engine video banner branding', () => {
   const banner = layers[0];
   assert.equal(banner.id, 'branding-banner');
   assert.equal(banner.type, 'video');
+  assert.equal(banner.blendMode, 'screen');
   assert.equal(banner.videoPath, 'assets/branding/developed-by-banner.webm');
   assert.equal(banner.videoLoop, true);
   assert.equal(banner.videoStartSeconds, 0);
@@ -468,9 +469,17 @@ test('buildTimeline exposes sequences, tracks, keyframes, commands, brush/env/ca
 
 test('project serialization round-trip preserves all layers and unknown fields', () => {
   const project = makeFixtureProject();
+  project.sequences[0].overlayLayers[0].blendMode = 'multiply';
+  project.sequences[0].overlayLayers.push({
+    ...cloneJson(project.sequences[0].overlayLayers[0]),
+    id: 'caption', type: 'text', blendMode: 'color-dodge', text: 'Hi',
+  });
   const text = serializeProject(project);
   const parsed = parseProject(text);
   assert.deepEqual(parsed, project);
+  assert.equal(parsed.sequences[0].overlayLayers[0].blendMode, 'multiply');
+  assert.equal(parsed.sequences[0].overlayLayers[1].blendMode, 'color-dodge');
+  assert.equal(parsed.sequences[1].overlayLayers[0].blendMode, 'screen');
   assert.deepEqual(parsed.unknownTopLevel, { nested: { preserved: true } });
   assert.deepEqual(parsed.sceneRecipe.customRecipeBlock, { preserved: true });
   assert.equal(parsed.sequences[0].customSequenceField, 'preserve-me');
@@ -486,6 +495,8 @@ test('project serialization round-trip preserves all layers and unknown fields',
   assert.equal(parsed2.audioTracks[0].clips[0].path, 'assets/audio/test.wav');
   assert.equal(parsed2.sceneRecipe.assets.length, 0);
   assert.equal(parsed2.simulation.weather.preset, 'Summer');
+  assert.equal(parsed2.sequences[0].overlayLayers[0].blendMode, 'multiply');
+  assert.equal(parsed2.sequences[0].overlayLayers[1].blendMode, 'color-dodge');
 });
 
 test('edit history undo/redo restores project sections and layout independently', () => {

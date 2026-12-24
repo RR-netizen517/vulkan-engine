@@ -305,11 +305,66 @@ int main() {
                       banner.getString("videoPath") ==
                           "assets/branding/developed-by-banner.webm" &&
                       !banner.getBool("chromaKey", true) &&
+                      banner.getString("blendMode") == "screen" &&
                       banner.getNumber("height", 0.0) == 480.0,
-                      "real brick project migrates to the 480 px transparent banner");
+                      "real brick project migrates to the 480 px transparent Screen banner");
             }
             check(rp && rp->getNumber("duration", 0.0) == 12.0,
                   "real brick project has a 12 s timeline");
+        }
+        // Raw project load migration injects blendMode=screen for legacy
+        // branding-banner video layers while preserving unknown fields and
+        // leaving other overlay layers untouched.
+        {
+            const fs::path legacyOverlayPath =
+                logDir / "legacy_overlay_blend.vkanim";
+            agentjson::Value legacy =
+                parseJson(built.serialize(), "legacy overlay fixture");
+            legacy["editorLegacyUnknown"] = agentjson::Value("keep");
+            agentjson::Value& seqs = legacy["sequences"];
+            if (seqs.isArray() && !seqs.items().empty()) {
+                agentjson::Value& layers = seqs.items()[0]["overlayLayers"];
+                if (layers.isArray() && !layers.items().empty()) {
+                    layers.items()[0].fields().erase("blendMode");
+                    layers.items()[0]["layerUnknown"] = agentjson::Value(true);
+                }
+                agentjson::Value textLayer = parseJson(
+                    "{\"id\":\"caption\",\"type\":\"text\",\"enabled\":true,"
+                    "\"opacity\":1,\"x\":0,\"y\":0,\"width\":0,\"height\":0,"
+                    "\"text\":\"hi\",\"fontPath\":\"fonts/f.ttf\","
+                    "\"fontSize\":32,\"lineHeight\":32,"
+                    "\"color\":[1,1,1,1],\"shadow\":false}",
+                    "legacy text fixture");
+                layers.items().push_back(textLayer);
+            }
+            check(writeFile(legacyOverlayPath, agentjson::dump(legacy)),
+                  "legacy overlay fixture written");
+            const agentjson::Value lr = parseJson(api.handleText(
+                "{\"cmd\":\"animation.project.load\",\"path\":\"" +
+                legacyOverlayPath.generic_string() + "\"}"),
+                "legacy overlay load");
+            check(lr.getBool("ok", false),
+                  "legacy overlay project loads through API");
+            const auto* lp = lr.find("project");
+            check(lp && lp->getString("editorLegacyUnknown") == "keep",
+                  "raw project load preserves unknown top-level fields");
+            const auto* lseqs = lp ? lp->find("sequences") : nullptr;
+            const auto* lseq =
+                lseqs && lseqs->isArray() && !lseqs->items().empty()
+                    ? &lseqs->items().front() : nullptr;
+            const auto* llayers = lseq ? lseq->find("overlayLayers") : nullptr;
+            if (llayers && llayers->isArray() &&
+                llayers->items().size() == 2) {
+                const auto& banner = llayers->items()[0];
+                const auto& text = llayers->items()[1];
+                check(banner.getString("blendMode") == "screen" &&
+                      banner.getBool("layerUnknown", false),
+                      "raw load injects legacy branding-banner blendMode screen and preserves unknown layer fields");
+                check(text.find("blendMode") == nullptr,
+                      "raw load leaves non-branding legacy layers untouched");
+            } else {
+                check(false, "legacy raw overlay layers present");
+            }
         }
         const std::string listResp = api.handleText("{\"cmd\":\"animation.projects.list\"}");
         const agentjson::Value lv = parseJson(listResp, "projects.list");

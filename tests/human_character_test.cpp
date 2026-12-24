@@ -700,10 +700,11 @@ static void testWalkingProject() {
               seq.overlayLayers[0].id == "branding-banner" &&
               seq.overlayLayers[0].type == OverlayLayerType::Video &&
               !seq.overlayLayers[0].chromaKey &&
+              seq.overlayLayers[0].blendMode == MaterialBlendMode::Screen &&
               seq.overlayLayers[0].height == 480.0f &&
               seq.overlayLayers[0].videoPath ==
                   "assets/branding/developed-by-banner.webm",
-          "walking project keeps the default transparent VP9-alpha banner overlay");
+          "walking project keeps the default transparent VP9-alpha Screen banner overlay");
     check(seq.tracks.size() == 150,
           "walking project has 150 tracks (full skeleton + anatomy channels + camera/env)");
 
@@ -1037,8 +1038,10 @@ static void testWalkingProject() {
                       "human_walk_in_place_4s_banner.mp4",
               "in-place project uses the in-place banner MP4 path");
         check(inPlaceSeq.overlayLayers.size() == 1 &&
-                  inPlaceSeq.overlayLayers[0].id == "branding-banner",
-              "in-place project keeps branding banner overlay");
+                  inPlaceSeq.overlayLayers[0].id == "branding-banner" &&
+                  inPlaceSeq.overlayLayers[0].blendMode ==
+                      MaterialBlendMode::Screen,
+              "in-place project keeps branding banner overlay with Screen blend");
         AnimationValue start, end;
         check(inPlaceSeq.evaluateTrack("Character.Root.Position", 0.0, start) &&
                   inPlaceSeq.evaluateTrack("Character.Root.Position", 4.0, end),
