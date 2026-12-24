@@ -11,9 +11,12 @@
 // Decodes image layers once with stb_image, rasterizes editable text layers
 // once with stb_truetype, and opens Video layers through the optional FFmpeg
 // reader (sequential RGBA frames at the sequence-local timeline time). Enabled
-// layers are alpha-blended over the final sRGB RGBA8 frame in bottom-to-top
-// order with per-layer opacity; Image/Video layers may apply a dominant-channel
-// chroma key (green screen removal + spill suppression) before blending.
+// layers are blended over the final sRGB RGBA8 frame in bottom-to-top order
+// with per-layer opacity and per-layer MaterialBlendMode (Normal = source-over,
+// Screen = 1 - (1 - dst) * (1 - src); all 19 modes mirror
+// shaders/includes/BlendModes.glsl); Image/Video layers may apply a
+// dominant-channel chroma key (green screen removal + spill suppression)
+// before blending.
 class OverlayCompositor {
 public:
     explicit OverlayCompositor(std::vector<OverlayLayer> layers);

@@ -249,6 +249,173 @@ void blendSrcOver(std::vector<uint8_t>& dst, size_t offset, float r, float g, fl
     dst[offset + 3] = 255u;
 }
 
+// CPU mirror of shaders/includes/BlendModes.glsl: all colors are
+// non-premultiplied sRGB in [0,1] and every helper returns [0,1]. Per-pixel
+// alpha/source-over compositing is applied by blendLayerPixel().
+constexpr float kBlendEpsilon = 1.0e-5f;
+
+float blendLum(const glm::vec3& c) {
+    return c.x * 0.3f + c.y * 0.59f + c.z * 0.11f;
+}
+
+glm::vec3 clipBlendColor(glm::vec3 c) {
+    const float l = blendLum(c);
+    const float n = std::min(std::min(c.x, c.y), c.z);
+    const float x = std::max(std::max(c.x, c.y), c.z);
+    if (n < 0.0f)
+        c = l + (c - l) * (l / std::max(l - n, kBlendEpsilon));
+    if (x > 1.0f)
+        c = l + (c - l) * ((1.0f - l) / std::max(x - l, kBlendEpsilon));
+    return glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f));
+}
+
+glm::vec3 setBlendLum(const glm::vec3& c, float l) {
+    const float d = l - blendLum(c);
+    return clipBlendColor(c + glm::vec3(d));
+}
+
+float blendSat(const glm::vec3& c) {
+    return std::max(std::max(c.x, c.y), c.z) -
+           std::min(std::min(c.x, c.y), c.z);
+}
+
+glm::vec3 setBlendSat(const glm::vec3& c, float s) {
+    const float cMin = std::min(std::min(c.x, c.y), c.z);
+    float cMid = c.x + c.y + c.z - cMin -
+                 std::max(std::max(c.x, c.y), c.z);
+    float cMax = std::max(std::max(c.x, c.y), c.z);
+    const float range = cMax - cMin;
+    if (range > kBlendEpsilon) {
+        cMid = (cMid - cMin) * s / range;
+        cMax = s;
+    } else {
+        cMid = 0.0f;
+        cMax = 0.0f;
+    }
+    glm::vec3 result(0.0f);
+    if (c.x >= c.y && c.x >= c.z) {
+        result.x = cMax;
+        if (c.y >= c.z) {
+            result.y = cMid;
+            result.z = 0.0f;
+        } else {
+            result.y = 0.0f;
+            result.z = cMid;
+        }
+    } else if (c.y >= c.x && c.y >= c.z) {
+        result.y = cMax;
+        if (c.x >= c.z) {
+            result.x = cMid;
+            result.z = 0.0f;
+        } else {
+            result.x = 0.0f;
+            result.z = cMid;
+        }
+    } else {
+        result.z = cMax;
+        if (c.x >= c.y) {
+            result.x = cMid;
+            result.y = 0.0f;
+        } else {
+            result.x = 0.0f;
+            result.y = cMid;
+        }
+    }
+    return glm::clamp(result, glm::vec3(0.0f), glm::vec3(1.0f));
+}
+
+glm::vec3 blendModeColor(MaterialBlendMode mode, const glm::vec3& base,
+                         const glm::vec3& blend) {
+    const auto perChannel = [&](auto&& fn) {
+        return glm::vec3(fn(base.x, blend.x), fn(base.y, blend.y),
+                         fn(base.z, blend.z));
+    };
+    switch (mode) {
+        case MaterialBlendMode::Normal:
+            return glm::clamp(blend, glm::vec3(0.0f), glm::vec3(1.0f));
+        case MaterialBlendMode::Darken:
+            return glm::min(base, blend);
+        case MaterialBlendMode::Multiply:
+            return base * blend;
+        case MaterialBlendMode::ColorBurn:
+            return perChannel([](float b, float s) {
+                const float result =
+                    1.0f - std::min(1.0f, (1.0f - b) /
+                                             std::max(s, kBlendEpsilon));
+                return std::clamp(s <= 0.0f ? 0.0f : result, 0.0f, 1.0f);
+            });
+        case MaterialBlendMode::LinearBurn:
+            return glm::clamp(base + blend - glm::vec3(1.0f),
+                              glm::vec3(0.0f), glm::vec3(1.0f));
+        case MaterialBlendMode::DarkerColor:
+            return blendLum(blend) >= blendLum(base) ? base : blend;
+        case MaterialBlendMode::Lighten:
+            return glm::max(base, blend);
+        case MaterialBlendMode::Screen:
+            return glm::vec3(1.0f) - (glm::vec3(1.0f) - base) *
+                                         (glm::vec3(1.0f) - blend);
+        case MaterialBlendMode::ColorDodge:
+            return perChannel([](float b, float s) {
+                const float result =
+                    std::min(1.0f, b / std::max(1.0f - s, kBlendEpsilon));
+                return std::clamp(s >= 1.0f ? 1.0f : result, 0.0f, 1.0f);
+            });
+        case MaterialBlendMode::LighterColor:
+            return blendLum(blend) >= blendLum(base) ? blend : base;
+        case MaterialBlendMode::Overlay:
+            return perChannel([](float b, float s) {
+                return b <= 0.5f ? 2.0f * b * s
+                                 : 1.0f - 2.0f * (1.0f - b) * (1.0f - s);
+            });
+        case MaterialBlendMode::Difference:
+            return glm::abs(base - blend);
+        case MaterialBlendMode::Exclusion:
+            return base + blend - glm::vec3(2.0f) * base * blend;
+        case MaterialBlendMode::Subtract:
+            return glm::max(base - blend, glm::vec3(0.0f));
+        case MaterialBlendMode::Divide:
+            return perChannel([](float b, float s) {
+                return std::clamp(b / std::max(s, kBlendEpsilon), 0.0f, 1.0f);
+            });
+        case MaterialBlendMode::Hue:
+            return setBlendLum(setBlendSat(blend, blendSat(base)),
+                               blendLum(base));
+        case MaterialBlendMode::Saturation:
+            return setBlendLum(setBlendSat(base, blendSat(blend)),
+                               blendLum(base));
+        case MaterialBlendMode::Color:
+            return setBlendLum(blend, blendLum(base));
+        case MaterialBlendMode::Luminosity:
+            return setBlendLum(base, blendLum(blend));
+        default:
+            return glm::clamp(blend, glm::vec3(0.0f), glm::vec3(1.0f));
+    }
+}
+
+void blendLayerPixel(std::vector<uint8_t>& dst, size_t offset, float r, float g,
+                     float b, float alpha, MaterialBlendMode mode) {
+    // Keep Normal bit-for-bit identical to the historical source-over path.
+    if (mode == MaterialBlendMode::Normal) {
+        blendSrcOver(dst, offset, r, g, b, alpha);
+        return;
+    }
+    const float a = std::clamp(alpha, 0.0f, 1.0f);
+    if (a <= 0.0f) return;
+    const float inv = 1.0f - a;
+    const glm::vec3 src =
+        glm::clamp(glm::vec3(r, g, b), glm::vec3(0.0f), glm::vec3(1.0f));
+    const glm::vec3 base(dst[offset + 0] / 255.0f, dst[offset + 1] / 255.0f,
+                         dst[offset + 2] / 255.0f);
+    const glm::vec3 out = base * inv + blendModeColor(mode, base, src) * a;
+    dst[offset + 0] = static_cast<uint8_t>(std::clamp(
+        std::lround(out.x * 255.0f), 0l, 255l));
+    dst[offset + 1] = static_cast<uint8_t>(std::clamp(
+        std::lround(out.y * 255.0f), 0l, 255l));
+    dst[offset + 2] = static_cast<uint8_t>(std::clamp(
+        std::lround(out.z * 255.0f), 0l, 255l));
+    dst[offset + 3] = 255u;
+}
+
 float smoothstep(float edge0, float edge1, float x) {
     const float t = std::clamp((x - edge0) / std::max(edge1 - edge0, 1.0e-5f),
                                0.0f, 1.0f);
@@ -359,10 +526,11 @@ void compositeBitmap(std::vector<uint8_t>& frame, uint32_t frameWidth,
             if (layer.chromaKey) matte = applyChromaKey(layer, rgb);
             const float alpha = channels[3] * matte * opacity;
             if (alpha <= 1.0e-4f) continue;
-            // Source-over in display sRGB space, consistent with the readback
-            // bytes and the PNG/MP4 color pipeline.
+            // Blend in display sRGB space, consistent with the readback bytes
+            // and the PNG/MP4 color pipeline; Normal stays source-over.
             const size_t offset = (static_cast<size_t>(py) * frameWidth + px) * 4;
-            blendSrcOver(frame, offset, rgb[0], rgb[1], rgb[2], alpha);
+            blendLayerPixel(frame, offset, rgb[0], rgb[1], rgb[2], alpha,
+                            layer.blendMode);
         }
     }
 }
@@ -391,7 +559,7 @@ void compositeText(std::vector<uint8_t>& frame, uint32_t frameWidth,
                 const float alpha = (coverage / 255.0f) * alphaScale;
                 if (alpha <= 1.0e-4f) continue;
                 const size_t offset = (static_cast<size_t>(py) * frameWidth + px) * 4;
-                blendSrcOver(frame, offset, r, g, b, alpha);
+                blendLayerPixel(frame, offset, r, g, b, alpha, layer.blendMode);
             }
         }
     };
