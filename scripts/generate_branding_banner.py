@@ -6,51 +6,45 @@ transparent alpha background (VP9 alpha WebM by default; legacy green-screen
 MP4 optional via an .mp4 --output path). Bottom-left holds the engine branding
 as an actual 3D scene:
 
-* **3D octree + SDF logo** - a smooth-union wobbly SDF blob (breathing
-  ellipsoid plus heavily smooth-blended lobes, inspired by the original logo)
-  is sphere-traced as blue frosted glass with blurred internal glow, Fresnel
-  sky/light reflections and broad soft specular highlights, carrying a
-  surface-following 3D plasma Voronoi texture (F2-F1 cell borders + cell tones
-  with plasma domain warp), plasma pulsed wavefront/ring lines generated from
-  the camera view direction, and SDF-like ripple rings cycling outward from the
-  shape across the octree cluster. An extra-soft, wide tunnel aligned with the
-  active laser ray is smoothly carved out of the blob and heals over the loop
-  (amber-heated emissive smooth tunnel walls, raised cosine carve progress).
-  Around it an adaptive octree is rebuilt every frame from the carved SDF
-  corner signs: cells that touch the zero level set subdivide, corner nodes
-  deform along the SDF gradient, interior-solid cells are skipped, and nodes
-  along the laser tunnel shrink/retract or disappear as the ray removes
-  material. Cube edges crossed by the wordmark Perlin plasma are warmed by a
-  shared plasma-light field, and cube vertices near the plasma light up with
-  warm halo + white-hot node glints (`text_plasma_field`,
+* **3D octree + SDF logo** - a more blobby, smoother smooth-union SDF blob
+  (breathing ellipsoid merged with enlarged, wide-k smooth-blended lobes,
+  inspired by the original logo) is sphere-traced as blue frosted glass with
+  blurred internal glow, Fresnel sky/light reflections, broad soft specular
+  highlights, a surface-following 3D plasma Voronoi texture and
+  camera-view-generated plasma pulse lines, plus SDF-like ripple rings cycling
+  outward from the shape across the octree cluster. An extra-soft, wide tunnel
+  aligned with the active carve axis is removed from the blob and healed over
+  the loop with a wide smooth-subtraction blend plus smooth solid-to-carved
+  morph so both the rim and temporal opening/healing are gradual, with cool
+  plasma-lit tunnel walls. Around it an adaptive octree is rebuilt every frame
+  from the carved SDF corner signs: surface cells subdivide, corner nodes deform
+  along the SDF gradient, interior-solid cells are skipped, and nodes along the
+  tunnel shrink/retract or disappear. Cube edges crossed by the wordmark Perlin
+  plasma are lit cyan/ice by a shared plasma-light field, and cube vertices near
+  the plasma get haloed white-hot cyan node glints (`text_plasma_field`,
   `octree_plasma_light_field`).
-* **Real smoothed 3D SDF wordmark with procedural volumetric material and
-  octree cubes** - "developed by" and "hdlopesrocha" use the smooth rounded
-  Russo One font (no drop shadow, no dark keyline, no stacked slices). Each
-  frame warps the exact 2D glyph SDF (Felzenszwalb EDT) with a column wave and
-  travelling metaball bulges, converts it into a rounded-extrusion 3D SDF and
-  sphere-traces it with real 3D normals and lighting. The material is
-  procedural and volumetric: flowing 3D fBm strata/cell bands, cyan/teal
-  gradient, key/specular/Fresnel lighting and raymarched volumetric lightning
-  filaments integrated through the glyph depth with a soft glow bloom.
-  Adaptive transparent wireframe cube lattices rebuilt from the warped text SDF
-  deform along its gradient and surround/overlay the glyphs with the logo's
-  octree cube style (unfilled interiors keep alpha output clean on light
-  footage).
-* **Plasma animation** - a Perlin-wave plasma field is emitted from behind
-  the "hdlopesrocha" wordmark glyphs and funnels into the SDF-centre focus at
-  the centre of the laser-removed matter; there are no discrete ray beams,
-  sparks or orb. Multi-octave Perlin domain warps shape coherent spiral plasma
-  sheets whose phases travel inward from the text to the removed-tunnel centre,
-  blending cyan/ice/violet plasma into amber/white convergence glow. The
-  wordmark is composited on top so the plasma emerges from behind the letters.
-  A deterministic per-wave arrival pulse (`focus_pulse`) gently modulates the
-  subtle emissive lens flare at the focus (inner core, warm bloom, anamorphic
-  streaks, star needles, chromatic halo rings and lens ghosts along the optic
-  axis) while the tunnel walls glow emissive. Where the plasma crosses the
-  adaptive octree it illuminates its cubes and nodes. Around the surface hole
-  the carved rim keeps its pulsing flare, radial energy spikes and orbiting
-  plasma embers.
+* **Real smoothed 3D SDF wordmark with procedural volumetric material** -
+  "developed by" and "hdlopesrocha" use the smooth rounded Russo One font (no
+  drop shadow, no dark keyline, no stacked slices, no cube lattice overlays and
+  no SDF contour lines around the text). Each frame warps the exact 2D glyph SDF
+  (Felzenszwalb EDT) with a column wave and travelling metaball bulges, converts
+  it into a rounded-extrusion 3D SDF and sphere-traces it with real 3D normals
+  and lighting. The material is procedural and volumetric: flowing 3D fBm
+  strata/cell bands, cyan/teal gradient, key/specular/Fresnel lighting and
+  raymarched volumetric lightning filaments integrated through the glyph depth
+  with a soft glow bloom; patch borders feather smoothly to transparent alpha.
+* **Plasma animation** - a Perlin-wave plasma field originates strictly from
+  behind the "hdlopesrocha" wordmark glyphs and funnels into the centre of the
+  laser-removed matter; it never emits from "developed by" or elsewhere. Multi-
+  octave Perlin domain warps shape coherent spiral plasma sheets whose phases
+  travel inward from the text to the removed-tunnel centre in a cool
+  cyan/ice/violet palette with bright crests. There are no discrete ray beams,
+  sparks, orb, focal lens flare, central hotspot, radial spikes or embers; the
+  wave sheets themselves converge into the removed-matter centre. The wordmark
+  is composited on top so the plasma emerges from behind the letters, and where
+  the plasma crosses the adaptive octree it illuminates its cubes and nodes.
+  Around the removed-matter tunnel the soft smooth-carved rim heals gradually
+  over the loop.
 
 Animation Studio's Video overlay layer composites this clip over final frames
 using its straight alpha channel, so no green-screen mask is needed.
@@ -722,7 +716,7 @@ def draw_octree(cubes, ph, supersample=2, light_field=None):
     """Render the adaptive octree wireframe with key-friendly opaque-ish inks.
 
     ``light_field`` is the per-pixel wordmark plasma illumination field: cube
-    vertices crossed by active plasma get warm glowing node glints.
+    vertices crossed by active plasma get cool cyan/white node glints.
     """
     s = supersample
     img = Image.new("RGBA", (LOGO_W * s, LOGO_H * s), (0, 0, 0, 0))
@@ -1278,14 +1272,11 @@ TEXT_BIG = dict(
     round_radius=5.5,
     ray_skew_x=-0.32,
     ray_skew_y=0.22,
-    ring_wl=13.5,
-    ring_cycles=4.0,
-    ring_alpha=0.88,
-    ring_falloff=44.0,
-    glow_near=11.0,
-    glow_far=30.0,
-    glow_a1=0.66,
-    glow_a2=0.30,
+    border_feather=32.0,
+    glow_near=10.0,
+    glow_far=24.0,
+    glow_a1=0.62,
+    glow_a2=0.22,
     top_color=np.array([0.38, 0.98, 1.00], dtype=np.float32),
     bottom_color=np.array([0.04, 0.58, 0.74], dtype=np.float32),
     side_back=np.array([0.012, 0.10, 0.20], dtype=np.float32),
@@ -1294,9 +1285,6 @@ TEXT_BIG = dict(
     sheen_strength=0.36,
     body_gain=1.04,
     inner_glow=0.04,
-    cube_cell=56,
-    cube_max_depth=2,
-    cube_front_alpha=0.34,
 )
 
 TEXT_SMALL = dict(
@@ -1318,14 +1306,11 @@ TEXT_SMALL = dict(
     round_radius=3.6,
     ray_skew_x=-0.32,
     ray_skew_y=0.22,
-    ring_wl=9.0,
-    ring_cycles=4.0,
-    ring_alpha=0.72,
-    ring_falloff=23.0,
-    glow_near=8.0,
-    glow_far=21.0,
-    glow_a1=0.56,
-    glow_a2=0.24,
+    border_feather=16.0,
+    glow_near=7.0,
+    glow_far=16.0,
+    glow_a1=0.54,
+    glow_a2=0.18,
     top_color=np.array([1.00, 1.00, 1.00], dtype=np.float32),
     bottom_color=np.array([0.70, 0.97, 1.00], dtype=np.float32),
     side_back=np.array([0.015, 0.12, 0.22], dtype=np.float32),
@@ -1334,9 +1319,6 @@ TEXT_SMALL = dict(
     sheen_strength=0.24,
     body_gain=1.36,
     inner_glow=0.22,
-    cube_cell=48,
-    cube_max_depth=1,
-    cube_front_alpha=0.10,
 )
 
 
@@ -1345,125 +1327,8 @@ def raster_text_sdf_from_config(cfg):
     return raster_text_sdf(cfg["text"], font, cfg["stroke"], cfg["box"], cfg["visual_x"], cfg["visual_y"])
 
 
-def build_text_cubes(sdf: np.ndarray, cell: int, max_depth: int):
-    """Adaptive quadtree-derived cube cells that track the warped text SDF."""
-    h, w = sdf.shape
-    nx = max(1, w // cell)
-    ny = max(1, h // cell)
-    cubes = []
-
-    def sample(px: float, py: float) -> float:
-        ix = int(min(max(px, 0.0), w - 1.001))
-        iy = int(min(max(py, 0.0), h - 1.001))
-        return float(sdf[iy, ix])
-
-    def visit(x0: int, y0: int, size: int, depth: int):
-        cx = x0 + size * 0.5
-        cy = y0 + size * 0.5
-        vals = [
-            sample(cx, cy),
-            sample(x0 + 3, y0 + 3),
-            sample(x0 + size - 4, y0 + 3),
-            sample(x0 + 3, y0 + size - 4),
-            sample(x0 + size - 4, y0 + size - 4),
-        ]
-        mn, mx, cval = min(vals), max(vals), vals[0]
-        boundary = mn < 2.2 and mx > -2.2
-        if boundary and depth < max_depth:
-            half = size // 2
-            visit(x0, y0, half, depth + 1)
-            visit(x0 + half, y0, half, depth + 1)
-            visit(x0, y0 + half, half, depth + 1)
-            visit(x0 + half, y0 + half, half, depth + 1)
-            return
-        if cval < -3.0:
-            return  # solid interior: no stored octree node
-        if (not boundary) and cval > size * 0.92 + 3.0:
-            return  # too far from the glyph SDF to draw a cube
-        cubes.append((float(cx), float(cy), float(size), depth, boundary, cval))
-
-    for j in range(ny):
-        for i in range(nx):
-            visit(i * cell, j * cell, cell, 0)
-    return cubes
-
-
-def render_text_cubes(cfg, sdf: np.ndarray, ph: float):
-    """Draw adaptive octree cubes around/over the 3D text glyphs.
-
-    Returns (back_layer, front_layer) as local RGBA float patches. Back cubes
-    (wireframe + translucent faces) sit behind the extruded letters; small
-    boundary wireframe cubes are overlaid over the front face so the glyphs
-    carry the same octree effect as the SDF blob logo.
-    """
-    h, w = sdf.shape
-    cubes = build_text_cubes(sdf, int(cfg["cube_cell"]), int(cfg["cube_max_depth"]))
-    gy, gx = np.gradient(sdf)
-    ss = 2
-
-    def draw_layer(front_only: bool):
-        img = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img, "RGBA")
-        ordered = sorted(cubes, key=lambda c: (-c[3], -c[2], c[1], c[0]))
-        if not front_only:
-            ordered = [c for c in ordered if c[4]] + [c for c in ordered if not c[4]]
-        for cx, cy, size, depth, boundary, cval in ordered:
-            if front_only:
-                if not boundary or depth < int(cfg["cube_max_depth"]):
-                    continue
-            half = size * 0.43
-            front = [(cx - half, cy - half), (cx + half, cy - half), (cx + half, cy + half), (cx - half, cy + half)]
-            deformed = []
-            for x, y in front:
-                ix = int(min(max(x, 0.0), w - 1))
-                iy = int(min(max(y, 0.0), h - 1))
-                v = float(sdf[iy, ix])
-                gxv = float(gx[iy, ix])
-                gyv = float(gy[iy, ix])
-                norm = max(math.hypot(gxv, gyv), 1.0e-4)
-                amt = float(np.clip(v, -0.22 * size, 0.22 * size)) * 0.34
-                amt *= 1.0 + 0.25 * math.sin(ph * 2.0 + v * 3.0)
-                deformed.append((x - gxv / norm * amt, y - gyv / norm * amt))
-            offx = size * 0.42
-            offy = -size * 0.34
-            back = [(x + offx, y + offy) for x, y in deformed]
-            f = [(x * ss, y * ss) for x, y in deformed]
-            b = [(x * ss, y * ss) for x, y in back]
-            if front_only:
-                alpha = int(255 * float(cfg["cube_front_alpha"]))
-                for a, c in [(0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 5), (2, 6), (3, 7)]:
-                    p0 = f[a] if a < 4 else b[a - 4]
-                    p1 = f[c] if c < 4 else b[c - 4]
-                    draw.line([p0, p1], fill=(120, 238, 255, alpha), width=1)
-                continue
-            # Low face coverage: transparent overlays composite these patches
-            # directly, so heavy tile fills would read as rectangular blocks on
-            # light footage (the old green key hid them). Keep faces subtle and
-            # let the wireframe/glyph edges carry the octree look.
-            if boundary:
-                face_fill = (14, 72, 150, 16)
-                edge = (105, 236, 255, 232)
-                width = 2
-            else:
-                face_fill = (12, 52, 128, 20)
-                edge = (54, 154, 232, 190)
-                width = 2 if depth <= 1 else 1
-            # Transparent output: leave cube interiors unfilled so the shared
-            # cube-grid faces cannot tint light footage as rectangular blocks;
-            # wireframes, glyphs and soft glow carry the octree look.
-            for a, c in [(0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 5), (2, 6), (3, 7)]:
-                p0 = f[a] if a < 4 else b[a - 4]
-                p1 = f[c] if c < 4 else b[c - 4]
-                draw.line([p0, p1], fill=edge, width=width)
-            # back-face outline gives the cubes readable 3D volume
-            draw.line([b[0], b[1], b[2], b[3], b[0]], fill=(edge[0], edge[1], edge[2], int(edge[3] * 0.72)), width=max(1, width - 1))
-        return np.asarray(img.resize((w, h), Image.Resampling.LANCZOS)).astype(np.float32) / 255.0
-
-    return draw_layer(False), draw_layer(True)
-
-
 def render_text_3d(cfg, sdf_base: np.ndarray, ph: float, t: float) -> np.ndarray:
-    """Render one 3D bold SDF-blob wordmark with octree cubes into a local RGBA patch."""
+    """Render one 3D bold SDF-blob wordmark into a local RGBA patch."""
     x0, y0, w, h = cfg["box"]
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     lx = xx + 0.5
@@ -1512,9 +1377,10 @@ def render_text_3d(cfg, sdf_base: np.ndarray, ph: float, t: float) -> np.ndarray
     # rectangular alpha seam when composited transparently.
     fx = np.arange(w, dtype=np.float32) + 0.5
     fy = np.arange(h, dtype=np.float32) + 0.5
+    feather = float(cfg.get("border_feather", 16.0))
     border = (
-        smoothstep(0.0, 10.0, np.minimum(fx, w - fx))[None, :]
-        * smoothstep(0.0, 10.0, np.minimum(fy, h - fy))[:, None]
+        smoothstep(0.0, feather, np.minimum(fx, w - fx))[None, :]
+        * smoothstep(0.0, feather, np.minimum(fy, h - fy))[:, None]
     )
     canvas.a *= border.astype(np.float32)
     return np.dstack([canvas.rgb, canvas.a]).astype(np.float32)
