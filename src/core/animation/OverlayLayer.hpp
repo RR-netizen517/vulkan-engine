@@ -1,11 +1,13 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
 
 #include "src/core/animation/OverlayLayerType.hpp"
+#include "src/core/types/MaterialBlendMode.hpp"
 
 // One editable 2D overlay layer composited on top of exported animation
 // frames. Coordinates use a bottom-left pixel origin: x grows right from the
@@ -19,13 +21,16 @@
 // `lineHeight` in output pixels; their box is the rasterized text bounds.
 // Image and video layers can optionally remove a dominant key colour (green
 // screen by default) with a smooth matte before alpha blending, so final
-// exports ignore the keyed backdrop.
+// exports ignore the keyed backdrop. Every layer also has a Photoshop/W3C
+// blend mode matching shaders/includes/BlendModes.glsl; Normal is source-over
+// and Screen (`1 - (1 - dst) * (1 - src)`) brightens without darkening.
 struct OverlayLayer {
     std::string id;
     std::string name;
     OverlayLayerType type = OverlayLayerType::Image;
     bool enabled = true;
     float opacity = 1.0f; // [0..1]
+    MaterialBlendMode blendMode = MaterialBlendMode::Normal;
 
     // Bottom-left anchored pixel rectangle.
     float x = 0.0f;
@@ -60,8 +65,25 @@ struct OverlayLayer {
     // Default branding overlay added to every new/legacy animation sequence:
     // the animated transparent VP9-alpha WebM banner video (logo +
     // "developed by" / "hdlopesrocha") composited over the frame without
-    // chroma keying. The layer is anchored at the bottom-left origin with
-    // height 480 px and width 0, so the compositor derives the proportional
-    // width (853.333 px) from the clip's 1280x720 intrinsic aspect ratio.
+    // chroma keying and with Screen blending so bright glyphs glow over the
+    // scene without darkening it. The layer is anchored at the bottom-left
+    // origin with height 480 px and width 0, so the compositor derives the
+    // proportional width (853.333 px) from the clip's 1280x720 intrinsic aspect
+    // ratio.
     static std::vector<OverlayLayer> brandingDefaults();
 };
+
+// Stable lowercase JSON key for an overlay blend mode (`normal`, `darken`,
+// `multiply`, ..., `luminosity`), matching MaterialBlendMode enum order.
+const char* overlayBlendModeName(MaterialBlendMode mode);
+
+// Parses an overlay blend-mode JSON key or the friendly display name from
+// materialBlendModeName(), case-insensitively and tolerating spaces/hyphens.
+// Invalid inputs return MaterialBlendMode::Normal; use
+// tryOverlayBlendModeFromName() when validity must be reported.
+MaterialBlendMode overlayBlendModeFromName(std::string_view name);
+
+// Strict variant: parses `name` into `out` and returns true when it matches a
+// known overlay blend-mode key or display name; leaves `out` untouched on
+// failure.
+bool tryOverlayBlendModeFromName(std::string_view name, MaterialBlendMode& out);

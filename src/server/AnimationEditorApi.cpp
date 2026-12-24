@@ -99,6 +99,16 @@ void migrateLegacyBrandingOverlays(Value& project) {
         auto it = sequence.fields().find("overlayLayers");
         if (it == sequence.fields().end() || !it->second.isArray()) continue;
         for (Value& layer : it->second.items()) {
+            if (!layer.isObject()) continue;
+            // Mirror AnimationProject::readOverlayLayers: legacy documents
+            // omit blendMode; the default branding banner video layer becomes
+            // Screen while other overlay layers keep Normal.
+            const Value* id = layer.find("id");
+            const Value* type = layer.find("type");
+            if (id && type && id->asString() == "branding-banner" &&
+                type->asString() == "video" && !layer.find("blendMode")) {
+                layer.fields()["blendMode"] = Value("screen");
+            }
             if (isLegacyBrandingOverlayValue(layer)) {
                 layer.fields()["videoPath"] = Value("assets/branding/developed-by-banner.webm");
                 layer.fields()["chromaKey"] = Value(false);

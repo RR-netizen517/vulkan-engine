@@ -1,6 +1,9 @@
 #include "src/core/animation/OverlayLayer.hpp"
 
+#include <array>
+#include <cctype>
 #include <cmath>
+#include <string>
 
 namespace {
 
@@ -17,12 +20,79 @@ bool fail(std::string* error, const std::string& message) {
     return false;
 }
 
+struct BlendModeKey {
+    MaterialBlendMode mode;
+    const char* key;
+};
+
+// Must stay in MaterialBlendMode enum order.
+constexpr std::array<BlendModeKey, 19> kBlendModeKeys{{
+    {MaterialBlendMode::Normal, "normal"},
+    {MaterialBlendMode::Darken, "darken"},
+    {MaterialBlendMode::Multiply, "multiply"},
+    {MaterialBlendMode::ColorBurn, "color-burn"},
+    {MaterialBlendMode::LinearBurn, "linear-burn"},
+    {MaterialBlendMode::DarkerColor, "darker-color"},
+    {MaterialBlendMode::Lighten, "lighten"},
+    {MaterialBlendMode::Screen, "screen"},
+    {MaterialBlendMode::ColorDodge, "color-dodge"},
+    {MaterialBlendMode::LighterColor, "lighter-color"},
+    {MaterialBlendMode::Overlay, "overlay"},
+    {MaterialBlendMode::Difference, "difference"},
+    {MaterialBlendMode::Exclusion, "exclusion"},
+    {MaterialBlendMode::Subtract, "subtract"},
+    {MaterialBlendMode::Divide, "divide"},
+    {MaterialBlendMode::Hue, "hue"},
+    {MaterialBlendMode::Saturation, "saturation"},
+    {MaterialBlendMode::Color, "color"},
+    {MaterialBlendMode::Luminosity, "luminosity"},
+}};
+
+std::string normalizeBlendModeName(std::string_view name) {
+    std::string normalized;
+    normalized.reserve(name.size());
+    for (const char raw : name) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c == ' ' || c == '-' || c == '_' || c == '\t') continue;
+        normalized.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return normalized;
+}
+
 }  // namespace
+
+const char* overlayBlendModeName(MaterialBlendMode mode) {
+    for (const BlendModeKey& entry : kBlendModeKeys)
+        if (entry.mode == mode) return entry.key;
+    return "normal";
+}
+
+bool tryOverlayBlendModeFromName(std::string_view name, MaterialBlendMode& out) {
+    const std::string normalized = normalizeBlendModeName(name);
+    for (const BlendModeKey& entry : kBlendModeKeys) {
+        if (normalized == normalizeBlendModeName(entry.key) ||
+            normalized ==
+                normalizeBlendModeName(materialBlendModeName(entry.mode))) {
+            out = entry.mode;
+            return true;
+        }
+    }
+    return false;
+}
+
+MaterialBlendMode overlayBlendModeFromName(std::string_view name) {
+    MaterialBlendMode mode = MaterialBlendMode::Normal;
+    tryOverlayBlendModeFromName(name, mode);
+    return mode;
+}
 
 bool OverlayLayer::validate(std::string* error) const {
     if (type != OverlayLayerType::Image && type != OverlayLayerType::Text &&
         type != OverlayLayerType::Video)
         return fail(error, "overlay layer has invalid type");
+    if (static_cast<uint32_t>(blendMode) >
+        static_cast<uint32_t>(MaterialBlendMode::Luminosity))
+        return fail(error, "overlay blendMode is invalid");
     if (!finite(opacity) || opacity < 0.0f || opacity > 1.0f)
         return fail(error, "overlay opacity must be in [0,1]");
     if (!finite(x) || !finite(y) || !finite(width) || !finite(height))
@@ -68,14 +138,16 @@ std::vector<OverlayLayer> OverlayLayer::brandingDefaults() {
     std::vector<OverlayLayer> layers;
     // Animated 3D octree/SDF logo + "developed by" / "hdlopesrocha" banner
     // with a transparent VP9-alpha WebM backdrop, so no chroma key is needed.
-    // The chroma fields stay initialized for optional green-screen footage
-    // keying in the editor UI.
+    // Screen blending keeps bright banner pixels glowing over the scene
+    // without darkening it. The chroma fields stay initialized for optional
+    // green-screen footage keying in the editor UI.
     OverlayLayer banner;
     banner.id = "branding-banner";
     banner.name = "Developed By Banner";
     banner.type = OverlayLayerType::Video;
     banner.enabled = true;
     banner.opacity = 1.0f;
+    banner.blendMode = MaterialBlendMode::Screen;
     banner.x = 0.0f;
     banner.y = 0.0f;
     banner.width = 0.0f;   // proportional width from height + 1280x720 aspect

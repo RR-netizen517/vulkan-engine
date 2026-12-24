@@ -592,6 +592,7 @@ void writeOverlayLayers(JsonWriter& w, const std::vector<OverlayLayer>& layers) 
         w.key("id"); w.string(layer.id);
         w.key("name"); w.string(layer.name);
         w.key("type"); w.string(overlayLayerTypeName(layer.type));
+        w.key("blendMode"); w.string(overlayBlendModeName(layer.blendMode));
         w.key("enabled"); w.boolean(layer.enabled);
         w.key("opacity"); w.number(layer.opacity);
         w.key("x"); w.number(layer.x);
@@ -670,6 +671,25 @@ bool readOverlayLayers(const geojson::Value* node, std::vector<OverlayLayer>& ou
                 return false;
             }
         }
+        bool hasBlendMode = false;
+        if (const auto* v = ln.find("blendMode")) {
+            if (v->type != geojson::Value::Type::String) {
+                if (error) *error = "overlay blendMode must be a string";
+                return false;
+            }
+            if (!tryOverlayBlendModeFromName(v->string, layer.blendMode)) {
+                if (error) *error = "overlay blendMode is invalid: '" + v->string + "'";
+                return false;
+            }
+            hasBlendMode = true;
+        }
+        // Documents written before overlay blend modes existed omit the field.
+        // The default branding banner video layer is Screen so legacy
+        // projects keep the bright compositing contract; other layers stay
+        // Normal.
+        if (!hasBlendMode && layer.type == OverlayLayerType::Video &&
+            layer.id == "branding-banner")
+            layer.blendMode = MaterialBlendMode::Screen;
         getBool("enabled", layer.enabled);
         getFloat("opacity", layer.opacity);
         getFloat("x", layer.x);
