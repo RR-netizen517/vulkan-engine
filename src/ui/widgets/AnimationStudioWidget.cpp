@@ -1913,6 +1913,7 @@ void AnimationStudioWidget::renderOverlaysSection(bool locked) {
         layer.width = 0.0f;
         layer.height = 480.0f;
         layer.opacity = 1.0f;
+        layer.blendMode = MaterialBlendMode::Screen;
         seq.overlayLayers.push_back(std::move(layer));
         selectedOverlay_ = static_cast<int>(seq.overlayLayers.size()) - 1;
         localStatus_ = "Added video overlay layer (transparent WebM VP9 alpha)";
@@ -1991,6 +1992,28 @@ void AnimationStudioWidget::renderOverlaysSection(bool locked) {
         return;
     }
     ImGui::DragFloat("Opacity", &layer.opacity, 0.01f, 0.0f, 1.0f, "%.2f");
+    {
+        constexpr int kBlendModeCount =
+            static_cast<int>(MaterialBlendMode::Luminosity) + 1;
+        const char* blendLabels[kBlendModeCount];
+        for (int i = 0; i < kBlendModeCount; ++i) {
+            blendLabels[i] = materialBlendModeName(
+                static_cast<MaterialBlendMode>(i));
+        }
+        int blendIndex = static_cast<int>(layer.blendMode);
+        if (blendIndex < 0 || blendIndex >= kBlendModeCount) blendIndex = 0;
+        if (ImGui::Combo("Blend Mode", &blendIndex, blendLabels,
+                         kBlendModeCount)) {
+            layer.blendMode = static_cast<MaterialBlendMode>(blendIndex);
+        }
+        if (layer.blendMode == MaterialBlendMode::Screen) {
+            ImGui::TextDisabled(
+                "Screen: 1 - (1 - dst) * (1 - src), brightens without darkening.");
+        } else {
+            ImGui::TextDisabled(
+                "Normal uses source-over alpha blending; other modes match the shader blend modes.");
+        }
+    }
     ImGui::DragFloat("X (px from left)", &layer.x, 0.5f, -16384.0f, 16384.0f, "%.1f");
     ImGui::DragFloat("Y (px from bottom)", &layer.y, 0.5f, -16384.0f, 16384.0f, "%.1f");
     if (layer.type == OverlayLayerType::Image) {
