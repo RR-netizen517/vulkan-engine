@@ -8,7 +8,7 @@
 
 ProfilingWidget::ProfilingWidget(const StatsOverlayData* data)
     : Widget("GPU Profiling", WidgetCategory::Diagnostics, u8"\uf080"), data_(data) {
-    open_ = true;
+    open_ = false;
 }
 
 void ProfilingWidget::render() {

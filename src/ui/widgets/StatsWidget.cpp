@@ -13,7 +13,7 @@ StatsWidget::StatsWidget(const StatsOverlayData* data,
     : Widget("Performance Stats", WidgetCategory::Diagnostics, u8"\uf05a"),
       data_(data),
       compressionStats_(std::move(compressionStats)) {
-    open_ = true;
+    open_ = false;
 }
 
 void StatsWidget::render() {
