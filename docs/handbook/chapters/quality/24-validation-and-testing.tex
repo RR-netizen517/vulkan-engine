@@ -516,7 +516,7 @@ and limitations are in \fpath{docs/advanced_sdf_compression.tex}.
 
 The Animation Graph Editor has its own CPU runner:
 \fpath{scripts/test_animation_graph_editor.sh} compiles/runs
-\fpath{tests/animation_editor_api_test.cpp} (534 checks) and executes
+\fpath{tests/animation_editor_api_test.cpp} (543 checks) and executes
 \fpath{tests/web_animation_graph_test.mjs} through Node's built-in test runner
 (13 tests covering graph node/edge/group/brush-lifecycle derivation,
 organization modes, layout-only isolation, rational frame/time command drag,
@@ -570,7 +570,7 @@ explicit no-octree/no-topology/no-GPU-payload JSON inspection plus repeated
 end-to-end export/reset/import/rebuild equivalence), \code{animation_weather_test.cpp}
 (15 checks: WeatherSystem fixed-step transition determinism, step-slicing
 independence and seeded weather/wind/water/cloud/fog/snow/day-night channels)
-\code{animation_overlay_test.cpp} (36 checks with FFmpeg, 20 without:
+\code{animation_overlay_test.cpp} (51 checks with FFmpeg, 35 without:
 transparent VP9-alpha WebM animated video banner decoded via \code{libvpx-vp9}
 with alpha preserved, optional chroma-key removal/spill suppression for
 green-screen layers, 4\,s loop wrap, logo/text compositing, 32 px lines,

@@ -66,11 +66,14 @@ exports), `ExportRecovery::analyze()` inspects the target export's manifest:
 1. It loads the manifest. If the final file is missing/corrupt, a valid
    `manifest.json.tmp` left by an interrupted manifest write is used instead.
 2. It compares the manifest identity against the current project/render-plan
-   identity built from the existing project content hash, scene identity/version,
-   settings hash, sequence identity, resolution, format/mode, frame rate,
+   identity built from the project name, sequence name/index, scene
+   identity/version, settings hash, resolution, format/mode, frame rate,
    quality preset, temporal/motion-blur settings, frame range and video path.
-   Any mismatch is reported with the changed fields; incompatible frames are
-   never silently reused.
+   The project content hash is ignored for resume matching because the
+   serialized project embeds the `resume`/`overwriteExisting` flags, so enabling
+   resume must not invalidate an interrupted export's manifest. Any mismatch in
+   the remaining fields is reported with the changed fields; incompatible frames
+   are never silently reused.
 3. It does **not** resume from the last recorded frame number. Every frame in
    `[startFrame, endFrame]` is checked individually: a frame is reusable only if
    its entry is `Complete`, its file exists and is non-empty, its byte size
@@ -163,9 +166,11 @@ resumable.
   with matching identity, the temp manifest is recovered.
 - **Stale temporary files:** frame/video/manifest temp files are removed on
   resume/restart.
-- **Changed project/settings/scene version:** identity comparison fails and
-  explains the mismatching fields; no old frames are reused. The user must
-  confirm Restart Export (or explicitly overwrite) for a fresh export.
+- **Changed settings/sequence/scene version/resolution/frame range:** identity
+  comparison fails and explains the mismatching fields; no old frames are
+  reused. The user must confirm Restart Export (or explicitly overwrite) for a
+  fresh export. The project content hash is excluded from the resume identity
+  check so toggling the resume/overwrite flags alone can still resume.
 - **Interrupted encoder operations:** preserve the image sequence + manifest;
   MP4 re-encoding is independent of rendering.
 

@@ -281,14 +281,14 @@ copies under `output/animations/` and inspection frames under
 
 `scripts/test_animation_studio.sh` runs:
 
-- `animation_clock_test`, `animation_project_test` (296 checks, including
+- `animation_clock_test`, `animation_project_test` (326 checks, including
   transparent WebM branding-banner overlay defaults, legacy default MP4
   auto-migration, optional chroma-key validation/round-trip/hash, canonical
   `.vkscene` scene-reference/sourceScene sync and `assets/animations` project
   paths), `animation_offline_test` (173 checks: manifest v2 identity/
   checksums, missing/corrupt/truncated frame recovery, temp-manifest recovery,
   mismatch explanation, MP4-only re-encode classification, stale-temp cleanup
-  and restart discard) and `animation_overlay_test` (36 checks with FFmpeg, 20
+  and restart discard) and `animation_overlay_test` (51 checks with FFmpeg, 35
   without: transparent VP9-alpha WebM animated video banner decoded via
   `libvpx-vp9`, optional chroma-key removal/spill suppression for green-screen
   layers, 4 s loop wrap, logo/text compositing, opacity blending and layer
