@@ -1,0 +1,1280 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage{tikz}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  xleftmargin=0.4em,
+  xrightmargin=0.4em
+}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\newcommand{\confirmed}{\textcolor{red!70!black}{\textbf{[confirmed]}}}
+\newcommand{\hypothesis}{\textcolor{orange!70!black}{\textbf{[hypothesis]}}}
+\newcommand{\proposed}{\textcolor{blue!55!black}{\textbf{[planned]}}}
+\newcommand{\measured}{\textcolor{green!40!black}{\textbf{[measured]}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlist[enumerate]{leftmargin=1.7em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Human Anatomy and SDF Rendering Quality Upgrade\\[0.35em]
+\large Technical Audit, Composition Architecture, Anatomical Geometry and Validation Plan}
+\author{Vulkan Engine}
+\date{26 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Purpose, scope and status}
+\label{sec:purpose}
+
+This report is the pre-implementation audit and technical specification for
+the Human Anatomy and SDF Rendering Quality Upgrade. It is written before any
+implementation change in that upgrade, as required. It audits the current
+CPU anatomy builder, the multilayer deformer, the Human Character Studio
+controller, the dynamic SDF records, the GLSL raymarcher/shading paths, the
+validation scene and the existing tests, and then specifies the architecture
+that will be implemented and verified.
+
+The existing multilayer anatomy report
+\fpath{docs/human_anatomy_multilayer.tex} documents a large anatomical data
+model: 133 stable bones, 36 granular regions, 15 tissue layers, 191 muscle
+definitions, 46 tendons, 60 fascia/ligament definitions, 75 landmarks, tissue
+material styles and 1{,}352 default anatomy primitives. The files exist, the
+CPU tests pass and the scene/validation plumbing is real. However, the
+rendered character still looks like an assembly of separated primitives:
+the torso is visibly segmented into three slabs, shoulders and limbs are
+balls joined by capsules, elbows and knees are spherical blobs, the face is a
+collection of protruding lobes, fingers are detached sausage segments with
+misplaced nails, and the feet are inflated rounded blobs. The objective of
+this upgrade is therefore not another data-model expansion: it is a
+\emph{geometry and SDF composition architecture} upgrade that makes the
+actual rendered surface coherent and anatomically believable while retaining
+the SDF/octree raymarching pipeline, the existing skeleton/animation
+contract and the editor.
+
+\paragraph{Evidence conventions.}
+Every claim below is tagged:
+\confirmed{} verified directly in the current source or measured on the
+current checkout;
+\hypothesis{} a plausible cause that the audit could not yet isolate
+quantitatively;
+\proposed{} a planned change. Section~\ref{sec:status} will be replaced with
+implemented/measured results after the implementation phases complete; until
+then this document is the implementation specification.
+
+\paragraph{Measured baseline (current checkout).}
+A fresh audit probe compiled from the current
+\fpath{src/geometry/character/} and \fpath{src/core/character/} sources
+records (saved under \fpath{logs/human-anatomy-visual-quality/audit/}):
+\begin{itemize}
+\item 1{,}352 default-profile primitives built in $1.13$\,ms CPU time:
+  bone 303, muscle 191, tendon 50, superficial fascia 20, deep fascia 98,
+  ligament/capsule 116, subcutaneous fat 30, visceral fat 2, epidermis 421,
+  dermis 38, facial fat/cartilage 18, eye 8, teeth/gums 31, nails 20,
+  hair/clothing 6.
+\item Primitive kinds: 305 tapered capsules, 230 ellipsoids, 59 spheres, 334
+  rounded boxes and 424 swept elliptical tubes (average 7.8 stations, maximum
+  11). 1{,}344 primitives carry a nonzero \code{blendRadius} (maximum
+  $0.020$\,m).
+\item GPU upload under the current controller expands swept tubes into
+  circular capsule chains: the default profile produces approximately
+  1{,}929--1{,}963 dynamic bodies depending on body-type preset, against the
+  2{,}048-body cap. The controller publishes a single flat list of
+  \code{DynamicSdfBodyGpu} records.
+\item CPU deformer full rebuild $9.53$\,ms (includes all 36 regions and
+  all primitives); full-template SDF evaluation costs $0.205$\,ms per query
+  over 1{,}352 primitives (2{,}000 samples, linear scan). The previous
+  older probe binary reported 1{,}498 primitives; the task statement's
+  ``1{,}498+'' referred to that earlier commit, while the current checkout
+  produces 1{,}352. Both numbers are an order of magnitude above what the
+  GPU should evaluate per ray sample.
+\item Existing CPU contract runners pass: \fpath{human_anatomy_test.cpp}
+  1{,}352 checks, \fpath{human_anatomy_validation_test.cpp} 218 checks,
+  \fpath{human_character_test.cpp} 1{,}702 checks, all 0 failures.
+\item The validation catalogue defines 17 views; the checked-in
+  \fpath{logs/human-anatomy/validation/} images are from an older 11-view
+  run (before the current swept-geometry commit) and are not a valid
+  baseline for the current source.
+\end{itemize}
+
+The repository is also in an interrupted interactive rebase with unresolved
+conflicts in three unrelated offline-renderer files. Those conflicts are not
+part of this task and will only be resolved minimally as required to build
+the application for visual validation.
+
+\section{Current architecture and implementation audit}
+\label{sec:audit}
+
+\subsection{End-to-end data flow}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=7mm,box/.style={draw,rounded corners,align=center,font=\small,minimum height=9mm,text width=36mm}]
+\node[box] (core) {Core data model\\\code{CharacterAnatomyProfile}\\skeleton, face, fat, hands, feet};
+\node[box,right=of core] (builder) {\code{CharacterAnatomyBuilder}\\builds deformed\\\code{CharacterPrimitive} list};
+\node[box,right=of builder] (deformer) {\code{CharacterAnatomyDeformer}\\caches per-region primitives;\\\code{evaluateSdf} / normals};
+\node[box,below=12mm of builder] (controller) {\code{HumanCharacterStudioController}\\\code{rebuildBodies()}: filters layers/regions,\\publishes \code{DynamicSdfBodyGpu} list};
+\node[box,below=12mm of deformer] (renderer) {\code{OctreeRaymarchRenderer}\\uploads set 2 bindings 3/4/5};
+\node[box,below=12mm of core] (shader) {\code{RaymarchDynamicSdf.glsl}\\\code{rmDynamicIntersect} / \\\code{rmDynamicOccluded} + shade};
+\draw[-{Latex}] (core)--(builder);
+\draw[-{Latex}] (builder)--(deformer);
+\draw[-{Latex}] (deformer)--(controller);
+\draw[-{Latex}] (controller)--(renderer);
+\draw[-{Latex}] (renderer)--(shader);
+\draw[-{Latex}] (controller.west) -- ++(-5mm,0) |- (deformer.south);
+\end{tikzpicture}
+\caption{Current CPU/GPU data flow for the Human Character Studio. The CPU
+multilayer composition is not carried across the controller boundary: the
+renderer receives only independent primitive records.}
+\end{figure}
+
+The flow is:
+\begin{enumerate}
+\item \code{CharacterAnatomyBuilder::buildAll/buildRegion} constructs
+  rest-space primitives for all tissue layers, applies each primitive's
+  owning-bone rest-to-pose delta, breathing/heartbeat, micro-motion, digit
+  curls, jaw, toe motion and height scaling.
+\item \code{CharacterAnatomyDeformer::update} caches per-region primitive
+  vectors, rebuilds dirty granular regions on profile edits, propagates poses
+  to all regions and exposes \code{evaluateSdf}, layer distances and normals.
+\item \code{HumanCharacterStudioController::rebuildBodies} filters primitives
+  by visualization-mode layer mask, region visibility and mode-specific
+  muscle depth, then converts every visible primitive into one or more
+  \code{DynamicSdfBodyGpu} records. \code{SweptTube} primitives are expanded
+  into 2--4 straight circular capsule bodies each; all other kinds map 1:1
+  to capsule/ellipsoid/rounded-box records.
+\item \code{OctreeRaymarchRenderer} uploads the flat body list into set-2
+  binding 3, planes into binding 4 and a counts record into binding 5.
+  Binding 6 is already occupied by the persistent surface-water SSBO.
+\item The octree trace shader calls \code{rmDynamicIntersect}, which loops
+  over every body, ray-box tests its AABB and sphere-traces the body's
+  individual SDF. It keeps the nearest hit. Shading, SDF shadow occlusion,
+  diffuse GI bounce rays, water reflection/refraction lobes and the metallic
+  projectile's secondary reflection all call into the same dynamic SDF body
+  evaluator.
+\end{enumerate}
+
+\subsection{The CPU primitive representation}
+
+\code{CharacterPrimitive} stores geometry kind, center, rotation, aggregate
+radii, material style, anatomical layer, owning bone, anatomical region,
+\code{blendRadius}, rounded-box bevel, muscle depth and swept-tube stations.
+The primitive kinds are:
+\begin{itemize}
+\item \textbf{TaperedCapsule}: exact round-cone distance, circular
+  cross-section, radii at both ends and half-length along local $Y$.
+\item \textbf{Ellipsoid}: conservative distance
+  $d=(|q/r|-1)\min(r_x,r_y,r_z)$; underestimates true distance along long
+  axes and is not an exact Euclidean distance, but has gradient magnitude
+  $\le 1$ and is safe for sphere tracing.
+\item \textbf{Sphere}: exact sphere distance.
+\item \textbf{RoundedBox}: exact rounded-box distance with bevel.
+\item \textbf{SweptTube}: ordered stations with positions, independent
+  lateral width and normal thickness radii, and an orientation normal.
+  Segment frames use curvature-aware tangents at neighbouring stations and an
+  interpolated orthonormal up/side frame. The segment distance is
+  \begin{equation}
+  d_s(q) = \left(\sqrt{\frac{x^2}{r_a^2}+\frac{y^2}{r_b^2}+\frac{z^2}{c^2}}-1\right)c,
+  \qquad c=\min(r_a,r_b),
+  \end{equation}
+  and the primitive distance is the minimum over polyline segments. This is
+  a conservative elliptical metric, not an exact capsule/ellipsoid distance,
+  but its gradient magnitude is bounded by one and it is anisotropic.
+\end{itemize}
+
+\code{CharacterGeometryTemplate::evaluateLocal} iterates all primitives in
+order, accumulates per-layer distances and uses
+\begin{equation}
+\operatorname{smin}(a,b,k) =
+\begin{cases}
+\min(a,b), & k\le 0,\\
+\operatorname{mix}(b,a,h)-k\,h(1-h),\quad h=\operatorname{clamp}\!\left(\tfrac12+\tfrac{b-a}{2k},0,1\right), & k>0,
+\end{cases}
+\end{equation}
+where $k$ is the \code{blendRadius} of the primitive currently being merged.
+After the layer loop, the cross-layer result is a hard minimum.
+\code{CharacterAnatomyDeformer::evaluateSdf} implements the same per-layer
+sequential smooth-union / hard-layer-min rule over the full primitive list.
+There is no notion of a geometric surface/connectivity group distinct from
+anatomical region and tissue layer.
+
+\subsection{The GPU primitive representation and evaluation}
+
+\code{DynamicSdfBodyGpu} is a 192-byte std430-friendly record of twelve
+\code{vec4}/\code{uvec4} fields. Type codes 8, 9 and 11 are character
+\code{kCapsule}, \code{kEllipsoid} and \code{kRoundedBox}; type 10 is the
+masonry mortar lattice and type 12 is unused. Character records carry the
+material style in \code{meta.z}, the region in \code{meta.y} and a seed in
+\code{meta.x}. The GPU has no swept-tube type.
+
+\code{rmDynamicIntersect} runs for each body independently:
+\begin{equation}
+t_{\text{body}} = \text{first } t\in[t_0,t_1]\text{ with } d_{\text{body}}(p(t))\le\epsilon,
+\end{equation}
+then keeps the smallest $t_{\text{body}}$ over all bodies. The resulting hit
+stores the body index and normal computed as central differences of that
+single body's field. \code{rmDynamicOccluded} separately sphere-traces each
+non-debris body for shadow rays (36 steps). \code{rmDynamicAlbedoAt} and
+\code{rmDynamicSurfaceDetail} read \code{meta.z} from that single body and
+derive local coordinates from that body's transform.
+
+\section{Identified anatomical and geometric defects}
+\label{sec:defects}
+
+\subsection{Confirmed rendering/composition defects}
+
+\paragraph{D1: Swept-tube geometry is destroyed on the GPU.}
+\confirmed{} The CPU evaluates the true anisotropic, curvature-aware swept
+elliptical tube. The controller instead emits a chain of circular capsules
+whose radius is
+\begin{equation}
+r_{\text{mean}} = \tfrac12\left(\bar r_{\text{width}}+\bar r_{\text{thickness}}\right),
+\end{equation}
+compressed to 1--3 segments and sampled at evenly spaced station indices.
+The cross-section aspect ratio, local taper and curvature-aware frame are
+lost. A torso sweep with lateral radius $0.180$\,m and depth radius
+$0.1155$\,m becomes circular capsules of radius $0.148$\,m: the chest loses
+$32$\,mm of lateral width and gains $32$\,mm of depth. This is the direct
+cause of the visible torso slabs: the dermis rounded boxes (half extents
+$0.173\times0.116\times0.109$\,m for the thorax) are geometrically inside the
+true CPU epidermis, but protrude through the circularized GPU epidermis and
+become the outermost rendered surface. The same error makes fingers, arms,
+legs, feet and the nose both thinner in width and blobbier in depth, and
+turns every smooth swept curve into a visible chain of capsule joints.
+
+\paragraph{D2: No smooth union is evaluated on the GPU.}
+\confirmed{} The GPU trace/shadow/GI/secondary evaluators never call
+\code{smoothMinDistance}. Each primitive body is an independent solid and
+the nearest surface wins. All 1{,}344 nonzero CPU blend radii are ignored.
+Consequences:
+\begin{itemize}
+\item Overlapping primitives meet at hard intersection creases instead of a
+  continuous skin envelope; the seams at the waist, shoulder, elbow, knee,
+  wrist, ankle and finger joints are composition artifacts, not anatomical
+  creases.
+\item Surface normals are central differences of one primitive field, so
+  they jump discontinuously at body borders and do not represent the
+  intended blended surface.
+\item Shadow rays, ambient occlusion, GI bounce hits and secondary
+  reflection/refraction rays all see the same disconnected union of
+  individual primitives, not the CPU field. Internal layers that should be
+  hidden inside skin can be exposed by any primitive that pokes outside the
+  circularized skin.
+\end{itemize}
+
+\paragraph{D3: CPU smooth union itself has no connectivity semantics.}
+\confirmed{} CPU smooth union is applied sequentially across every
+primitive of the same tissue layer with the primitive's own blend radius,
+independent of anatomical region or connected structure. Order matters:
+\code{smin(smin(a,b,k_1),c,k_2)} is not associative and not symmetric in the
+blend radii. Two unrelated structures in the same layer can blend if they
+happen to lie within $k$ (for example adjacent fingers or internal muscle
+bellies), while intended continuous structures can fail to blend if their
+radii are small. Anatomical region IDs cannot be used to fix this because
+regions are independently editable and deformed, and adjacent regions
+(nothing forbids skin primitives of thorax and upper arm from sharing one
+continuous surface if they are assigned the same connectivity group).
+
+\paragraph{D4: Material attribution is per primitive/body, not per composed
+surface.}
+\confirmed{} In the CPU evaluator only a layer id is recovered; there is no
+style/material attribution of the winning primitive or of a smooth blend.
+On the GPU, every body has exactly one \code{meta.z} style and the hit
+uses that body's style. With independent bodies, a skin/nail/eye/hair
+boundary is whichever primitive happens to be closest, and with a future
+naive smooth union of mixed-style primitives a single record style would
+incorrectly paint unrelated tissue. Skin epidermis, dermis, mucosa, fat,
+muscle, tendon, bone, ligament, teeth, nails, eye components and cartilage
+must keep distinct material identities.
+
+\paragraph{D5: The primitive placement itself is anatomically fragmented.}
+\confirmed{} Even with GPU smooth union restored, several major body parts
+are authored as plausibly overlapping but separate blobs whose sizes and
+centres do not form a coherent anatomical silhouette:
+\begin{itemize}
+\item \textbf{Torso}: three separate envelopes whose half-widths jump
+  abruptly ($0.180\to0.157\to0.166$\,m) and whose heights overlap by only
+  $0.065$\,m; dermis boxes with bevel; overlapping pectoral/abdominal/back
+  lobes are thin capsules added on top as separate ridges. The visible
+  result is a stack of rounded boxes, not a rib cage transitioning into
+  waist, flanks, iliac crest and pelvis.
+\item \textbf{Shoulders/arms}: a $60$\,mm shoulder ellipsoid, a separate
+  deltoid ellipsoid and a swept upper-arm tube; a $37$\,mm elbow sphere; a
+  forearm tube plus ellipsoid bellies. With no blending this reads as a
+  ball joint, a straight tube and a second ball joint.
+\item \textbf{Legs}: $80$\,mm hip ellipsoid, thigh swept tube plus separate
+  quadriceps/hamstring blobs, $50$\,mm knee sphere plus separate patella
+  ellipsoid, calf tube plus gastrocnemius ellipsoids. The knee/ankle
+  transitions are spherical/stick-like, not articular contours.
+\item \textbf{Face}: \code{buildStaticFacialLayer} and
+  \code{buildAnatomicalFaceDetails} both author nose skin/cartilage,
+  lips, ears, eyelids and brow ridges. Duplicate overlapping lobes are
+  visible as protruding cheek spheres, a cylindrical nose, thick bar
+  eyebrows, extruded lips and bulging iris/pupil spheres. The iris and pupil
+  spheres are centred at $0.72R$ and $0.88R$ with radii up to $0.54R$ and
+  $0.3R$, so they protrude outside the sclera as bumps instead of lying on
+  the eyeball surface.
+\item \textbf{Hands}: the palm is a 43$\times$50$\times$18\,mm rounded box;
+  fingers are three separate swept tubes per finger plus separate knuckle
+  spheres, with circularized GPU radii; the fingers are posed as a splayed
+  flat fan with separated fingertips. Nail plates are boxes placed at a
+  fixed $-Z$ offset of $5.5$\,mm from the distal centre, not projected on
+  the actual dorsal distal phalanx surface; in the render they read as pink
+  sticks floating on the hand.
+\item \textbf{Feet}: heel, midfoot, forefoot, arch, instep and toe capsules
+  are separate inflated ellipsoids/capsules with fixed blend radii. The
+  lateral/medial arch and instep are not a coherent foot profile; toes are
+  tiny beads and nails again sit as thin strips. The rendered foot has no
+  recognisable ankle-to-instep-to-toe silhouette.
+\end{itemize}
+
+\paragraph{D6: Large-scale procedural skin patterns imitate surface
+detail.}
+\confirmed{} The dynamic skin shading evaluates
+\code{tone} with cell size about $1/37$\,m, pores with cell size about
+$1/910$\,m, \code{folds = 0.5+0.5*sin(local.y*260+local.x*90)}, and a
+micro-normal perturbation at frequencies 820--900\,rad/m. Because the
+pattern is evaluated in primitive/world local space and modulates albedo by
+nearly $\pm10\%$, it produces the marbled swirls and low-frequency blotches
+visible across the torso and limbs in the validation render. These patterns
+mask geometric problems rather than representing skin; they also do not
+correspond to the CPU \code{SkinParameters} fields.
+
+\paragraph{D7: Dynamic-body cost is linear and inflated.}
+\confirmed{} Every primary pixel, shadow ray, GI sample and secondary ray
+iterates over up to 1{,}929--1{,}963 independent bodies and sphere-traces
+every AABB-intersecting capsule separately. Swept tubes that are single CPU
+primitives become 2--4 GPU bodies, and the shadow pass uses a fixed 36-step
+loop per candidate body. This cost scales linearly with primitive count and
+is the main scalability blocker documented in the earlier report.
+
+\paragraph{D8: Validation baseline is stale and views are incomplete.}
+\confirmed{} The checked-in validation images show only 11 views and were
+produced by an older primitive set; the current camera catalogue and scene
+metadata define 17 views. The task requires ten named full-body/close-up
+views plus pose variations; the current validation project builder can
+generate one frame per catalogue view but has no pose matrix in a single
+automatic run. There is also no captured before/after pair from the current
+checkout.
+
+\subsection{Hypotheses not yet confirmed}
+
+\paragraph{H1: Material over-brightness.}
+\hypothesis{} The base skin albedo $(0.66,0.46,0.35)$ is combined with a
+studio key + fill + rim + bounce rig and sky ambient. The validation render
+looks pale/washed-out; part of the lack of form is probably lighting
+exposure and overly uniform albedo/roughness rather than geometry alone.
+Geometry remains the primary fix; material response will be checked after
+the field is corrected.
+
+\paragraph{H2: Eye/eyelid contact and gaze.}
+\hypothesis{} Once iris/pupil caps lie on the sclera, the existing eyelid
+ellipsoid positions and blink contact helper may still leave a visible gap
+or intersect the cornea for extreme gaze/size parameters. This will be
+measured with eye/mouth close-ups at neutral, blink and gaze-extreme states.
+
+\paragraph{H3: Swept-tube evaluation cost in GLSL.}
+\hypothesis{} Mirroring the CPU swept-tube evaluator (up to 32 stations with
+per-segment curvature-aware frames) in GLSL will be fast enough only if the
+BVH culls candidate primitives and stations; evaluating all segments of all
+424 swept primitives per step would be too expensive. The proposed
+acceleration above addresses this; the actual step/candidate counts will be
+measured.
+
+\section{CPU/GPU SDF composition discrepancy and consequences}
+\label{sec:discrepancy}
+
+\subsection{Exact mathematical comparison}
+
+Let a primitive $i$ have field $d_i(p)$ and blend radius $k_i$, and let
+$L(i)$ be its tissue layer. The CPU field is
+\begin{equation}
+F_{\mathrm{CPU}}(p) = \min_{L}
+\left( \operatorname*{smin}_{i\in L}^{\text{sequential}}
+d_i(p); k_i \right)
+\end{equation}
+where the sequential fold starts with the first primitive of the layer and
+merges each subsequent primitive with \code{smin} using that primitive's
+$k_i$. The cross-layer outer operator is a hard minimum.
+
+The GPU currently evaluates
+\begin{equation}
+F_{\mathrm{GPU}}(p) = \min_{b\in\text{visible bodies}} d_b(p),
+\end{equation}
+where each $d_b$ is a different geometry:
+\begin{itemize}
+\item for a primary capsule/ellipsoid/rounded box, $d_b=d_i$ (but no
+  smooth blending);
+\item for a swept tube $i$ with $n_i$ segments, $d_b$ is a chain of circular
+  round cones with radius
+  $\frac12(\text{mean }r_{\text{width}}+\text{mean }r_{\text{thickness}})$
+  and only $2$--$4$ capsules across the whole path.
+\end{itemize}
+Therefore $F_{\mathrm{GPU}}$ differs from $F_{\mathrm{CPU}}$ even at points
+where the CPU field is meant to be the visible boundary. The discrepancy is
+not a small floating-point tolerance: it changes the zero level set of the
+head/torso/limbs by centimetres and removes all smoothing terms.
+
+\subsection{Affected rendering paths}
+
+\begin{longtable}{@{}p{0.25\linewidth} p{0.66\linewidth}@{}}
+\toprule
+Path & Consequence of the discrepancy \confirmed \\
+\midrule
+\endhead
+Primary visibility &
+\code{rmDynamicIntersect} tests independent bodies; the rendered silhouette
+is the union of circularized capsules/rounded boxes/ellipsoids, not the CPU
+multilayer field. Dermis boxes protrude through the circularized epidermis;
+smooth junctions become hard intersections; swept curves become segmented
+capsule chains. \\
+Surface normals &
+\code{rmDynBodyGradient} differentiates only the winning body's field.
+Normals are discontinuous across body boundaries and have no smooth-union
+transition; small primitives (fingers, eyelids, nose) get visibly faceted
+or sphere-like shading. \\
+Directional and point-light shadows &
+\code{rmDynamicOccluded} reports occlusion if any independent body is hit.
+Self-shadowing is evaluated per body (each primitive casts onto others), and
+the recorded body AABB/geometry is the circularized approximation, so shadow
+silhouettes disagree with the primary surface (and with CPU diagnostics). \\
+Ambient occlusion / cavity &
+\code{rmDynamicSurfaceDetail} derives AO/wear from the winning body's local
+coordinates and \code{meta.z} only; blended skin/cavity detail does not
+follow the combined surface, and the large procedural skin pattern is applied
+per body with seams at body boundaries. \\
+Diffuse GI &
+\code{RaymarchGI.glsl} calls \code{rmDynamicIntersect} and then
+\code{rmDynamicAlbedoAt(body, hitPos)}; the bounce sees the disconnected body
+union and attributes albedo from a single record style. Blended or mixed
+material boundaries are wrong. \\
+Reflections / refractions &
+\code{RaymarchShadeBody.glsl} water lobes call \code{rmDynamicIntersect} and
+\code{rmDynamicAlbedoAt}; the reflected/refracted character is a different
+geometry from the primary image and shares the same style error. The
+metallic projectile's own reflection ray in \code{RaymarchDynamicShade.glsl}
+uses the same independent body list. \\
+Secondary ray intersections &
+All secondary queries (GI, water lobes, volumetric shadow occlusion in
+\code{VolumetricSunlight.frag}, shadow trace range) share the same
+independent-body evaluator, so there is no geometry shared between CPU
+diagnostics and any GPU path. \\
+\bottomrule
+\end{longtable}
+
+The fix must therefore be at the field-evaluation layer: a single combined
+character field that is used by primary rays, gradients, shadows, GI,
+reflections/refractions and secondary rays, and that is mathematically the
+same grouped composition as the CPU evaluator. It is not sufficient to add
+smooth min only to the primary trace.
+
+\section{Analysis of the existing primitive and surface representation}
+\label{sec:primitives}
+
+\subsection{What the primitive set can already express}
+
+The existing primitive kinds are enough to build good anatomy if they are
+composed correctly, but the current builder uses them as independent
+blobs rather than as a coherent field:
+\begin{itemize}
+\item \code{SweptTube} already supports variable elliptical cross-sections
+  and curvature-aware frames; it is the right analytic representation for
+  torso envelopes, limbs, fingers/toes, nose bridge, lips, ear helix and
+  tendons. Its CPU distance is conservative and 1-Lipschitz. The GPU must
+  evaluate this same construction instead of converting it to circular
+  capsules.
+\item \code{Ellipsoid} and \code{RoundedBox} are useful for cranium, fat
+  pads, heel pad, teeth and a few blocks, but large rounded boxes in skin
+  (dermis/thorax/pelvis) are the wrong authoring choice: boxes create flat
+  faces and corner bevels that read as manufactured slabs. They should be
+  replaced by continuous swept/ellipsoidal volumes for skin; boxes remain
+  appropriate for teeth and small rigid details.
+\item \code{TaperedCapsule} is exact and cheap, but a chain of circular
+  capsules cannot express a flat/elliptical limb or torso cross-section
+  without visible lobing. It should be limited to small circular features
+  (vessels/tendons or fingers if needed) and not used as the GPU substitute
+  for swept tubes.
+\end{itemize}
+
+\subsection{Missing representation fields}
+
+The current \code{CharacterPrimitive} has \code{layer}, \code{region},
+\code{style}, geometry, \code{blendRadius} and \code{bone}, but no explicit
+\emph{geometric surface/connectivity group}. The builder has no way to say
+``this skin primitive on the thorax and this skin primitive on the upper arm
+belong to the same continuous skin surface'' except by both having
+\code{AnatomicalLayer::SkinEpidermis} and small distance. Conversely there
+is no way to say ``these two structures are in the same tissue layer but must
+never merge'' except by making their blend radius zero and hoping they do not
+touch. A surface group must be an explicit field, independent of region
+(which controls editor visibility and deformation) and independent of style
+(which controls material identity). We will also need per-group and
+per-primitive conservative bounds, blend-expanded bounds, and acceleration
+node records.
+
+\subsection{Counts versus anatomy}
+
+The current default has 1{,}352 primitives, of which 421 are epidermis and
+424 are swept tubes. The problem is not a shortage of primitives: the
+validation render's torso is formed by three large envelopes plus dozens of
+small separate lobe capsules/ellipsoids that are not blended into one
+surface. Adding hundreds of arbitrary ellipsoids would make the field more
+fragmented and slower. The upgrade will instead (a) consolidate duplicate
+skin/face primitives into coherent continuous volumes, (b) use a modest
+number of well-placed profile-driven sweeps and lobes with larger, controlled
+blend radii for anatomical transitions, and (c) keep the total primitive
+count in the same order (the existing tests require $>900$ primitives and
+per-region coverage, and the data model still exposes tissue detail in
+visualization modes).
+
+\section{Proposed improved anatomical geometry architecture}
+\label{sec:proposed-geometry}
+
+\subsection{Explicit surface/connectivity groups and domains}
+
+Add one field to \code{CharacterPrimitive}:
+\begin{lstlisting}[language=C++]
+uint32_t surfaceGroup = 0; // stable connectivity id; 0 = legacy layer group
+\end{lstlisting}
+The composition identity of a primitive is the tuple
+\[
+(\text{layer},\ \text{style},\ \text{surfaceGroup}),
+\]
+while \code{region} remains an editing/deformation/visibility tag only. The
+builder assigns stable semantic ids through a new Vulkan-free helper
+(\fpath{src/geometry/character/CharacterSurfaceGroup.hpp}), for example:
+\begin{itemize}
+\item \code{SkinBody} for the single connected epidermal surface spanning
+  neck, torso, shoulders, arms, hands, hips, legs, feet, head and face skin
+  (so adjacent regions naturally form one continuous surface);
+\item \code{SkinDermisBody} for the dermis;
+\item \code{SubcutaneousFatBody}, \code{VisceralFatBody};
+\item one group per muscle/tendon/fascia/ligament structure (so distinct
+  organs never melt together);
+\item one group per bone (or per connected bone unit such as skull),
+  separate from adjacent bones;
+\item separate eye component groups (sclera/iris/pupil/cornea per side),
+  left/right ear groups, upper/lower dental arches, tongue, gums, one group
+  per nail, hair scalp/brow groups, and facial cartilage/fat pad groups.
+\end{itemize}
+A material style mismatch can never blend because the tuple includes style;
+even if an author puts two styles in one connectivity group, the composition
+splits them into separate material domains. Region boundaries are not used
+for connectivity: skin primitives of thorax, abdomen, pelvis, neck, arms,
+hands, legs, feet, head and face share \code{SkinBody} and smooth-blend
+across those region boundaries where they are spatially close and their
+blend radii allow it.
+
+\subsection{Grouped composition rules shared by CPU and GPU}
+
+For each (layer, style, surfaceGroup) domain $G$ with ordered primitives
+$i=1\ldots n_G$:
+\begin{equation}
+f_G(p) = d_{G,1}(p), \qquad
+f_G(p) \leftarrow \operatorname{smin}\!\left(f_G(p), d_{G,i}(p), k_i\right),
+\quad i=2\ldots n_G.
+\end{equation}
+Between domains:
+\begin{equation}
+F(p) = \min_{G} f_G(p).
+\end{equation}
+This preserves:
+\begin{itemize}
+\item smooth blends \emph{only} within an explicitly connected material
+  domain;
+\item hard boundaries between tissue layers and between distinct surface
+  groups;
+\item deterministic sequential semantics identical on CPU and GPU (the
+  acceleration culling below is exact, not an approximation);
+\item per-primitive blend radii (and an optional global
+  \code{surfaceBlendScale} profile multiplier).
+\end{itemize}
+The maximum blend radius per domain $K_G=\max_{i\in G}k_i$ is used for
+conservative bounds: the group AABB is the union of primitive AABBs expanded
+by $k_i/4$ plus a small epsilon, and the whole-field bounds are expanded
+similarly. The primitive bounds for swept tubes will be made tighter and
+conservative (the current implementation uses the enclosing spheres of each
+station already; the new upload model computes the exact AABB from stations
+and radii).
+
+\subsection{CPU evaluation API and style attribution}
+
+Extend the shared geometry code with:
+\begin{itemize}
+\item a detailed CPU sample result containing distance, layer, style,
+  surface group and winning primitive index;
+\item \code{CharacterGeometryTemplate::evaluateLocalWithStyle(...)};
+\item a new \code{CharacterSdfModel} class (Vulkan-free) that builds the
+  grouped domains, primitive BVH, group BVH and conservative bounds and
+  exposes the same evaluation and normal calculation as the GPU upload
+  representation;
+\item deformer evaluation delegates to the same grouped composition model
+  (or an equivalent linear fold) while preserving layer-mask queries and
+  incremental region caches.
+\end{itemize}
+Material attribution tracks the primitive with the smallest raw primitive
+distance (or the dominant style of the group when styles are homogeneous);
+it never linearly mixes unrelated styles, and because styles are part of the
+domain key, blended surfaces cannot average skin with bone or muscle.
+
+\subsection{Profile-driven anatomical volumes for the builder}
+
+The builder will be reorganised around coherent anatomical envelopes rather
+than stacked blocks:
+\begin{itemize}
+\item \textbf{Continuous axial torso sweep}: one dense profile of
+  cross-sections along the vertical axis from lower pelvis/hip through waist,
+  rib cage, upper chest, shoulder girdle and neck base, with per-station
+  lateral width, depth, anterior-posterior offset and tilt. The existing
+  \code{SweptTube} representation is used directly (up to 32 stations) with
+  smooth Catmull--Rom station placement and anatomical width/depth profiles
+  driven by \code{BodyProportions}, fat silhouette modifiers, muscle volume
+  and the new morphology parameters. Overlaid surface forms (pectoral
+  heads, clavicle ridge, sternal groove, costal margin, serratus, rectus
+  abdominis segments, obliques, scapula spine, infraspinatus, trapezius,
+  erector spinae, lumbar dimples, iliac crest, gluteal fold, gluteus medius)
+  are authored as broad, shallow lobes with large enough blend radii to form
+  continuous relief on this envelope, not as isolated capsules.
+\item \textbf{Continuous limb sweeps}: upper arm, forearm, thigh and calf each
+  become one or two curved swept profiles with anatomical cross-section
+  changes (deltoid cap, biceps/triceps belly, olecranon/condyle flattening,
+  brachioradialis fullness, wrist taper; hip/gluteal transition, quadriceps
+  and hamstring masses, adductor contour, patellar/tibial flattening, calf
+  gastrocnemius heads, soleus taper, Achilles narrowing). Joint transitions
+  are overlapping skin profiles on the correct bones plus modest articular
+  lobes, assigned to the same \code{SkinBody} group so they blend seamlessly
+  in rest and posed space; there are no isolated joint spheres.
+\item \textbf{Hands}: a palm/body volume from wrist to MCP line with a subtle
+  dorsal convexity and palmar concavity, thenar and hypothenar eminences
+  blended into the palm with anatomical volumes, metacarpal dorsal fan, and
+  each finger as continuous tapered elliptical phalanx segments with subtle
+  MCP/PIP/DIP joint widening and fingertip pads. Adjacent finger skin shares
+  \code{SkinBody} with small local blend radii (interdigital web) so fingers
+  remain separate but attached to the palm; nail plates are projected onto
+  the actual dorsal surface of each distal phalanx.
+\item \textbf{Feet}: a coherent lofted foot volume from calcaneus/heel
+  through the midfoot arch to the metatarsal ball, with separate medial
+  longitudinal arch/instep fullness and lateral column, low dorsum toward the
+  toes and a subtle heel/fat pad, plus individual toes with continuous
+  proximal/middle/distal swept shapes, big-toe dominance and realistic fan.
+  Toenails follow the dorsal distal toe surfaces.
+\item \textbf{Head and face}: one integrated facial mask built from an
+  ovoid cranium, forehead/frontal plane, midface/maxilla volume, tapered
+  mandible sweep from ear angle to chin, cheek/malar and buccal pads, all in
+  the skin group with broad blending. Nose bridge/dorsum/tip/alae are one
+  continuous swept structure blended into the face; philtrum and lips are
+  shallow blended forms; eyelids are curved lid curtains that follow the
+  eyeball sphere radius, with upper/lower margins meeting during blink;
+  eyeball iris/pupil/cornea are conformal surface caps, not protruding
+  spheres; ears are a helix/antihelix/lobe assembly attached by a broad
+  blend; eyebrows are thin hair strips embedded on the brow ridge. Duplicate
+  face primitives in \code{buildStaticFacialLayer} and
+  \code{buildAnatomicalFaceDetails} are consolidated so no two lobes
+  describe the same nose/lip/ear/eye.
+\end{itemize}
+
+\subsection{Layer and material integration}
+
+The epidermis is the single visible external skin surface; dermis and
+subcutaneous fat are inset continuous cores/pads that never protrude through
+epidermis; fat changes silhouette through the skin profile and regional fat
+thickness. Internal layers remain available for visualization modes. Nails,
+hair, eyes, teeth, gums, tongue, mucosa, cartilage, bone, muscle, tendon,
+fascia and ligament retain separate styles/layers/domains. Skin thickness and
+fat distribution continue to be driven by the existing profile; new
+morphology controls affect the actual skinned profile parameters.
+
+\section{Proposed GPU rendering and spatial acceleration architecture}
+\label{sec:proposed-gpu}
+
+\subsection{Preserve the 192-byte body record}
+
+\code{DynamicSdfBodyGpu} remains 192 bytes. Add a new body type
+\code{kCharacterField = 12}. A single such record describes the entire
+visible character field. Its unused geometry fields are explicitly
+repurposed and documented:
+\begin{itemize}
+\item \code{boundsMin/Max}: conservative combined world AABB;
+\item \code{shape}: \code{(primitiveCount, sweepStationCount,
+  primitiveNodeCount, groupCount)};
+\item \code{wall0}: word-buffer offsets to primitive records, sweep
+  stations, primitive BVH nodes and group records;
+\item \code{wall1}: word-buffer offset and root index of the group BVH plus
+  the maximum blend radius and a conservative margin;
+\item \code{meta}: seed, region/index reserved, style reserved and type
+  code 12.
+\end{itemize}
+No other body type's fields change. All existing records (brick wall,
+fragments, brick blocks, masonry lattice, capsule/ellipsoid/rounded box test
+records and legacy character test records) keep their exact layout and
+semantics.
+
+\subsection{Character data buffer and descriptor binding}
+
+Set 2 currently has seven storage-buffer bindings (0--6; binding 6 is the
+persistent surface-water SSBO). Add binding 7 as a host-visible coherent
+\code{vec4} word buffer per frame slot, capacity
+\code{kCharacterSdfMaxWords = 65536} (1\,MiB per slot, 3\,MiB total for the
+three frames in flight). The descriptor set layout count becomes 8 and every
+pipeline using the shared octree set-2 layout receives the binding write.
+The controller uploads:
+\begin{enumerate}
+\item \code{CharacterSdfGpuPrimitive} records (7 \code{vec4}: world center,
+  world rotation, radii/blend, bevel/sweep range/style-layer packed,
+  expanded bounds min/max with surface group/region, kind/flags/index);
+\item \code{CharacterSdfGpuSweepStation} records (2 \code{vec4}: position and
+  width radius, orientation normal and thickness radius);
+\item \code{CharacterSdfGpuBvhNode} records for the primitive BVHs and group
+  BVH (2 \code{vec4}: min+child/payload, max+second child);
+\item \code{CharacterSdfGpuGroup} records (3 \code{vec4}: group AABB min/max,
+  primitive range/root, max blend/min cull slope/style/layer/surface group);
+  decoded into specialized structs in GLSL.
+\end{enumerate}
+The renderer gets a \code{setDynamicSdfCharacterWordsOverride()} pointer for
+the controller's word vector; it copies the words into the current frame
+slot and writes the word count into \code{DynamicSdfParamsGpu::counts.z}.
+When no character is active, the count is zero and the buffer holds zeros;
+the shader only reads it for a type-12 body. Binding 7 is written alongside
+the existing dynamic SDF descriptors in the fallback path as a zeroed dummy.
+
+\subsection{Combined field evaluation and conservative culling}
+
+The GPU primitive evaluator mirrors the CPU evaluator exactly for all five
+kinds:
+\begin{itemize}
+\item sphere: $|q|-r$;
+\item conservative ellipsoid: $(|q/r|-1)\min r$;
+\item exact rounded box;
+\item exact round cone/tapered capsule;
+\item swept tube: the same curvature-aware segment loop and elliptical
+  metric, with stations fetched from the sweep-station buffer.
+\end{itemize}
+For each primitive, a conservative lower-bound slope $\sigma_i\in(0,1]$ is
+stored:
+\begin{equation}
+\sigma_i =
+\begin{cases}
+1, & \text{sphere, capsule, rounded box},\\
+\min(r_x,r_y,r_z)/\max(r_x,r_y,r_z), & \text{ellipsoid},\\
+\min_{\text{segments}}\min(r_a,r_b)/\max(r_a,r_b), & \text{swept tube}.
+\end{cases}
+\end{equation}
+Because the field gradient norm is at least $\sigma_i$ in every direction,
+for a point outside a primitive's tight AABB with box distance $L$,
+$d_i(p)\ge \sigma_i L$. For a BVH node, store the minimum $\sigma$ and
+maximum $k$ over its subtree. Its lower bound is
+\begin{equation}
+\operatorname{LB}_{\text{node}}(p) = \sigma_{\min} \operatorname{dist}(p,
+\operatorname{AABB}_{\text{node}}) - k_{\max}.
+\end{equation}
+The BVH is a binary tree over spatially ordered primitives (built with a
+median split; leaves reference primitive ranges in order) and a top-level
+binary tree over groups.
+
+\paragraph{Inside a domain (ordered smooth union).}
+The group BVH traversal evaluates primitives in their fixed order, maintaining
+the current smooth-union value $v$. A node can be skipped exactly when
+\begin{equation}
+\sigma_{\min}\operatorname{dist}(p,\operatorname{AABB}_{\text{node}})
+\ge v + k_{\max},
+\end{equation}
+because every primitive in the node has $d_i\ge v+k_i$, and
+$\operatorname{smin}(v,d_i,k_i)=v$ identically in that case (and $v$ only
+decreases afterwards). This is an exact no-op test, so skipping preserves
+bitwise-identical semantics (up to floating-point association of the same
+ordered evaluation) to the CPU fold.
+
+\paragraph{Across domains (hard minimum).}
+The group BVH is traversed with a branch-and-bound threshold. If a subtree
+node satisfies $\operatorname{LB}_{\text{node}}(p)\ge v_{\text{best}}$, it
+is skipped. The bound is rigorous because for any group $G$ and point
+outside its AABB, every $d_i(p)\ge\sigma_{\min}L$; the sequential smooth
+union of values all $\ge L$ with per-step $k_i\le K_G$ can reduce the value
+by at most $K_G$ (the polynomial blend deficit is bounded by the current
+blend radius; we prove the induction in the implementation notes), so
+$f_G(p)\ge\sigma_{\min}L-K_G$; the node bound follows from
+$\operatorname{dist}(p,\operatorname{AABB}_{\text{node}})\le
+\operatorname{dist}(p,\operatorname{AABB}_G)$ and
+$K_G\le k_{\max}$.
+
+The shader returns both the combined distance and the material style of the
+winning/closest primitive. The field is conservative and has gradient norm
+$\le 1$: each primitive is conservative 1-Lipschitz and the polynomial
+smooth min of 1-Lipschitz fields has gradient equal to the average of the
+two source gradients (weight $1/2$ on each), hence norm $\le 1$. The
+existing $0.72$ step factor remains a conservative safety margin. The
+gradient/normal of the combined character field is computed by central
+differences of the combined evaluator (with a character-appropriate
+epsilon, e.g. $3.5\times 10^{-4}$\,m instead of the old AABB-proportional
+$1.4$\,mm that blurs fingers and eyelids). Hit material/style is carried
+through the existing hit record's material field (for character field hits
+the integer is the style id) and used by shading, GI albedo/reflection
+shading and surface detail, so every path sees consistent material
+attribution. For character-field shadow rays the combined body is not
+skipped wholesale (which would disable all self-shadowing: arm on torso,
+nose on face); instead the existing origin/normal bias is used and the
+shadow march traces the same combined field, so character self-shadowing
+and cast shadows are consistent.
+
+\subsection{Why this architecture}
+
+Compared with alternative acceleration schemes:
+\begin{itemize}
+\item \textbf{Per-primitive flat body list}: current approach; linear scan
+  and no blend, rejected.
+\item \textbf{Per-surface-group bodies with flat primitive loops}: easier
+  primary blending but still linear across $>400$ groups and cannot share
+  one combined normal/shadow field without a second traversal.
+\item \textbf{Single combined body + domain/primitive two-level BVH}
+  (chosen): one body in the existing dynamic loop, exact combined field for
+  every ray type, one combined gradient, bounded memory (well under 1\,MiB)
+  and adaptive candidate pruning. Static topology in the BVH is rebuilt on
+  CPU upload with the current posed primitives; the GPU hierarchy is
+  compatible with arbitrary per-frame animation because bounds, transforms
+  and BVH payloads are uploaded per frame. Incremental CPU rebuilds still
+  keep only dirty anatomical regions dirty; the upload model rebuild is a
+  small flat pass and can be diffed/partially updated later without changing
+  the shader ABI.
+\end{itemize}
+
+\section{Improvements to individual anatomical regions}
+\label{sec:regions}
+
+The following is the concrete geometry authoring plan. All skin primitives
+use the shared \code{SkinBody} connectivity group so they form one surface
+across region boundaries.
+
+\subsection{Torso}
+Replace the three stacked envelopes and large dermis boxes with:
+\begin{enumerate}
+\item one axial profile sweep from pelvis bottom ($y\approx0.86$\,m) to neck
+  base ($y\approx1.55$\,m) with roughly 18--24 stations. Width/depth profiles
+  follow clavicles/shoulders, rib cage, waist, iliac crest and hips, with
+  anterior/posterior offsets for thoracic kyphosis, lumbar lordosis, gluteal
+  projection and abdominal contour. Fat silhouette offsets and
+  \code{torsoVolume} scale the profile smoothly; breathing expands the
+  thoracic stations more than the pelvic ones.
+\item thoracic surface relief: clavicle ridge, suprasternal notch, pectoral
+  major clavicular/sternocostal/abdominal portions, sternal groove, costal
+  margin, serratus anterior slips, intercostal soft contours (subtle),
+  scapular spine, infraspinatus, trapezius upper/middle/lower, latissimus
+  sweep and erector spinae columns. These are broad low-amplitude lobes/sweeps
+  blended with $k\approx0.025$--$0.05$ into the torso profile, restrained by
+  fat thickness/muscle tone so they read as surface form rather than glued
+  ridges.
+\item abdominal relief: rectus abdominis columns with soft tendinous
+  intersections (not raised bars), linea alba/umbilicus depression, external
+  oblique/flank sweep, lumbar dimples, iliac crest and gluteal fold/gluteus
+  maximus/medius transitions into the hip sweep.
+\item dermis: an inset continuous torso sweep (roughly 2--3\,mm inside the
+  epidermis) replacing the three beveled boxes; subcutaneous fat pads remain
+  a coherent layer behind it.
+\end{enumerate}
+
+\subsection{Shoulders and upper limbs}
+\begin{itemize}
+\item Merge clavicle/scapula/acromion skin into the shoulder cap profile:
+  trapezius slope from neck to acromion, clavicle fullness, deltoid
+  anterior/lateral/posterior heads as gentle lobes on a continuous shoulder
+  envelope, axillary fold into the upper arm.
+\item Upper arm: one swept tube from deltoid insertion to supracondylar
+  ridge with elliptical cross-section (wider anterior-posterior at biceps/
+  triceps, flatter near elbow), biceps/brachialis and triceps heads as
+  blended long lobes, not separate capsules.
+\item Elbow: continuous distal upper-arm + proximal forearm overlap on the
+  elbow bone with olecranon point posteriorly and medial/lateral epicondyle
+  contours; no isolated sphere.
+\item Forearm: one swept profile from elbow to wrist with brachioradialis
+  ridge, flexor/extensor mass, tapering radius and flattening at the wrist;
+  tendons/imprints only where they affect silhouette or surface normal.
+\end{itemize}
+
+\subsection{Lower limbs}
+\begin{itemize}
+\item Hip/gluteal skin: hip sweep widening into gluteus maximus/medius
+  contour with gluteal fold and lateral trochanteric flattening, continuous
+  with the pelvic torso envelope and thigh.
+\item Thigh: swept profile from hip to knee with rectus femoris, vastus
+  lateralis/medialis (medial teardrop near knee), sartorius path, adductor
+  inner sweep and hamstring fullness; no separate quadriceps/hamstring
+  spheres.
+\item Knee: distal thigh and proximal lower-leg overlap around patella
+  (subtle anterior plane), medial/lateral condyles and tibial tuberosity;
+  no isolated knee sphere.
+\item Lower leg: tibial crest anterior plane, medial/lateral gastrocnemius
+  heads blended into one calf profile, soleus lower taper, tibialis anterior
+  ridge, peroneal lateral fullness, Achilles narrowing to ankle and malleoli.
+\end{itemize}
+
+\subsection{Head and face}
+\begin{itemize}
+\item Consolidate duplicate facial generation into one integrated face
+  surface. Base: cranium/forehead ovoid, midface volume, mandible sweep from
+  ear angle to chin, cheek/malar and buccal fullness. Blend radius broad
+  enough to produce a continuous facial mask; jaw/chin parameters continue
+  to move the mask.
+\item Nose: single swept dorsum from nasion to tip with tip ellipsoid and
+  alar wings blended into the face and cheek; nostrils implied by alar
+  crease/nostril underside geometry (no external subtraction needed);
+  philtrum shallow blended columns.
+\item Eyes: sclera sphere; iris and pupil as thin conformal caps on the
+  sclera surface at radius $R(1+\epsilon)$ so no bump; cornea thin glossy cap
+  only slightly proud; eyelids as curved upper/lower shells whose inner
+  contact follows radius $R+\text{skin thickness}$, open/closed driven by
+  existing expression/blink fields, caruncle and orbital fat as supporting
+  forms. Brows as thin embedded hair strips.
+\item Mouth: upper/lower lips as shallow swept arcs blended into the
+  surrounding face/chin, cupid's bow/philtrum and corner movement from
+  expression weights, oral cavity/gums/teeth/tongue preserved. Lips do not
+  protrude as separate lobes.
+\item Ears: one integrated pinna (helix, antihelix, concha, tragus,
+  antitragus, lobe) attached to the temporal side with broad root blend;
+  cartilage core inset; ear parameters scale/rotate the whole assembly.
+\item Neck: continuous neck sweep from shoulder girdle to skull base with
+  sternocleidomastoid subtle sweep and trapezius slope; no hard cylinder
+  seam at jaw or clavicle.
+\end{itemize}
+
+\subsection{Hands}
+\begin{itemize}
+\item Palm: rounded anatomical palm volume from wrist to MCP line with
+  dorsal convexity and palmar concavity; thenar eminence (thumb base) and
+  hypothenar eminence blended into the palm; palmar aponeurosis/tendon
+  details as subtle inner-layer geometry; skin creases as shallow geometry
+  only where they affect normal/silhouette, with the rest in material.
+\item Fingers: each digit's phalanges as continuous tapered elliptical swept
+  tubes with slight joint widening at MCP/PIP/DIP and rounded fingertip pads;
+  adjacent digits share the skin group with small local blend radii so the
+  palm-to-finger transition and interdigital webbing are continuous. Remove
+  separate knuckle spheres.
+\item Thumb: opposable CMC/MCP/IP chain with thenar web blending; keep
+  independent articulation/gesture curls.
+\item Nails: conformal thin rounded plates placed on the actual dorsal
+  distal phalanx surface (computed from the distal bone direction and dorsal
+  normal), with cuticle fold; no fixed $-Z$ hack or floating boxes.
+\end{itemize}
+
+\subsection{Feet}
+\begin{itemize}
+\item Foot body: coherent heel-to-ball swept/lofted volume: calcaneus/heel
+  rounded narrow back, rising instep to ankle, medial longitudinal arch and
+  lateral column, widening at the metatarsal ball, low dorsum toward toes.
+  Remove the inflated independent ellipsoid blobs; use blended sweeps for
+  the medial/lateral arches and heel fat pad.
+\item Toes: five continuous tapered swept digits attached to the ball with
+  interdigital blending; hallux larger and slightly separated, lesser toes
+  decreasing with a natural fan; preserve toe curl/spread bones/pose.
+\item Toenails: conformal thin plates on the dorsal distal toe surfaces.
+\item Ankle: malleoli, Achilles insertion and ankle transition continuous
+  with the lower-leg skin; keep ankle alignment/arch/toe articulation.
+\end{itemize}
+
+\section{Normal generation and material evaluation strategy}
+\label{sec:normals-material}
+
+\paragraph{Normals.}
+All GPU normal queries will differentiate the same combined field
+$F(p)$ used for tracing and shadows, not individual primitives. Central
+differences with a small fixed character epsilon
+($3.5\times10^{-4}$\,m) avoid the $1.4$\,mm blur of the old AABB-scaled
+epsilon on eyes/lips/fingers while remaining stable for a $1.75$\,m body.
+CPU \code{evaluateNormal} uses the same combined field (and a matching
+epsilon in the upload-model comparison test). Normals are normalized; at
+smooth-union transitions the gradient averages the two primitive gradients
+(polynomial smooth min property), so shading is continuous across the blend.
+If a surface is flat/degenerate the existing fallback normal is retained.
+Normal evaluation cost will be measured by CPU model queries and reported.
+
+\paragraph{Material attribution and shading.}
+A combined-field sample returns the material style of its nearest/closest
+primitive (styles are domain-separated, so blends never average unrelated
+materials). The hit record carries that style for dynamic character hits;
+\code{rmShadeDynamicHit} uses it instead of a single body's \code{meta.z}.
+All tissue styles keep their existing constants and shader branches:
+skin epidermis/dermis, mucosa, fat, visceral fat, muscle, tendon, fascia,
+ligament, bone, cartilage, teeth, gums, tongue, nail, hair, eye sclera/
+iris/pupil/cornea. Skin shading will be corrected to a natural skin
+response: realistic base albedo, roughness, Fresnel/specular sheen,
+wrapped-diffuse subsurface scattering and subtle high-frequency pore/fold
+detail only at true skin scale (albedo variation $\lesssim 3\%$,
+micro-normal strength $\lesssim 0.015$); remove the large $2.7$\,cm cell
+blotches and $90$\,rad/m sine folds that currently dominate skin. Fine
+pores/wrinkles remain shading detail; silhouette/normal-changing forms such
+as lips, eyelids, knuckles, nails and joints are geometry. Skin parameters
+(\code{SkinParameters} melanin/roughness/SSS/oiliness and regional
+modifiers) will be carried into the character group record (using spare
+group/field slots) where practical so editor values affect rendered skin
+without changing primitive counts.
+
+\paragraph{Ambient occlusion / detail.}
+Cavity AO for character style will use combined-field geometry plus
+style-specific local detail; GI, reflection and refraction albedo queries
+will evaluate the combined field to find the style at the hit point rather
+than reading a single body's \code{meta.z}. No material tricks are used to
+hide geometry seams; all stitches must disappear in the SDF field itself
+(and in neutral SDF-normal debug visualization).
+
+\section{Animation and deformation compatibility}
+\label{sec:animation}
+
+No bone ids, joint types, animation property ids or document schema fields
+are removed. Granular region caching and dirty-region rebuilds remain: a
+profile edit to nose, hand, foot, fat, etc.\ rebuilds only the dirty
+regions, and the deformer/upload model rebuilds only from the current
+primitive snapshot. Because surface groups are stable ids independent of
+region and bone, posed primitives from neighbouring regions (e.g., thorax
+and upper arm at the shoulder, upper arm and forearm at the elbow, hip and
+thigh, palm and finger phalanges) still share a surface domain after each
+region's bone delta is applied. Thus smooth blending and hard tissue
+separation continue in world space under pose, breathing, muscle
+activation, tendon deformation, facial expressions, blinking, gaze, jaw,
+thumb opposition, finger/toe curls, gait and postural sway. The GPU upload
+recomputes world transforms/bounds/BVH from deformed primitives each time a
+region/pose changes; there is no cached rest-pose assumption. Deformation
+continuity tests will compare field values across small joint-angle steps
+and check for cracks/detached components in extreme poses (arms raised,
+elbow flexion, fists, sitting, squatting, forward bending, walking).
+
+When the builder changes skin/face/hand/foot authoring to continuous sweeps,
+the per-region bone assignment must keep each rigid segment on the correct
+bone while overlap regions (elbow, knee, shoulder, wrist, ankle, fingers,
+toes) are assigned to the articulating distal bone or have joint-filling
+lobes on the appropriate bone; this preserves existing articulation and
+avoids cracks. The existing profile fields for breathing/heartbeat/sway,
+muscle activation, fat, skin and facial expressions continue to be applied;
+new morphology fields blend their effects into the profile geometry.
+
+\section{Performance considerations and complexity analysis}
+\label{sec:performance}
+
+\paragraph{Baseline.}
+Current CPU linear evaluation: $0.205$\,ms/query over 1{,}352 primitives
+($\sim 150$\,ns per primitive, \code{-O2} probe). GPU currently uploads
+$\sim 1{,}930$ bodies of 192\,B ($\sim 371$\,KB) plus params per frame, and
+the trace loops all bodies with AABB tests; each sphere-trace step evaluates
+one capsule/ellipsoid/box SDF. Shadows repeat the body loop per shadow ray.
+This is $O(N_{\text{bodies}})$ per ray query and $O(N_{\text{steps}}
+N_{\text{bodies}})$ worst case per primary hit; swept-tube expansion adds
+$2$--$4\times$ bodies only for swept primitives.
+
+\paragraph{Proposed complexity.}
+Let $N_p$ be visible primitives, $N_g$ domains/groups, $B_p$ primitive BVH
+nodes ($\le 2N_p$) and $B_g$ group BVH nodes ($\le 2N_g$). Each SDF sample
+traverses $O(\log N_g)$ group nodes in the common far-field case and
+$O(k_g)$ candidate groups near the point, and inside each candidate domain
+traverses $O(\log N_p + k_p)$ primitive nodes/leaves, where $k_g,k_p$ are
+the locally relevant candidates (typically 1--8 for skin/body queries,
+small for digits/face). Worst-case complexity remains $O(N_p)$ per sample
+if all primitives overlap the query point, but BVH pruning with the exact
+no-op threshold and conservative bounds reduces average evaluated primitives
+by more than an order of magnitude. Memory: primitive records
+$7\times16=112$\,B, sweeps $32$\,B/station, BVH nodes $32$\,B, groups
+$48$\,B; for 1{,}352 primitives with $\sim3{,}300$ stations and $\sim5{,}500$
+nodes this is $\sim230$\,KB per frame slot, well under the 1\,MiB cap.
+Upload uses one memcpy of the word vector per frame; the controller's CPU
+model can optionally skip rebuilding words when the deformer version and
+visibility filters are unchanged. GPU normal evaluation costs 6 combined
+field samples per hit (central differences), with the same BVH pruning;
+shadows use the same field and candidate filtering rather than a flat
+1{,}930-body loop. The shader will keep the existing step budgets and
+conservative $0.72$ factor; no expensive feature is silently disabled.
+Note that the total dynamic body list shrinks from $\sim1{,}930$ to one
+character field record plus any scene dynamic bodies, so the outer body loop
+is effectively free.
+
+\paragraph{New profile diagnostics.}
+The controller/widget will expose measured CPU-side build/upload times,
+surface-group count, active domain count, primitive count, BVH node count,
+character word count/upload bytes, average candidate primitives and BVH nodes
+visited from the CPU mirror of the exact acceleration structure on a fixed
+orbit of rays/sample points, normal evaluation cost, deformer update/region
+rebuild counts, and the existing GPU snapshot/timing fields. GPU frame/render
+timing will be reported from the existing validation/benchmark logs, not
+invented. The widget will add controls grouped as Surface \& Morphology
+(global surface blend scale, continuity, torso volume, shoulder slope,
+limb volume, joint definition, facial softness, hand/foot volume) with
+anatomical presets (e.g., balanced, athletic, soft, slender, powerful), all
+sanitized/validated/serialized with backward-compatible defaults. Existing
+editor sections and controls remain functional.
+
+\section{Implementation phases}
+\label{sec:phases}
+
+\begin{enumerate}
+\item \textbf{Phase 1 --- audit and report (this document).} Complete the
+  source audit, measured baseline, discrepancy analysis and specification.
+\item \textbf{Phase 2 --- composition and GPU acceleration.} Add
+  \code{surfaceGroup}, grouped composition and style attribution in
+  CPU/template/deformer; add \code{CharacterSdfModel} with BVH, conservative
+  bounds/cull slope, GPU word packing and CPU/GPU consistency evaluation;
+  add \code{kCharacterField}, binding 7 buffer/descriptor handling,
+  combined-field GLSL evaluator (including SweptTube), combined gradients,
+  style propagation, self-shadow support and renderer/controller/MyApp
+  overrides; preserve 192-byte body layout; update tests for CPU/GPU
+  consistency, group isolation, layer separation, conservative distance,
+  Lipschitz bounds, blend-expanded AABBs, normals, material attribution.
+\item \textbf{Phase 3 --- anatomy geometry.} Refactor the builder's
+  torso, shoulders/arms, lower limbs, head/face, hands and feet to coherent
+  profile-driven/grouped forms; remove duplicate/bad face and skin blobs;
+  fix nails/eyes/eyelids and dermis inset; keep layers/styles/counts and
+  animation behavior.
+\item \textbf{Phase 4 --- skin/fat/tissue and shading.} Integrate
+  epidermis/dermis/fat cores, improve skin material response, remove
+  procedural marbling, propagate skin kinds where practical; keep tissue
+  separation and material identity.
+\item \textbf{Phase 5 --- deformation and animation.} Verify and, where
+  needed, tune shoulder/elbow/wrist/hip/knee/ankle/trunk/finger/toe skin
+  continuity under poses and incremental updates; ensure groups span
+  regions/bones as intended.
+\item \textbf{Phase 6 --- studio controls and diagnostics.} Add grouped
+  morphology controls/presets and diagnostics (groups, candidates, traversal,
+  timings) to profile/widget/controller without breaking existing UI.
+\item \textbf{Phase 7 --- visual validation.} Capture baseline images before
+  code edits once the baseline can be built, then after images with identical
+  scene/camera/lighting/pose/quality: front, back, left, right, three-quarter,
+  face close-up, left/right hand close-ups, left/right foot close-ups; plus
+  neutral, arms raised, elbow flexion, open hands, closed fists, sitting,
+  squatting, forward bending and walking. Use Maximum graphics quality and
+  the existing validation project/scene.
+\item \textbf{Phase 8 --- tests and performance.} Extend the three existing
+  anatomy tests plus new SDF/anatomy/animation/performance checks; run CPU
+  runners and Maximum-mode app validation; measure before/after build,
+  deformation, upload, candidate counts and GPU/render timings; verify
+  validation-clean logs and zero compiler warnings.
+\item \textbf{Phase 9 --- documentation and delivery.} Update this report
+  with implementation results/measurements and remaining approximations;
+  update affected folder READMEs/API.md, docs/specs, handbook chapters and
+  indexes; commit via \code{MSG="scope: subject" make commit} (staging only
+  task files) once the repository rebase state permits safe commits.
+\end{enumerate}
+
+\section{Testing and visual validation criteria}
+\label{sec:validation-plan}
+
+\subsection{Automated SDF correctness tests}
+\begin{itemize}
+\item CPU/GPU field consistency: evaluate the CPU model and the exact GPU
+  upload representation (including BVH culling) on representative points
+  across torso/limbs/face/hands/feet and all tissue layers; assert
+  conservative agreement and measure/document maximum difference (target
+  $<10^{-4}$\,m for identical ordered arithmetic; culling must be exact).
+\item Smooth-union behaviour: same layer/group blends; same layer different
+  group does not blend; different layer does not blend; group ordering
+  deterministic; blend radius zero yields hard min.
+\item Material attribution: probe blended and adjacent surfaces and verify
+  winning style/layer/group is the nearest raw primitive's style; skin never
+  reports bone/muscle etc.
+\item Conservative distance and Lipschitz: dense grid and line tests with
+  step-size bound $|F(p+\delta)-F(p)|\le |\delta|$; swept tube, ellipsoid,
+  rounded box, capsule and combined fields; candidates/BVH pruning never
+  changes the field.
+\item Blend-expanded AABB: every group and primitive bound encloses its
+  field's zero set and the conservative lower bound holds outside bounds.
+\item Normals: unit length, finite, continuous across group/primitive
+  transitions; combined-field central differences agree with CPU.
+\end{itemize}
+
+\subsection{Anatomy continuity tests}
+Use the deformed world-space field (not merely primitive counts): probe
+transition regions between torso segments (waist/hip/shoulder/neck), shoulder
+and upper arm, elbow, wrist, hip/thigh, knee, ankle, face/nose/lids/lips,
+palm/fingers, heel/arch/toes and verify no hard crease/discontinuity beyond
+an expected surface threshold, no floating components (sample sections are
+connected), and silhouette dimensions meet plausible proportions (e.g.\
+torso width varies smoothly from chest through waist to hips; limbs taper
+smoothly; feet have heel-to-ball length/width profile). Also inspect
+geometry-only SDF-normal debug views to ensure blending is geometric.
+
+\subsection{Animation tests}
+Evaluate field continuity across small joint-angle steps and extreme presets
+for shoulder, elbow, wrist, fingers/thumb, hip, knee, ankle, toes, spine
+bend/rotation, jaw/eyelids/gaze, breathing/heartbeat/sway and walk cycle.
+Check no cracks/detached surface components, stable finger/toe articulation,
+incremental rebuild only dirty regions, and determinism.
+
+\subsection{Performance tests}
+Record CPU construction time, deformer full/incremental update time, CPU
+model build/upload size, active primitives/groups, candidate primitives per
+query, BVH nodes visited, normal calculation cost, GPU body count and
+GPU frame/shadow/secondary-ray timings from real Maximum-mode runs; compare
+against the baseline measurements above. Do not disable required features to
+window-dress performance.
+
+\subsection{Visual validation}
+Use the existing \code{human-anatomy-validation} scene, cameras, studio
+lighting, pose profile and Maximum graphics preset. Save baseline and after
+images under \fpath{logs/human-anatomy-visual-quality/before/} and
+\fpath{logs/human-anatomy-visual-quality/after/}. Required views: front,
+back, left side, right side, three-quarter, face close-up, left hand
+close-up, right hand close-up, left foot close-up, right foot close-up (plus
+existing extra close-ups and top view where useful). Required poses:
+neutral standing, arms raised, elbow flexion, open hands, closed fists,
+sitting, squatting, forward bending, walking. Each image must be rendered
+from the real Vulkan app (not an editor screenshot) at Maximum quality with
+identical camera/lighting/profile between before and after, and logs must
+be validation-clean (no VUID/validation errors/device loss).
+
+\section{Known limitations and remaining approximations}
+\label{sec:limitations}
+
+\begin{itemize}
+\item The character remains an analytic SDF procedural anatomy, not a
+  scanned/medical dataset, finite-element soft-tissue simulation or
+  triangle-mesh character. Fine anatomy (small vessels, individual teeth
+  roots, facial muscle slips) remains simplified.
+\item Smooth unions are ordered polynomial blends in a fixed domain order;
+  very large simultaneous blends across many primitives can slightly shrink
+  or soft-shape small features, and the field is conservative rather than
+  exact Euclidean (ellipsoid/swept-tube distances intentionally
+  under-estimate).
+\item The GPU BVH is rebuilt from the current CPU-deformed primitive list
+  when poses/presets change; per-frame GPU budget still depends on camera
+  close-ups and screen coverage, and worst-case overlapping geometry remains
+  linear. Future work could upload only diff ranges, use SIMD CPU model
+  queries, or add GPU frustum culling.
+\item Skin micro-detail (pores, fine wrinkles, micro-roughness, subsurface
+  scattering) is shading rather than individual geometric displacement;
+  silhouette/normal-changing folds and joints are geometry. Procedural
+  material detail cannot replace poor geometry, and will be kept subtle.
+\item Validation poses are presets with procedural/kinematic deformation,
+  not physically simulated cloth/fat jiggle; existing document/animation
+  formats and property ids remain compatible.
+\item Numerical CPU/GPU differences (float/GLSL arithmetic, interpolation)
+  will be measured and bounded rather than claimed to be bitwise identical;
+  pruned BVH traversal is exact in real arithmetic and will be compared
+  numerically in tests.
+\end{itemize}
+
+\section{Implementation status}
+\label{sec:status}
+
+This section will be updated after the implementation phases with the final
+architecture, measured results, test counts, performance numbers, before/after
+image paths and remaining limitations. At the time of writing it is the
+pre-implementation specification required by Phase~1.
+
+\end{document}
