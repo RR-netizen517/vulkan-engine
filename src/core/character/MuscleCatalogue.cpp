@@ -145,6 +145,889 @@ std::vector<glm::vec3> makePath(const glm::vec3& origin,
     return path;
 }
 
+float pathSideSign(const std::string& id) {
+    const std::string suffix = ".right";
+    if (id.size() >= suffix.size() &&
+        id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return -1.0f;
+    return 1.0f;
+}
+
+std::string muscleBaseId(const std::string& id) {
+    const std::string prefix = "muscle.";
+    const size_t prefixLength =
+        id.compare(0, prefix.size(), prefix) == 0 ? prefix.size() : 0;
+    const size_t dot = id.rfind('.');
+    if (dot != std::string::npos && dot >= prefixLength) {
+        const std::string suffix = id.substr(dot);
+        if (suffix == ".left" || suffix == ".right")
+            return id.substr(prefixLength, dot - prefixLength);
+    }
+    return id.substr(prefixLength);
+}
+
+template <typename OffsetFn>
+std::vector<glm::vec3> buildAnatomicalPath(const glm::vec3& origin,
+                                           const glm::vec3& insertion,
+                                           int pointCount,
+                                           const OffsetFn& offsetAt) {
+    std::vector<glm::vec3> path;
+    path.reserve(static_cast<size_t>(pointCount));
+    for (int i = 0; i < pointCount; ++i) {
+        const float t = static_cast<float>(i) /
+                        static_cast<float>(pointCount - 1);
+        const glm::vec3 chord = glm::mix(origin, insertion, t);
+        path.push_back(chord + offsetAt(t));
+    }
+    path.front() = origin;
+    path.back() = insertion;
+    return path;
+}
+
+// Builds a deterministic muscle-specific trajectory from the rest-space
+// origin/insertion chord plus global and side-signed lateral offset vectors.
+// The side sign mirrors every lateral term so left/right trajectories remain
+// exact reflections; endpoints are always the calibrated attachments.
+std::vector<glm::vec3> makeAnatomicalPath(const std::string& id,
+                                          const glm::vec3& origin,
+                                          const glm::vec3& insertion,
+                                          const glm::vec3& bow,
+                                          float sideSign) {
+    const std::string base = muscleBaseId(id);
+    const float s = sideSign;
+    const float k = CharacterSkeleton::statureScale();
+    const auto make = [&](int count, const auto& offsetFn) {
+        return buildAnatomicalPath(origin, insertion, count, offsetFn);
+    };
+    const auto bell = [](float t) {
+        return std::sin(glm::pi<float>() * t);
+    };
+    const auto spiral = [](float t) {
+        return std::sin(2.0f * glm::pi<float>() * t);
+    };
+
+    // ── Pectoral girdle ────────────────────────────────────────────────
+    if (base == "pectoralis_major") {
+        return make(9, [&](float t) {
+            const float a = bell(t);
+            // Sternal fan sweeps around the anterior chest wall and narrows
+            // posteriorly toward the humeral crest.
+            return bow * a
+                 + glm::vec3(s * k * 0.012f * a * (0.3f + 0.7f * t),
+                             k * 0.008f * a * (0.6f - 0.2f * t),
+                             k * 0.012f * a * (1.0f - 0.4f * t));
+        });
+    }
+    if (base == "pectoralis_major_clavicular") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Descending clavicular fan arches over the upper chest wall.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.4f + 0.6f * t),
+                             k * 0.009f * a * (1.0f - 0.5f * t),
+                             k * 0.010f * a * (0.8f - 0.2f * t));
+        });
+    }
+    if (base == "pectoralis_major_sternocostal") {
+        return make(9, [&](float t) {
+            const float a = bell(t);
+            // Broad sternocostal sheet converges laterally on the humerus.
+            return bow * a
+                 + glm::vec3(s * k * 0.013f * a * (0.35f + 0.65f * t),
+                             k * 0.007f * a * (0.55f - 0.2f * t),
+                             k * 0.012f * a * (1.0f - 0.35f * t));
+        });
+    }
+    if (base == "pectoralis_major_abdominal") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Lower abdominal head lifts obliquely from the costal margin.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.35f + 0.65f * t),
+                             k * 0.011f * a * (0.25f + 0.45f * t),
+                             k * 0.010f * a * (1.0f - 0.35f * t));
+        });
+    }
+    if (base == "pectoralis_minor") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep rib-to-coracoid fan lying posterior to pectoralis major.
+            return bow * a
+                 + glm::vec3(s * k * 0.007f * a * (0.4f + 0.6f * t),
+                             k * 0.007f * a * (0.4f + 0.3f * t),
+                             k * 0.007f * a * (1.0f - 0.4f * t));
+        });
+    }
+
+    // ── Deltoid ────────────────────────────────────────────────────────
+    if (base == "deltoid_anterior") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Anterior head wraps over the shoulder capsule and drops onto
+            // the deltoid tuberosity.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.5f + 0.5f * t),
+                             k * 0.010f * a * (1.0f - 0.5f * t),
+                             k * 0.009f * a * (0.65f + 0.35f * (1.0f - t)));
+        });
+    }
+    if (base == "deltoid_lateral") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Lateral cap bulges over the greater tubercle before tapering.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.7f + 0.3f * t),
+                             k * 0.010f * a * (1.0f - 0.45f * t),
+                             k * 0.002f * a * (0.25f - t));
+        });
+    }
+    if (base == "deltoid_posterior") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Posterior head sweeps around the back of the shoulder.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.5f + 0.5f * t),
+                             k * 0.010f * a * (1.0f - 0.5f * t),
+                             -k * 0.009f * a * (0.65f + 0.35f * (1.0f - t)));
+        });
+    }
+
+    // ── Upper arm ──────────────────────────────────────────────────────
+    if (base == "biceps_brachii") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Anterior arm belly with a gentle radial spiral distally.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a * (0.35f + 0.65f * t),
+                             k * 0.003f * a * (0.5f + 0.5f * (1.0f - t)),
+                             k * 0.010f * a * (1.0f - 0.25f * t));
+        });
+    }
+    if (base == "biceps_long_head") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            const float proximal = 1.0f - t;
+            // Long head wraps lateral to the humeral head, then runs anterior.
+            return bow * (a * 0.75f)
+                 + glm::vec3(s * k * 0.010f * a * (0.35f + 0.65f * proximal),
+                             k * 0.003f * a,
+                             -k * 0.012f * a * proximal * proximal
+                                 + k * 0.010f * a * t * t);
+        });
+    }
+    if (base == "biceps_short_head") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            const float proximal = 1.0f - t;
+            // Short head is more medial/direct and stays anterior to the shaft.
+            return bow * (a * 0.85f)
+                 + glm::vec3(s * k * 0.004f * a * proximal,
+                             k * 0.002f * a,
+                             k * 0.010f * a * (0.45f + 0.55f * t));
+        });
+    }
+    if (base == "brachialis") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep elbow flexor hugging the anterior distal humerus.
+            return bow * a
+                 + glm::vec3(s * k * 0.004f * a * (1.0f - 0.4f * t),
+                             k * 0.003f * a,
+                             k * 0.008f * a * (0.4f + 0.6f * t));
+        });
+    }
+    if (base == "coracobrachialis") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Short medial arm muscle from the coracoid to mid-humerus.
+            return bow * a
+                 + glm::vec3(-s * k * 0.008f * a * (0.6f + 0.4f * t),
+                             k * 0.003f * a,
+                             k * 0.005f * a);
+        });
+    }
+    if (base == "triceps_long_head") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Long head descends posteriorly with a proximal lateral wrap.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.6f + 0.4f * (1.0f - t)),
+                             k * 0.003f * a,
+                             -k * 0.009f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "triceps_lateral_head") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Lateral head bulges over the posterior-lateral humerus.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.5f + 0.5f * (1.0f - t)),
+                             k * 0.002f * a,
+                             -k * 0.006f * a * (1.0f - 0.4f * t));
+        });
+    }
+    if (base == "triceps_medial_head") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Medial head is deep and central along the posterior shaft.
+            return bow * a
+                 + glm::vec3(-s * k * 0.004f * a * (0.5f + 0.5f * t),
+                             k * 0.002f * a,
+                             -k * 0.004f * a);
+        });
+    }
+
+    // ── Rotator cuff and scapular muscles ──────────────────────────────
+    if (base == "infraspinatus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Arcs from the infraspinous fossa around the humeral head.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.25f + 0.75f * t),
+                             k * 0.007f * a * (1.0f - 0.35f * t),
+                             -k * 0.008f * a * (1.0f - 0.35f * t));
+        });
+    }
+    if (base == "supraspinatus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Passes over the supraspinous fossa and under the acromion.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.3f + 0.7f * t),
+                             k * 0.009f * a * (1.0f - 0.4f * t),
+                             -k * 0.006f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "subscapularis") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Anterior scapular surface sweeping to the lesser tubercle.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.3f + 0.7f * t),
+                             k * 0.006f * a,
+                             k * 0.008f * a * (0.6f + 0.4f * t));
+        });
+    }
+    if (base == "teres_minor") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Posterior scapular border arc toward the greater tubercle.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.3f + 0.7f * t),
+                             k * 0.004f * a * (1.0f - 0.3f * t),
+                             -k * 0.007f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "teres_major") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Sweeps from the inferior scapular angle around the posterior
+            // axilla toward the medial humerus.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.35f + 0.65f * t),
+                             k * 0.008f * a * (0.6f - 0.2f * t),
+                             -k * 0.008f * a * (1.0f - 0.7f * t));
+        });
+    }
+
+    // ── Back and posterior trunk ───────────────────────────────────────
+    if (base == "latissimus_dorsi") {
+        return make(9, [&](float t) {
+            const float a = bell(t);
+            // Broad thoracolumbar sweep around the ribcage up to the axilla.
+            return bow * a
+                 + glm::vec3(s * k * 0.016f * a * (1.0f - 0.25f * t),
+                             k * 0.010f * a * (0.8f - 0.35f * t),
+                             -k * 0.012f * a * (1.0f - t)
+                                 + k * 0.008f * a * t * t);
+        });
+    }
+    if (base == "rhomboids" || base == "rhomboid_major") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Flat posterior strap between spinous processes and medial scapula.
+            return bow * a
+                 + glm::vec3(s * k * 0.005f * a * (0.5f + 0.5f * t),
+                             k * 0.005f * a * (0.6f - 0.2f * t),
+                             -k * 0.006f * a * (1.0f - 0.25f * t));
+        });
+    }
+    if (base == "rhomboid_minor") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Superior rhomboid strap descends obliquely to the scapular spine.
+            return bow * a
+                 + glm::vec3(s * k * 0.004f * a * (0.4f + 0.6f * t),
+                             k * 0.006f * a * (0.7f - 0.2f * t),
+                             -k * 0.006f * a * (1.0f - 0.2f * t));
+        });
+    }
+    if (base == "trapezius") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Upper fibers arch over the neck and shoulder toward the spine.
+            return bow * a
+                 + glm::vec3(s * k * 0.014f * a * (0.5f + 0.5f * t),
+                             k * 0.008f * a * (1.0f - 0.3f * t),
+                             -k * 0.009f * a * (0.5f + 0.5f * t));
+        });
+    }
+    if (base == "serratus_anterior") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Muscular slips hug the lateral ribcage before reaching the
+            // medial border of the scapula.
+            return bow * a
+                 + glm::vec3(s * k * 0.012f * a * (0.6f + 0.4f * t),
+                             k * 0.005f * a * (0.6f - 0.2f * t),
+                             -k * 0.008f * a * (1.0f - 0.25f * t));
+        });
+    }
+    if (base == "erector_spinae") {
+        return make(9, [&](float t) {
+            const float a = bell(t);
+            // Lumbar lordosis transitions to thoracic kyphosis in the gutter.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a * (1.0f - 0.2f * t),
+                             k * 0.004f * a * (0.5f - t),
+                             k * 0.012f * spiral(t));
+        });
+    }
+    if (base == "multifidus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Deep segmental paraspinal curve close to the spinous processes.
+            return bow * a
+                 + glm::vec3(s * k * 0.003f * a,
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.008f * spiral(t));
+        });
+    }
+
+    // ── Abdominal wall ─────────────────────────────────────────────────
+    if (base == "rectus_abdominis") {
+        return make(9, [&](float t) {
+            const float a = bell(t);
+            // Vertical segmented strap with a slight anterior lumbar curve.
+            return bow * a
+                 + glm::vec3(s * k * 0.002f * a,
+                             k * 0.003f * a * (0.5f - t),
+                             k * (0.007f * a * (1.0f - 0.3f * t)
+                                  + 0.004f * spiral(t)));
+        });
+    }
+    if (base == "obliques_external") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Broad sheet wraps from the lower ribs around the flank.
+            return bow * a
+                 + glm::vec3(s * k * 0.012f * a * (0.5f + 0.5f * (1.0f - t)),
+                             k * 0.004f * a * (0.5f - t),
+                             k * 0.011f * a * (0.6f + 0.4f * t));
+        });
+    }
+    if (base == "obliques_internal") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Deep oblique fibers sweep upward and laterally around the waist.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.4f + 0.6f * t),
+                             k * 0.003f * a * (t - 0.5f),
+                             k * 0.008f * a * (0.5f + 0.5f * t));
+        });
+    }
+    if (base == "transversus_abdominis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Horizontal corset wraps laterally from pelvis toward the spine.
+            return bow * a
+                 + glm::vec3(s * k * 0.014f * a * (0.6f + 0.4f * (1.0f - t)),
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.010f * a * (0.5f + 0.5f * t));
+        });
+    }
+
+    // ── Pelvis and hip ─────────────────────────────────────────────────
+    if (base == "gluteus_maximus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Broad posterior fan curving around the buttock to the femur.
+            return bow * a
+                 + glm::vec3(s * k * 0.010f * a * (0.4f + 0.6f * (1.0f - t)),
+                             k * 0.004f * a * (0.5f - t),
+                             -k * 0.010f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "gluteus_medius") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Lateral abductor wraps over the ilium toward the trochanter.
+            return bow * a
+                 + glm::vec3(s * k * 0.009f * a * (0.6f + 0.4f * (1.0f - t)),
+                             k * 0.003f * a,
+                             -k * 0.006f * a);
+        });
+    }
+    if (base == "gluteus_minimus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep short abductor close to the lateral ilium.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a,
+                             k * 0.002f * a,
+                             -k * 0.004f * a);
+        });
+    }
+    if (base == "tensor_fasciae_latae") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Long lateral strap bows over the greater trochanter.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.6f + 0.4f * (1.0f - t)),
+                             k * 0.003f * a,
+                             k * 0.008f * a * (0.5f + 0.5f * (1.0f - t)));
+        });
+    }
+    if (base == "iliopsoas") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Deep hip flexor arcs anteriorly over the pelvic brim.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a * (0.3f + 0.7f * t),
+                             k * 0.004f * a * (0.6f - t),
+                             k * 0.010f * a * (0.6f + 0.4f * (1.0f - t)));
+        });
+    }
+    if (base == "pectineus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Short anterior-medial hip flexor/adductor.
+            return bow * a
+                 + glm::vec3(s * k * 0.004f * a * (1.0f - 0.4f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.005f * a * (1.0f - 0.25f * t));
+        });
+    }
+
+    // ── Quadriceps ─────────────────────────────────────────────────────
+    if (base == "rectus_femoris") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Anterior thigh belly arched over the femur toward the patella.
+            return bow * a
+                 + glm::vec3(s * k * 0.005f * a * (0.6f + 0.4f * t),
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.012f * a * (1.0f - 0.25f * t));
+        });
+    }
+    if (base == "vastus_lateralis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Lateral belly bows outward before converging on the patella.
+            return bow * a
+                 + glm::vec3(s * k * 0.012f * a * (0.65f + 0.35f * (1.0f - t)),
+                             k * 0.003f * a,
+                             k * 0.008f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "vastus_medialis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Distal-medial teardrop: fuller belly in the lower half.
+            const float distal = 0.35f + 0.65f * t;
+            return bow * a
+                 + glm::vec3(-s * k * 0.010f * a * distal,
+                             k * 0.003f * a * distal,
+                             k * 0.012f * a * distal);
+        });
+    }
+    if (base == "vastus_intermedius") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep central head hugging the anterior femoral shaft.
+            return bow * (a * 0.85f)
+                 + glm::vec3(0.0f,
+                             k * 0.002f * a,
+                             k * 0.007f * a);
+        });
+    }
+
+    // ── Hamstrings ─────────────────────────────────────────────────────
+    if (base == "biceps_femoris") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Long head sweeps posteriorly and laterally to the fibular head.
+            return bow * a
+                 + glm::vec3(s * k * 0.012f * a * (0.25f + 0.75f * t),
+                             k * 0.003f * a * (0.5f - t),
+                             -k * 0.010f * a * (1.0f - 0.25f * t));
+        });
+    }
+    if (base == "semitendinosus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Medial posterior thigh bowing gently toward the pes anserinus.
+            return bow * a
+                 + glm::vec3(-s * k * 0.007f * a * (0.4f + 0.6f * t),
+                             k * 0.003f * a * (0.5f - t),
+                             -k * 0.008f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "semimembranosus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Deep, broad medial hamstring close to the posterior femur.
+            return bow * a
+                 + glm::vec3(-s * k * 0.009f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.006f * a * (1.0f - 0.25f * t));
+        });
+    }
+
+    // ── Adductors / sartorius / gracilis ───────────────────────────────
+    if (base == "sartorius") {
+        return make(9, [&](float t) {
+            const float a = bell(t);
+            // Long diagonal spiral: lateral-anterior at the ASIS, sweeping
+            // medially across the thigh to the pes anserinus.
+            return glm::vec3(
+                s * k * (0.007f * a + 0.024f * spiral(t)),
+                k * 0.004f * a * (0.5f - t),
+                bow.z * a + k * 0.010f * a * (1.0f - 0.2f * t));
+        });
+    }
+    if (base == "gracilis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Slender medial strap descending toward the pes anserinus.
+            return bow * (a * 0.55f)
+                 + glm::vec3(-s * k * 0.004f * a * (0.3f + 0.7f * t),
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.012f * a * (1.0f - 0.2f * t));
+        });
+    }
+    if (base == "adductor_longus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Fan-shaped medial compartment muscle to the linea aspera.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a * (0.4f + 0.6f * t),
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.007f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "adductor_brevis") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Short deep adductor lying posterior to adductor longus.
+            return bow * a
+                 + glm::vec3(s * k * 0.004f * a,
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.004f * a);
+        });
+    }
+    if (base == "adductor_magnus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Broad deep adductor sweeping down the medial/posterior femur.
+            return bow * (a * 0.55f)
+                 + glm::vec3(-s * k * 0.007f * a * (0.4f + 0.6f * t),
+                             k * 0.004f * a * (0.5f - t),
+                             -k * 0.012f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+
+    // ── Lower leg ──────────────────────────────────────────────────────
+    if (base == "gastrocnemius_medialis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Medial head bulges posteriorly/medially then converges on
+            // the Achilles tendon.
+            return bow * a
+                 + glm::vec3(-s * k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)),
+                             k * 0.003f * a * (0.5f - t),
+                             -k * 0.009f * a * (0.75f + 0.25f * (1.0f - t)));
+        });
+    }
+    if (base == "gastrocnemius_lateralis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Lateral head mirrors the posterior bulge and converges on
+            // the Achilles tendon.
+            return bow * a
+                 + glm::vec3(s * k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)),
+                             k * 0.003f * a * (0.5f - t),
+                             -k * 0.009f * a * (0.75f + 0.25f * (1.0f - t)));
+        });
+    }
+    if (base == "soleus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep central plantar flexor: flatter path close to the bones.
+            return bow * (a * 0.75f)
+                 + glm::vec3(0.0f,
+                             k * 0.002f * a,
+                             -k * 0.004f * a);
+        });
+    }
+    if (base == "tibialis_anterior") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Anterior compartment curve crossing toward the first metatarsal.
+            return bow * a
+                 + glm::vec3(-s * k * 0.005f * a * t,
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.008f * a * (1.0f - 0.25f * t));
+        });
+    }
+    if (base == "tibialis_posterior") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep posterior curve passing behind the medial malleolus.
+            return bow * a
+                 + glm::vec3(-s * k * 0.005f * a * (0.3f + 0.7f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.006f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "peroneus_longus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Lateral fibular belly then a long oblique sweep toward the
+            // medial forefoot.
+            return bow * a
+                 + glm::vec3(s * k * (0.010f * a * (1.0f - t)
+                                      - 0.006f * a * t),
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.008f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "peroneus_brevis") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Shorter lateral curve to the base of the fifth metatarsal.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (1.0f - 0.35f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.006f * a * (0.8f - 0.2f * t));
+        });
+    }
+    if (base == "extensor_digitorum_longus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Anterior compartment belly arching over the ankle.
+            return bow * a
+                 + glm::vec3(s * k * 0.004f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.008f * a * (1.0f - 0.2f * t));
+        });
+    }
+    if (base == "extensor_hallucis_longus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Anterior belly sweeping medially toward the great toe.
+            return bow * a
+                 + glm::vec3(-s * k * 0.006f * a * t,
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.010f * a * (0.8f + 0.2f * (1.0f - t)));
+        });
+    }
+    if (base == "flexor_digitorum_longus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep posterior belly behind the tibia toward the plantar toes.
+            return bow * a
+                 + glm::vec3(0.0f,
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.006f * a * (1.0f - 0.3f * t));
+        });
+    }
+    if (base == "flexor_hallucis_longus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep fibular origin sweeping medially toward the great toe.
+            return bow * a
+                 + glm::vec3(-s * k * 0.005f * a * (0.3f + 0.7f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.007f * a * (1.0f - 0.35f * t));
+        });
+    }
+
+    // ── Forearm ────────────────────────────────────────────────────────
+    if (base == "forearm_flexor_carpi_radialis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Superficial anterior forearm flexor curving toward the wrist.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a * (0.35f + 0.65f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.009f * a * (0.75f + 0.25f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_flexor_carpi_ulnaris") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Medial superficial flexor: anterior belly with a medial bow.
+            return bow * (a * 0.4f)
+                 + glm::vec3(-s * k * 0.006f * a * (0.4f + 0.6f * (1.0f - t)),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.012f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_flexor_digitorum_superficialis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Intermediate anterior flexor with a gentle radial spiral.
+            return bow * a
+                 + glm::vec3(s * k * (0.004f * a + 0.004f * a * spiral(t)),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.009f * a * (0.8f + 0.2f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_flexor_digitorum_profundus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Deep anterior flexor sliding along the ulna toward the carpals.
+            return bow * a
+                 + glm::vec3(s * k * (0.003f * a - 0.004f * a * spiral(t)),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.009f * a * (0.8f + 0.2f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_flexor_pollicis_longus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Radial-sided anterior flexor spiraling toward the thumb.
+            return bow * a
+                 + glm::vec3(s * k * 0.006f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.008f * a * (0.8f + 0.2f * (1.0f - t)));
+        });
+    }
+    if (base == "palmaris_longus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Slender superficial midline flexor.
+            return bow * a
+                 + glm::vec3(s * k * 0.004f * a,
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "pronator_teres") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Oblique anterior forearm muscle from medial elbow to radius.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.5f + 0.5f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             k * 0.008f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "pronator_quadratus") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep transverse pronator hugging the distal radius and ulna.
+            return bow * a
+                 + glm::vec3(s * k * 0.002f * a * (0.5f - t),
+                             k * 0.001f * a * (0.5f - t),
+                             k * 0.004f * a);
+        });
+    }
+    if (base == "brachioradialis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Radial-sided anterior/lateral belly bowing over the forearm.
+            return bow * a
+                 + glm::vec3(s * k * 0.008f * a * (0.5f + 0.5f * t),
+                             k * 0.003f * a * (0.5f - t),
+                             k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_extensor_carpi_radialis") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Posterior forearm extensor arching toward the radial wrist.
+            return bow * a
+                 + glm::vec3(s * k * 0.005f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.007f * a * (0.75f + 0.25f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_extensor_digitorum") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Posterior extensor belly with a gentle ulnar spiral.
+            return bow * a
+                 + glm::vec3(s * k * (0.004f * a - 0.004f * a * spiral(t)),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.008f * a * (0.8f + 0.2f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_extensor_carpi_ulnaris") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Medial posterior extensor curving toward the fifth metacarpal.
+            return bow * a
+                 + glm::vec3(-s * k * 0.005f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.007f * a * (0.75f + 0.25f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_extensor_carpi_radialis_longus") {
+        return make(8, [&](float t) {
+            const float a = bell(t);
+            // Long radial extensor: posterior belly despite the anterior
+            // insertion drift of the metacarpal attachment.
+            return bow * (a * 0.3f)
+                 + glm::vec3(s * k * 0.005f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.014f * a * (0.75f + 0.25f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_extensor_carpi_radialis_brevis") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Shorter radial extensor with a posterior-lateral belly.
+            return bow * (a * 0.3f)
+                 + glm::vec3(s * k * 0.004f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.012f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "forearm_extensor_digiti_minimi") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Medial posterior extensor running to the little finger.
+            return bow * (a * 0.3f)
+                 + glm::vec3(-s * k * 0.005f * a * (0.4f + 0.6f * t),
+                             k * 0.002f * a * (0.5f - t),
+                             -k * 0.013f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+    if (base == "supinator") {
+        return make(7, [&](float t) {
+            const float a = bell(t);
+            // Deep proximal wrap around the radius with a mild posterior bow.
+            return bow * (a * 0.4f)
+                 + glm::vec3(s * k * 0.008f * a * (0.4f + 0.6f * t),
+                             k * 0.003f * a * (0.4f + 0.3f * (1.0f - t)),
+                             -k * 0.009f * a * (0.7f + 0.3f * (1.0f - t)));
+        });
+    }
+
+    // ── Diaphragm ──────────────────────────────────────────────────────
+    if (base == "diaphragm") {
+        return make(7, [&](float t) {
+            // Dome rises from the lumbar origin toward the sternal attachment.
+            return bow * bell(t);
+        });
+    }
+
+    // Intrinsic hand and facial muscles keep the compact smooth arc.
+    return makePath(origin, insertion, bow);
+}
+
 float estimateVolume(const std::vector<glm::vec3>& path, float radius,
                      const std::vector<float>& profile) {
     float length = 0.0f;
@@ -178,8 +1061,10 @@ void addOne(std::vector<MuscleDefinition>& out, const std::string& id,
         CharacterSkeleton::calibratedRestPoint(insertionBone, insertionWorld);
     def.originLocal = toBoneLocal(restWorld, originBone, calibratedOrigin);
     def.insertionLocal = toBoneLocal(restWorld, insertionBone, calibratedInsertion);
-    def.restPath = makePath(calibratedOrigin, calibratedInsertion,
-                            bow * CharacterSkeleton::statureScale());
+    const glm::vec3 scaledBow = bow * CharacterSkeleton::statureScale();
+    const float sideSign = pathSideSign(id);
+    def.restPath = makeAnatomicalPath(id, calibratedOrigin, calibratedInsertion,
+                                      scaledBow, sideSign);
     def.bellyProfile = profileFor(profile);
     const glm::vec3 fiber = calibratedInsertion - calibratedOrigin;
     def.fiberDirection = glm::length(fiber) > 1.0e-5f
