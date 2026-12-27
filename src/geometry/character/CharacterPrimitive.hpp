@@ -46,5 +46,10 @@ struct CharacterPrimitive {
     // without long capsule-cap overlap; 1 = standard rounded capsule caps.
     float sweepCapScale = 1.0f;
     uint32_t depthLayer = 0;  // muscle depth: 0 superficial, 1 intermediate, 2 deep
+    // Compact semantic sub-id within a shared surface group (currently the
+    // 0..19 posed nail digit frame for nail plates/cuticles; 0 elsewhere),
+    // packed into GPU word 4 .w (`boundsMinGroup.w`) without changing record
+    // sizes.
+    uint32_t surfaceSubId = 0u;
     std::vector<CharacterSweepSample> sweep;
 };

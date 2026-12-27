@@ -142,6 +142,7 @@ struct RawPrimitive {
     uint32_t layer = 0u;
     uint32_t region = 0u;
     uint32_t surfaceGroup = 0u;
+    uint32_t surfaceSubId = 0u;
     glm::vec3 center{0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec3 radii{0.1f, 0.1f, 0.1f};
@@ -170,7 +171,7 @@ float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
         const float l2 = glm::dot(ab, ab);
         if (l2 < 1.0e-12f) {
             const float r = std::max(std::min(s.aWidth, s.aThickness),
-                                     1.0e-4f);
+                                     5.0e-6f);
             const float d = glm::length(q - s.a) - r;
             best = best >= 1.0e29f ? d
                                    : smoothMinDistance(best, d, 0.35f * r);
@@ -184,12 +185,12 @@ float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
         if (ul2 > 1.0e-12f) up *= glm::inversesqrt(ul2);
         else up = glm::vec3(0.0f, 0.0f, 1.0f);
         const glm::vec3 side = glm::cross(tangent, up);
-        const float ra = std::max(glm::mix(std::max(s.aWidth, 1.0e-4f),
-                                           std::max(s.bWidth, 1.0e-4f), t),
-                                  1.0e-4f);
-        const float rb = std::max(glm::mix(std::max(s.aThickness, 1.0e-4f),
-                                           std::max(s.bThickness, 1.0e-4f), t),
-                                  1.0e-4f);
+        const float ra = std::max(glm::mix(std::max(s.aWidth, 5.0e-6f),
+                                           std::max(s.bWidth, 5.0e-6f), t),
+                                  5.0e-6f);
+        const float rb = std::max(glm::mix(std::max(s.aThickness, 5.0e-6f),
+                                           std::max(s.bThickness, 5.0e-6f), t),
+                                  5.0e-6f);
         const float cap = std::min(ra, rb);
         const float x = glm::dot(v, side);
         const float y = glm::dot(v, up);
@@ -202,9 +203,15 @@ float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
                              std::pow(uy, profilePower),
                              1.0f / profilePower);
         }
-        const float capZ = std::max(cap * sweepCapScale, 1.0e-4f);
-        const float metric = std::sqrt(cross * cross + (z / capZ) * (z / capZ));
-        const float d = (metric - 1.0f) * cap;
+        const float capZ = std::max(cap * sweepCapScale, 5.0e-6f);
+        const float uz = z / capZ;
+        const float k0 = std::sqrt(cross * cross + uz * uz);
+        // Conservative 1-Lipschitz swept metric: clamp the distance scale to
+        // the smallest semi-axis (cross-section or flattened cap) so the
+        // field never overestimates distance for sphere tracing or culling
+        // while preserving the superellipse/rounded-cap zero surface.
+        const float radial = std::min(cap, capZ);
+        const float d = (k0 - 1.0f) * radial;
         best = best >= 1.0e29f ? d : std::min(best, d);
     }
     return best;
@@ -359,6 +366,7 @@ float cullSlopeFor(const CharacterPrimitive& p) {
             // ||z||_2 <= 2^(1/2 - 1/p) ||z||_p for 2D cross-sections.
             slope /= std::pow(2.0f, 0.5f - 1.0f / power);
         }
+        slope *= std::min(1.0f, std::clamp(p.sweepCapScale, 0.05f, 1.5f));
         return std::max(slope, 1.0e-4f);
     }
     return 1.0f;
@@ -799,6 +807,7 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
         raw.layer = static_cast<uint32_t>(p.layer);
         raw.region = static_cast<uint32_t>(p.region);
         raw.surfaceGroup = p.surfaceGroup;
+        raw.surfaceSubId = p.surfaceSubId;
         raw.center = p.center;
         raw.rotation = p.rotation;
         raw.radii = p.radii;
@@ -1038,7 +1047,8 @@ void CharacterSdfModel::packGpuWords(std::vector<glm::vec4>& outWords,
                                   packedStyleLayer);
         rec.boundsMinGroup = glm::vec4(
             p.sweepCapScale, p.profilePower,
-            static_cast<float>(p.surfaceGroup), 0.0f);
+            static_cast<float>(p.surfaceGroup),
+            static_cast<float>(p.surfaceSubId));
         rec.boundsMaxRegion = glm::vec4(p.boundsMax,
                                         static_cast<float>(p.region));
         rec.meta = glm::vec4(static_cast<float>(p.originalIndex), p.cullSlope,
@@ -1102,6 +1112,8 @@ float CharacterSdfModel::evaluatePackedWords(
         p.layer = packed / 32u;
         p.surfaceGroup =
             static_cast<uint32_t>(rec.boundsMinGroup.z + 0.5f);
+        p.surfaceSubId =
+            static_cast<uint32_t>(rec.boundsMinGroup.w + 0.5f);
         p.sweepCapScale = rec.boundsMinGroup.x;
         p.profilePower = rec.boundsMinGroup.y;
         p.region = static_cast<uint32_t>(rec.boundsMaxRegion.w + 0.5f);

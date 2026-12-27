@@ -2,12 +2,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace {
 
 float clamp01(float v) {
     if (!std::isfinite(v)) return 0.0f;
     return std::clamp(v, 0.0f, 1.0f);
+}
+
+uint32_t hashRegion(uint32_t x) {
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+float unitHash(uint32_t h) {
+    return static_cast<float>(h & 0x00FFFFFFu) / 16777215.0f;
 }
 
 void configureRegion(SkinRegionModifiers& m, float elasticity, float tension,
@@ -165,16 +179,35 @@ float SkinParameters::wrinkleField(CharacterRegion regionId,
     if (driver <= 1.0e-4f) return 0.0f;
     const float facial = characterRegionIsFacial(regionId) ||
                          regionId == CharacterRegion::Head ? 1.0f : 0.45f;
-    // Directional crease ridges derived from rest-space coordinates; the
-    // frequency is coherent on limbs/face and deterministic everywhere.
-    const float creaseA = 0.5f + 0.5f * std::cos(
-        (restLocal.y * 260.0f + restLocal.x * 34.0f) * facial);
-    const float creaseB = 0.5f + 0.5f * std::cos(
-        (restLocal.z * 210.0f - restLocal.y * 58.0f) * facial + 1.3f);
-    const float fold = std::pow(std::max(0.0f, std::sin(restLocal.x * 140.0f +
-                                                        restLocal.y * 90.0f)),
+    // Deterministic region-specific crease orientation rather than one
+    // uniform sinusoidal band pattern over the entire character. Two
+    // anisotropic smooth ridge trains combine with a fainter cross-fold; the
+    // 0.30 base keeps the mask continuous across fold intersections.
+    const uint32_t reg = hashRegion(
+        static_cast<uint32_t>(regionId) + 0x9e3779b9u);
+    const float angleA = unitHash(reg) * 6.2831853f;
+    const float angleB = angleA + 0.9f + 1.1f * unitHash(reg ^ 0x51ed270bu);
+    const float phaseA = unitHash(reg ^ 0x27d4eb2fu) * 6.2831853f;
+    const float phaseB = unitHash(reg ^ 0x165667b1u) * 6.2831853f;
+    const float freqA = (150.0f + 170.0f * unitHash(reg ^ 0x7f4a7c15u)) *
+                        facial;
+    const float freqB = (190.0f + 210.0f * unitHash(reg ^ 0x94d049bbu)) *
+                        facial;
+    const glm::vec3 dirA(std::cos(angleA), std::sin(angleA),
+                         0.35f * std::cos(angleA * 1.7f));
+    const glm::vec3 dirB(std::cos(angleB), std::sin(angleB),
+                         -0.30f * std::sin(angleB * 1.3f));
+    const float ridgeA = 0.5f + 0.5f * std::cos(glm::dot(restLocal, dirA) *
+                                                freqA + phaseA);
+    const float ridgeB = 0.5f + 0.5f * std::cos(glm::dot(restLocal, dirB) *
+                                                freqB + phaseB);
+    const float fold = std::pow(0.5f + 0.5f * std::cos(
+                                   glm::dot(restLocal, dirA + dirB * 0.4f) *
+                                   (freqA * 0.65f) + phaseB * 1.4f),
                                 2.0f);
-    const float pattern = clamp01(0.58f * creaseA + 0.30f * creaseB + 0.12f * fold);
+    const float shaped = 0.55f * ridgeA * ridgeA +
+                         0.30f * ridgeB * ridgeB + 0.15f * fold;
+    const float pattern = clamp01(0.30f + 0.70f * shaped);
     return clamp01(driver * pattern * (0.55f + 0.45f * driver));
 }
 

@@ -452,6 +452,12 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "browHeight", face.browHeight);
     setN(fa, "browArch", face.browArch);
     setN(fa, "browThickness", face.browThickness);
+    setN(fa, "upperEyelashDensity", face.upperEyelashDensity);
+    setN(fa, "lowerEyelashDensity", face.lowerEyelashDensity);
+    setN(fa, "eyelashLength", face.eyelashLength);
+    setN(fa, "eyelashThickness", face.eyelashThickness);
+    setN(fa, "eyelashCurvature", face.eyelashCurvature);
+    setN(fa, "eyelashVariation", face.eyelashVariation);
     setN(fa, "noseBridgeHeight", face.noseBridgeHeight);
     setN(fa, "noseBridgeWidth", face.noseBridgeWidth);
     setN(fa, "noseTipProjection", face.noseTipProjection);
@@ -662,6 +668,12 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "browHeight", q.browHeight);
         readN(*fa, "browArch", q.browArch);
         readN(*fa, "browThickness", q.browThickness);
+        readN(*fa, "upperEyelashDensity", q.upperEyelashDensity);
+        readN(*fa, "lowerEyelashDensity", q.lowerEyelashDensity);
+        readN(*fa, "eyelashLength", q.eyelashLength);
+        readN(*fa, "eyelashThickness", q.eyelashThickness);
+        readN(*fa, "eyelashCurvature", q.eyelashCurvature);
+        readN(*fa, "eyelashVariation", q.eyelashVariation);
         readN(*fa, "noseBridgeHeight", q.noseBridgeHeight);
         readN(*fa, "noseBridgeWidth", q.noseBridgeWidth);
         readN(*fa, "noseTipProjection", q.noseTipProjection);

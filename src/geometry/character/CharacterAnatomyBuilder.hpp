@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <vector>
 
 #include "src/core/character/CharacterAnatomyProfile.hpp"
+#include "src/core/character/CharacterNailFrame.hpp"
 #include "src/core/character/CharacterRegion.hpp"
 #include "src/core/character/CharacterSkeleton.hpp"
 #include "src/core/character/MuscleActivationState.hpp"
@@ -41,4 +43,9 @@ public:
                                       const CharacterAnatomyProfile& profile,
                                       const SkeletonPose& basePose,
                                       float timeSeconds = 0.0f);
+
+    // Extract the 20 posed nail plate coordinate frames (left/right hands and
+    // feet, digits 0..4) from built primitives for the GPU skin sidecar.
+    static std::array<CharacterNailFrame, 20> extractNailFrames(
+        const std::vector<CharacterPrimitive>& primitives);
 };

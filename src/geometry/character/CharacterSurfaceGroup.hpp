@@ -42,6 +42,8 @@ struct CharacterSurfaceGroupId {
     static constexpr uint32_t kLipUpper = 20u;
     static constexpr uint32_t kLipLower = 21u;
     static constexpr uint32_t kMucosaEye = 22u;
+    static constexpr uint32_t kHairLashLeft = 23u;
+    static constexpr uint32_t kHairLashRight = 24u;
 
     // Range bases for per-structure / per-digit domains.
     static constexpr uint32_t kBoneBase = 100u;       // + bone index (133)
@@ -49,7 +51,8 @@ struct CharacterSurfaceGroupId {
     static constexpr uint32_t kTendonBase = 600u;     // + catalogue index
     static constexpr uint32_t kFasciaBase = 800u;     // + catalogue index
     static constexpr uint32_t kLigamentBase = 1000u;  // + structure index
-    static constexpr uint32_t kNailBase = 1100u;      // + side*5 + digit
+    static constexpr uint32_t kNailBase = 1100u;      // fingers: + side*5 + digit
+    static constexpr uint32_t kNailFootBase = 1110u;  // toes: + side*5 + digit
     static constexpr uint32_t kHandFasciaBase = 1200u;  // + side
     static constexpr uint32_t kFootFasciaBase = 1210u;  // + side
     static constexpr uint32_t kFacialFatBase = 1300u;   // + region
@@ -71,5 +74,8 @@ struct CharacterSurfaceGroupId {
     }
     static constexpr uint32_t nail(bool left, int digit) {
         return kNailBase + (left ? 0u : 5u) + static_cast<uint32_t>(digit);
+    }
+    static constexpr uint32_t nailToe(bool left, int digit) {
+        return kNailFootBase + (left ? 0u : 5u) + static_cast<uint32_t>(digit);
     }
 };

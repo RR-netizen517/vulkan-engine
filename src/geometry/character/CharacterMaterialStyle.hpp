@@ -33,6 +33,7 @@ enum class CharacterMaterialStyle : uint32_t {
     Tongue = 22,
     Ligament = 23,
     EyeCornea = 24,
+    Eyelash = 25,
     Count
 };
 

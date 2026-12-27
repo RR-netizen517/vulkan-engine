@@ -22,6 +22,15 @@ struct FacialParameters {
     float browArch = 0.5f;
     float browThickness = 0.5f;
 
+    // Procedural eyelash controls (deterministic, backwards-compatible
+    // defaults for older documents).
+    float upperEyelashDensity = 0.44f;
+    float lowerEyelashDensity = 0.22f;
+    float eyelashLength = 0.55f;
+    float eyelashThickness = 0.45f;
+    float eyelashCurvature = 0.55f;
+    float eyelashVariation = 0.45f;
+
     // Nose.
     float noseBridgeHeight = 0.5f;
     float noseBridgeWidth = 0.5f;

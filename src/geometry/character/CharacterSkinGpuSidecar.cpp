@@ -1,0 +1,143 @@
+#include "src/geometry/character/CharacterSkinGpuSidecar.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+float clamp01(float v) {
+    if (!std::isfinite(v)) return 0.0f;
+    return std::clamp(v, 0.0f, 1.0f);
+}
+
+glm::vec3 representativeRestPoint(CharacterRegion region) {
+    switch (region) {
+        case CharacterRegion::Head: return {0.0f, 1.70f, -0.02f};
+        case CharacterRegion::Neck: return {0.0f, 1.50f, 0.03f};
+        case CharacterRegion::Thorax: return {0.06f, 1.33f, 0.08f};
+        case CharacterRegion::Abdomen: return {0.03f, 1.12f, 0.08f};
+        case CharacterRegion::Pelvis: return {0.06f, 0.94f, 0.05f};
+        case CharacterRegion::Face: return {0.03f, 1.61f, 0.08f};
+        case CharacterRegion::LeftEye:
+        case CharacterRegion::RightEye: return {0.03f, 1.64f, 0.08f};
+        case CharacterRegion::LeftEar:
+        case CharacterRegion::RightEar: return {0.07f, 1.61f, 0.0f};
+        case CharacterRegion::Mouth: return {0.012f, 1.57f, 0.09f};
+        case CharacterRegion::Nose: return {0.01f, 1.60f, 0.10f};
+        default: break;
+    }
+    if (characterRegionIsHandDigit(region))
+        return {characterRegionIsLeft(region) ? 0.21f : -0.21f, 0.83f,
+                0.01f};
+    if (characterRegionIsFootToes(region))
+        return {characterRegionIsLeft(region) ? 0.09f : -0.09f, 0.035f,
+                0.12f};
+    const bool left = characterRegionIsLeft(region);
+    const float x = left ? 0.18f : -0.18f;
+    switch (region) {
+        case CharacterRegion::LeftHand:
+        case CharacterRegion::RightHand: return {x, 0.80f, 0.01f};
+        case CharacterRegion::LeftForearm:
+        case CharacterRegion::RightForearm: return {x, 1.02f, 0.02f};
+        case CharacterRegion::LeftUpperArm:
+        case CharacterRegion::RightUpperArm: return {x, 1.28f, 0.02f};
+        case CharacterRegion::LeftThigh:
+        case CharacterRegion::RightThigh: return {left ? 0.10f : -0.10f,
+                                                  0.70f, 0.04f};
+        case CharacterRegion::LeftLowerLeg:
+        case CharacterRegion::RightLowerLeg: return {left ? 0.09f : -0.09f,
+                                                     0.34f, -0.02f};
+        case CharacterRegion::LeftFoot:
+        case CharacterRegion::RightFoot: return {left ? 0.09f : -0.09f,
+                                                 0.04f, 0.04f};
+        default: return {0.0f, 1.1f, 0.06f};
+    }
+}
+
+}  // namespace
+
+uint32_t CharacterSkinGpuSidecar::append(
+    std::vector<glm::vec4>& words, const SkinParameters& skin,
+    const std::array<float, kCharacterRegionCount>& wrinkleDrivers,
+    const std::array<CharacterNailFrame, 20>& nailFrames) {
+    const uint32_t offset = static_cast<uint32_t>(words.size());
+    words.resize(offset + kTotalWords, glm::vec4(0.0f));
+    const uint32_t base = offset;
+    words[base + 0u] = glm::vec4(
+        static_cast<float>(kVersion),
+        static_cast<float>(kCharacterRegionCount),
+        static_cast<float>(kNailFrameCount), 1.0f);
+    words[base + 1u] = glm::vec4(skin.melanin, skin.roughness,
+                                 skin.poreSize, skin.sssStrength);
+    words[base + 2u] = glm::vec4(skin.oiliness, skin.wrinkleDepth,
+                                 skin.epidermisThicknessMm,
+                                 skin.dermisThicknessMm);
+    words[base + 3u] = glm::vec4(skin.elasticity, skin.tension, 0.0f, 0.0f);
+    for (size_t i = 0; i < kCharacterRegionCount; ++i) {
+        const CharacterRegion r = static_cast<CharacterRegion>(i);
+        const uint32_t w = base + kRegionOffset +
+                           static_cast<uint32_t>(i) * kRegionWords;
+        words[w + 0u] = glm::vec4(
+            skin.regionRoughness(r), skin.regionPore(r),
+            skin.regionWrinkle(r), skin.regionSss(r));
+        words[w + 1u] = glm::vec4(
+            skin.regionOiliness(r), skin.regionMelanin(r),
+            skin.totalThicknessMm(r), clamp01(wrinkleDrivers[i]));
+    }
+    for (size_t i = 0; i < kNailFrameCount; ++i) {
+        const CharacterNailFrame& f = nailFrames[i];
+        const uint32_t w = base + kNailFrameOffset +
+                           static_cast<uint32_t>(i) * kNailFrameWords;
+        words[w + 0u] = glm::vec4(f.center, f.halfLength);
+        words[w + 1u] = glm::vec4(f.along, f.halfWidth);
+        words[w + 2u] = glm::vec4(f.dorsal, f.halfThickness);
+    }
+    return offset;
+}
+
+float CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+    const SkinParameters& skin, CharacterRegion region, float jointBendRad,
+    float expressionWeight, float fatThicknessM, float postureStrain) {
+    return clamp01(skin.wrinkleField(region, representativeRestPoint(region),
+                                     jointBendRad, expressionWeight,
+                                     fatThicknessM, postureStrain));
+}
+
+bool CharacterSkinGpuSidecar::decodeRegion(const std::vector<glm::vec4>& words,
+                                           uint32_t offset,
+                                           CharacterRegion region,
+                                           float& roughness, float& pore,
+                                           float& wrinkle, float& sss,
+                                           float& oiliness, float& melanin,
+                                           float& thicknessMm,
+                                           float& wrinkleDriver) {
+    if (words.size() < offset + kTotalWords) return false;
+    const uint32_t i = static_cast<uint32_t>(region);
+    if (i >= static_cast<uint32_t>(kCharacterRegionCount)) return false;
+    const uint32_t w = offset + kRegionOffset + i * kRegionWords;
+    roughness = words[w + 0u].x;
+    pore = words[w + 0u].y;
+    wrinkle = words[w + 0u].z;
+    sss = words[w + 0u].w;
+    oiliness = words[w + 1u].x;
+    melanin = words[w + 1u].y;
+    thicknessMm = words[w + 1u].z;
+    wrinkleDriver = words[w + 1u].w;
+    return true;
+}
+
+bool CharacterSkinGpuSidecar::decodeNailFrame(
+    const std::vector<glm::vec4>& words, uint32_t offset, uint32_t frameIndex,
+    CharacterNailFrame& out) {
+    if (words.size() < offset + kTotalWords || frameIndex >= kNailFrameCount)
+        return false;
+    const uint32_t w = offset + kNailFrameOffset + frameIndex * kNailFrameWords;
+    out.center = glm::vec3(words[w + 0u]);
+    out.halfLength = words[w + 0u].w;
+    out.along = glm::vec3(words[w + 1u]);
+    out.halfWidth = words[w + 1u].w;
+    out.dorsal = glm::vec3(words[w + 2u]);
+    out.halfThickness = words[w + 2u].w;
+    out.toe = (frameIndex >= 5u && frameIndex < 10u) || frameIndex >= 15u;
+    return out.halfLength > 0.0f;
+}

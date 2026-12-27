@@ -52,7 +52,7 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
     if (sweep.empty()) return glm::length(q) - std::max(p.radii.x, 0.001f);
     if (sweep.size() == 1) {
         const float r = std::max(std::min(sweep[0].radii.x, sweep[0].radii.y),
-                                 1.0e-4f);
+                                 5.0e-6f);
         return glm::length(q - sweep[0].position) - r;
     }
     const size_t count = std::min(sweep.size(), kMaxSweepSamples);
@@ -64,7 +64,7 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
         const float l2 = glm::dot(ab, ab);
         if (l2 < 1.0e-12f) {
             const float r = std::max(std::min(sweep[i].radii.x,
-                                              sweep[i].radii.y), 1.0e-4f);
+                                              sweep[i].radii.y), 5.0e-6f);
             best = std::min(best, glm::length(q - a) - r);
             continue;
         }
@@ -100,10 +100,10 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
         else up /= upLen;
         const glm::vec3 side = glm::cross(tangent, up);
 
-        const float ra = glm::mix(std::max(sweep[i].radii.x, 1.0e-4f),
-                                  std::max(sweep[i + 1].radii.x, 1.0e-4f), t);
-        const float rb = glm::mix(std::max(sweep[i].radii.y, 1.0e-4f),
-                                  std::max(sweep[i + 1].radii.y, 1.0e-4f), t);
+        const float ra = glm::mix(std::max(sweep[i].radii.x, 5.0e-6f),
+                                  std::max(sweep[i + 1].radii.x, 5.0e-6f), t);
+        const float rb = glm::mix(std::max(sweep[i].radii.y, 5.0e-6f),
+                                  std::max(sweep[i + 1].radii.y, 5.0e-6f), t);
         const float cap = std::min(ra, rb);
         const float x = glm::dot(v, side);
         const float y = glm::dot(v, up);
@@ -117,9 +117,11 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
                              1.0f / power);
         }
         const float capZ = std::max(cap * std::clamp(p.sweepCapScale, 0.05f,
-                                                     1.5f), 1.0e-4f);
-        const float metric = std::sqrt(cross * cross + (z / capZ) * (z / capZ));
-        const float distance = (metric - 1.0f) * cap;
+                                                     1.5f), 5.0e-6f);
+        const float uz = z / capZ;
+        const float k0 = std::sqrt(cross * cross + uz * uz);
+        const float radial = std::min(cap, capZ);
+        const float distance = (k0 - 1.0f) * radial;
         best = std::min(best, distance);
     }
     return best;
@@ -395,7 +397,8 @@ uint64_t CharacterGeometryTemplate::computeContentHash() const {
             << "|" << p.blendRadius << "|" << p.bevel
             << "|" << p.profilePower
             << "|" << p.sweepCapScale
-            << "|" << p.depthLayer << "|" << p.surfaceGroup;
+            << "|" << p.depthLayer << "|" << p.surfaceGroup
+            << "|" << p.surfaceSubId;
         if (p.kind == CharacterPrimitiveKind::SweptTube) {
             out << "|s" << p.sweep.size();
             for (const CharacterSweepSample& s : p.sweep) {

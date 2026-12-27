@@ -29,6 +29,12 @@ void FacialParameters::sanitize() {
     browHeight = clampFinite(browHeight, 0.0f, 1.0f, 0.5f);
     browArch = clampFinite(browArch, 0.0f, 1.0f, 0.5f);
     browThickness = clampFinite(browThickness, 0.0f, 1.0f, 0.5f);
+    upperEyelashDensity = clamp01(upperEyelashDensity);
+    lowerEyelashDensity = clamp01(lowerEyelashDensity);
+    eyelashLength = clamp01(eyelashLength);
+    eyelashThickness = clamp01(eyelashThickness);
+    eyelashCurvature = clamp01(eyelashCurvature);
+    eyelashVariation = clamp01(eyelashVariation);
     noseBridgeHeight = clampFinite(noseBridgeHeight, 0.0f, 1.0f, 0.5f);
     noseBridgeWidth = clampFinite(noseBridgeWidth, 0.0f, 1.0f, 0.5f);
     noseTipProjection = clampFinite(noseTipProjection, 0.0f, 1.0f, 0.55f);
@@ -88,6 +94,12 @@ bool FacialParameters::valid() const {
            eq(copy.eyelidOpenRight, eyelidOpenRight) &&
            eq(copy.browHeight, browHeight) && eq(copy.browArch, browArch) &&
            eq(copy.browThickness, browThickness) &&
+           eq(copy.upperEyelashDensity, upperEyelashDensity) &&
+           eq(copy.lowerEyelashDensity, lowerEyelashDensity) &&
+           eq(copy.eyelashLength, eyelashLength) &&
+           eq(copy.eyelashThickness, eyelashThickness) &&
+           eq(copy.eyelashCurvature, eyelashCurvature) &&
+           eq(copy.eyelashVariation, eyelashVariation) &&
            eq(copy.noseBridgeHeight, noseBridgeHeight) &&
            eq(copy.noseBridgeWidth, noseBridgeWidth) &&
            eq(copy.noseTipProjection, noseTipProjection) &&

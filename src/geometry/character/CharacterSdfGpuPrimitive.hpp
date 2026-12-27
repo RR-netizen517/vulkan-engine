@@ -12,7 +12,8 @@
 //   bevelMeta:  x = rounded-box bevel, y = sweep station start index,
 //               z = sweep station count, w = packed style + 32 * layer
 //   boundsMinGroup: x = SweptTube cap scale, y = profilePower,
-//                   z = surfaceGroup id, w = 0
+//                   z = surfaceGroup id, w = surfaceSubId
+//                   (0..19 posed nail digit frame for nail plates/cuticles; 0 otherwise)
 //   boundsMaxRegion: xyz = tight AABB max, w = anatomical region index
 //   meta:       x = primitive index, y = conservative cull slope, z = bounding-sphere radius, w = min field value
 struct CharacterSdfGpuPrimitive {
