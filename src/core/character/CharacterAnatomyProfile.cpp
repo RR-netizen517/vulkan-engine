@@ -226,6 +226,7 @@ CharacterAnatomyProfile CharacterAnatomyProfile::defaultHuman() {
     profile.rightFoot = FootParameters{};
     profile.posture = PostureParameters{};
     profile.biomechanics = CharacterBiomechanicsProfile{};
+    profile.movement = CharacterMovementProfile{};
     return profile;
 }
 
@@ -252,6 +253,7 @@ void CharacterAnatomyProfile::sanitize() {
     posture.sanitize();
     morphology.sanitize();
     biomechanics.sanitize();
+    movement.sanitize();
     auto clampFinite = [](float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     };
@@ -333,6 +335,10 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
     }
     if (!biomechanics.valid()) {
         if (error) *error = "biomechanics parameters out of range";
+        return false;
+    }
+    if (!movement.valid()) {
+        if (error) *error = "movement parameters out of range";
         return false;
     }
     if (copy.muscleVolumeOverrides != muscleVolumeOverrides ||
@@ -608,6 +614,26 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
          biomechanics.articulationCouplingEnabled);
     documentJsonSetMember(out, "biomechanics", std::move(bio));
 
+    geojson::Value move = object();
+    setN(move, "walkSpeed", movement.walkSpeed);
+    setN(move, "runSpeed", movement.runSpeed);
+    setN(move, "cadenceScale", movement.cadenceScale);
+    setN(move, "stepLengthScale", movement.stepLengthScale);
+    setN(move, "stepWidth", movement.stepWidth);
+    setN(move, "armSwingAmplitude", movement.armSwingAmplitude);
+    setN(move, "pelvicMotion", movement.pelvicMotion);
+    setN(move, "trunkInclinationDeg", movement.trunkInclinationDeg);
+    setN(move, "headStabilization", movement.headStabilization);
+    setN(move, "posturalCorrection", movement.posturalCorrection);
+    setN(move, "movementVariation", movement.movementVariation);
+    documentJsonSetMember(
+        move, "variationSeed",
+        num(static_cast<double>(movement.variationSeed)));
+    setN(move, "footClearance", movement.footClearance);
+    setN(move, "footContactMargin", movement.footContactMargin);
+    setN(move, "groundAlignment", movement.groundAlignment);
+    documentJsonSetMember(out, "movement", std::move(move));
+
     geojson::Value po = object();
     setN(po, "forwardHeadDeg", posture.forwardHeadDeg);
     setN(po, "roundedShouldersDeg", posture.roundedShouldersDeg);
@@ -863,6 +889,31 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
               b.correctiveConstraintsEnabled);
         readB(*bio, "articulationCouplingEnabled",
               b.articulationCouplingEnabled);
+    }
+    if (const geojson::Value* move = documentJsonMember(node, "movement");
+        move && move->isObject()) {
+        auto& m = loaded.movement;
+        readN(*move, "walkSpeed", m.walkSpeed);
+        readN(*move, "runSpeed", m.runSpeed);
+        readN(*move, "cadenceScale", m.cadenceScale);
+        readN(*move, "stepLengthScale", m.stepLengthScale);
+        readN(*move, "stepWidth", m.stepWidth);
+        readN(*move, "armSwingAmplitude", m.armSwingAmplitude);
+        readN(*move, "pelvicMotion", m.pelvicMotion);
+        readN(*move, "trunkInclinationDeg", m.trunkInclinationDeg);
+        readN(*move, "headStabilization", m.headStabilization);
+        readN(*move, "posturalCorrection", m.posturalCorrection);
+        readN(*move, "movementVariation", m.movementVariation);
+        double seed = static_cast<double>(m.variationSeed);
+        if (documentJsonReadNumber(*move, "variationSeed", seed)) {
+            const double rounded = std::round(seed);
+            if (std::isfinite(rounded) && rounded >= 0.0 &&
+                rounded <= 4294967295.0)
+                m.variationSeed = static_cast<uint32_t>(rounded);
+        }
+        readN(*move, "footClearance", m.footClearance);
+        readN(*move, "footContactMargin", m.footContactMargin);
+        readN(*move, "groundAlignment", m.groundAlignment);
     }
     if (const geojson::Value* po = documentJsonMember(node, "posture");
         po && po->isObject()) {

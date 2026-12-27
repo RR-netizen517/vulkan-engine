@@ -57,6 +57,18 @@ struct CharacterDiagnostics {
     uint32_t intersectionMaxPenetrationMm = 0;
     uint32_t lastPoseCorrectionCount = 0;
 
+    // Procedural locomotion runtime diagnostics.
+    bool locomotionEnabled = false;
+    uint32_t locomotionMode = 0;
+    uint32_t locomotionStepCount = 0;
+    float locomotionSpeed = 0.0f;
+    float locomotionGaitPhase = 0.0f;
+    float locomotionBalanceMargin = 0.0f;
+    float locomotionLeftPenetration = 0.0f;
+    float locomotionRightPenetration = 0.0f;
+    float locomotionLeftIkResidual = 0.0f;
+    float locomotionRightIkResidual = 0.0f;
+
     // Combined-field composition and spatial acceleration diagnostics
     // (measured on the CPU mirror of the exact GPU BVH/evaluator).
     uint32_t surfaceGroupCount = 0;

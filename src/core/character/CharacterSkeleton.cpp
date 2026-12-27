@@ -247,8 +247,8 @@ CharacterSkeleton::CharacterSkeleton() {
         JointType::Condyloid, true, glm::vec3(-35.0f, -50.0f, -30.0f),
         glm::vec3(35.0f, 50.0f, 30.0f), 1.6f, 0.35f);
     JointConstraint shoulderJoint = makeJoint(
-        JointType::BallAndSocket, true, glm::vec3(-120.0f, -70.0f, -80.0f),
-        glm::vec3(70.0f, 70.0f, 80.0f), 0.80f, 0.20f);
+        JointType::BallAndSocket, true, glm::vec3(-130.0f, -85.0f, -110.0f),
+        glm::vec3(80.0f, 85.0f, 110.0f), 0.80f, 0.20f);
     JointConstraint elbowJoint = makeJoint(
         JointType::Hinge, true, glm::vec3(-150.0f, 0.0f, 0.0f),
         glm::vec3(0.0f, 0.0f, 0.0f), 0.90f, 0.15f);
@@ -262,8 +262,8 @@ CharacterSkeleton::CharacterSkeleton() {
         JointType::Hinge, true, glm::vec3(0.0f, 0.0f, 0.0f),
         glm::vec3(150.0f, 0.0f, 0.0f), 1.20f, 0.20f);
     JointConstraint ankleJoint = makeJoint(
-        JointType::Condyloid, true, glm::vec3(-50.0f, -30.0f, -25.0f),
-        glm::vec3(40.0f, 30.0f, 25.0f), 1.00f, 0.15f);
+        JointType::Condyloid, true, glm::vec3(-55.0f, -45.0f, -38.0f),
+        glm::vec3(45.0f, 45.0f, 38.0f), 1.00f, 0.15f);
 
     JointConstraint skullJoint = makeJoint(
         JointType::Gliding, true, glm::vec3(-8.0f, -8.0f, -8.0f),

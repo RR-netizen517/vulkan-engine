@@ -44,6 +44,7 @@
 #include "src/world/characters/CharacterGait.hpp"
 #include "src/world/characters/CharacterInstance.hpp"
 #include "src/world/characters/CharacterPropertyChannels.hpp"
+#include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/world/characters/HumanWalkAnimation.hpp"
 
 static int gChecks = 0;
@@ -616,6 +617,261 @@ static void testGait() {
         const float dot = std::abs(glm::dot(q0.quat(), q1.quat()));
         check(dot > 0.999f, "in-place cycle pose matches at loop boundary");
     }
+}
+
+
+static void testLocomotionValidationProject() {
+    RenderSettings rs; rs.width = 640; rs.height = 360;
+    AnimationProject project = HumanLocomotionValidationProject::buildProject(
+        "assets/scenes/human-locomotion-validation.vkscene", rs);
+    const auto& keys = HumanLocomotionValidationProject::sequenceKeys();
+    const auto& names = HumanLocomotionValidationProject::sequenceDisplayNames();
+    check(HumanLocomotionValidationProject::isAutotestMode(
+              "human_locomotion_validation") &&
+              HumanLocomotionValidationProject::isAutotestMode(
+                  "human-locomotion-validation") &&
+              !HumanLocomotionValidationProject::isAutotestMode("human_walk"),
+          "locomotion validation autotest mode aliases");
+    check(keys.size() == 18 && names.size() == keys.size(),
+          "locomotion validation exposes 18 named sequences");
+    check(project.sequences.size() == keys.size(),
+          "locomotion validation project builds all sequences");
+    if (project.sequences.size() != keys.size()) return;
+    check(project.sceneRecipe.requiredFeatures.size() >= 7,
+          "locomotion validation project advertises required features");
+
+    int sequenceIndex = 0;
+    bool allTracksValid = true;
+    bool allBonesPresent = true;
+    bool allSamplesFinite = true;
+    bool cameraTracksValid = true;
+    const std::vector<CharacterBoneId> bones =
+        HumanLocomotionValidationProject::drivenBones();
+    for (size_t si = 0; si < project.sequences.size(); ++si) {
+        const AnimationSequence& seq = project.sequences[si];
+        const std::string key = keys[si];
+        if (seq.name != names[si]) allTracksValid = false;
+        if (seq.name.empty() || seq.durationSeconds <= 0.0) allTracksValid = false;
+        if (!seq.findTrack("Character.Root.Position") ||
+            !seq.findTrack("Character.Root.Rotation") ||
+            !seq.findTrack("Character.Pelvis.VerticalOffset") ||
+            !seq.findTrack("Character.Body.Breathing") ||
+            !seq.findTrack("camera.position") ||
+            !seq.findTrack("camera.target") ||
+            !seq.findTrack("camera.fov") ||
+            !seq.findTrack(
+                "Character.Muscles.QuadricepsLeft.Activation") ||
+            !seq.findTrack("Character.Muscles.ThenarRight.Activation"))
+            allTracksValid = false;
+        for (CharacterBoneId bone : bones) {
+            const AnimationTrack* track = seq.findTrack(
+                CharacterPropertyChannels::bonePropertyId(bone));
+            if (!track || track->keyframes.empty()) {
+                allBonesPresent = false;
+                break;
+            }
+        }
+        if (!seq.findTrack("environment.sunElevation")) allTracksValid = false;
+        // Every track has monotonically ordered frame keys covering duration.
+        for (const AnimationTrack& track : seq.tracks) {
+            if (track.keyframes.size() < 2) {
+                allTracksValid = false;
+                continue;
+            }
+            double previous = -1.0;
+            for (const AnimationKeyframe& k : track.keyframes) {
+                if (!std::isfinite(k.timeSeconds) || k.timeSeconds < previous - 1.0e-9 ||
+                    k.timeSeconds > seq.durationSeconds + 1.0e-6) {
+                    allTracksValid = false;
+                    break;
+                }
+                previous = k.timeSeconds;
+            }
+            if (std::abs(track.keyframes.front().timeSeconds) > 1.0e-6 ||
+                std::abs(track.keyframes.back().timeSeconds -
+                         seq.durationSeconds) > 1.0e-4)
+                allTracksValid = false;
+            AnimationValue value;
+            if (track.evaluate(seq.durationSeconds * 0.37, value)) {
+                const int components = animationValueComponentCount(track.valueType);
+                for (int c = 0; c < components; ++c) {
+                    if (!std::isfinite(value.component(c))) {
+                        allSamplesFinite = false;
+                        break;
+                    }
+                }
+            }
+        }
+        AnimationValue c0, c1, t0, t1;
+        if (!seq.evaluateTrack("camera.position", 0.0, c0) ||
+            !seq.evaluateTrack("camera.position", seq.durationSeconds, c1) ||
+            !seq.evaluateTrack("camera.target", 0.0, t0) ||
+            !seq.evaluateTrack("camera.target", seq.durationSeconds, t1) ||
+            glm::length(c0.vec3() - t0.vec3()) < 1.5f ||
+            glm::length(c1.vec3() - t1.vec3()) < 1.5f ||
+            !finiteVec3(c0.vec3()) || !finiteVec3(c1.vec3()))
+            cameraTracksValid = false;
+        // Root position at start is at expected lane offset.
+        AnimationValue rootStart, rootEnd;
+        if (!seq.evaluateTrack("Character.Root.Position", 0.0, rootStart) ||
+            !seq.evaluateTrack("Character.Root.Position",
+                               seq.durationSeconds, rootEnd)) {
+            allSamplesFinite = false;
+        } else if (key == "walk_three_quarter" ||
+                   key == "walk_side" || key == "walk_front" ||
+                   key == "walk_rear") {
+            check(closef(rootStart.vec3().x, -6.0f, 1.0e-3f) &&
+                      closef(rootStart.vec3().z, 0.0f, 1.0e-3f) &&
+                      rootEnd.vec3().z > 2.0f,
+                  "walk sequence " + key + " advances on flat lane");
+        }
+        ++sequenceIndex;
+    }
+    check(allTracksValid && allSamplesFinite,
+          "locomotion validation tracks have ordered finite keyframes");
+    check(allBonesPresent,
+          "locomotion validation tracks cover every articulated bone");
+    check(cameraTracksValid,
+          "locomotion validation camera tracks follow subject");
+
+    // Scenario-specific checks.
+    auto rootAt = [&](size_t index, double t) {
+        AnimationValue v;
+        if (!project.sequences[index].evaluateTrack(
+                "Character.Root.Position", t, v))
+            return glm::vec3(0.0f);
+        return v.vec3();
+    };
+    auto rotAt = [&](size_t index, double t) {
+        AnimationValue v;
+        if (!project.sequences[index].evaluateTrack(
+                "Character.Root.Rotation", t, v))
+            return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        return glm::normalize(v.quat());
+    };
+    auto findSequence = [&](const std::string& key) -> size_t {
+        for (size_t i = 0; i < keys.size(); ++i)
+            if (keys[i] == key) return i;
+        return keys.size();
+    };
+    const size_t walkIdx = findSequence("walk_three_quarter");
+    const size_t runIdx = findSequence("run_three_quarter");
+    if (walkIdx < project.sequences.size() &&
+        runIdx < project.sequences.size()) {
+        const double walkDuration =
+            project.sequences[walkIdx].durationSeconds;
+        const double runDuration = project.sequences[runIdx].durationSeconds;
+        check(rootAt(runIdx, runDuration).z >
+                  rootAt(walkIdx, walkDuration).z + 2.0f,
+              "running validation sequence covers more ground than walking");
+        check(glm::length(rootAt(walkIdx, 0.0f) -
+                          rootAt(runIdx, 0.0f)) < 1.0e-4f,
+              "walk and run sequences share the flat lane origin");
+        check(closef(rootAt(findSequence("walk_side"),
+                            project.sequences[findSequence("walk_side")]
+                                .durationSeconds).z,
+                     rootAt(walkIdx, walkDuration).z, 1.0e-3f),
+              "walk camera view variants share deterministic root tracks");
+    }
+    const size_t stopIdx = findSequence("walk_stop");
+    if (stopIdx < project.sequences.size()) {
+        const double d = project.sequences[stopIdx].durationSeconds;
+        check(rootAt(stopIdx, d).z - rootAt(stopIdx, d - 0.3).z < 0.05f,
+              "walk-stop sequence settles to a stationary root");
+    }
+    const size_t turnIdx = findSequence("turn_in_place");
+    if (turnIdx < project.sequences.size()) {
+        const auto qEnd = rotAt(turnIdx,
+                                project.sequences[turnIdx].durationSeconds);
+        const glm::vec3 forward = qEnd * glm::vec3(0.0f, 0.0f, 1.0f);
+        const float yaw = std::abs(glm::degrees(
+            std::atan2(forward.x, forward.z)));
+        check(yaw > 60.0f,
+              "turn-in-place sequence rotates the root yaw");
+    }
+    const size_t sitIdx = findSequence("sit_stand");
+    if (sitIdx < project.sequences.size()) {
+        AnimationValue pMid;
+        check(project.sequences[sitIdx].evaluateTrack(
+                  "Character.Pelvis.VerticalOffset", 1.3, pMid),
+              "sit sequence pelvis offset evaluates");
+        check(pMid.component(0) < -0.25f,
+              "sit sequence lowers pelvis through the posture transition");
+    }
+    const size_t kneelIdx = findSequence("kneel_stand");
+    if (kneelIdx < project.sequences.size()) {
+        AnimationValue pMid;
+        check(project.sequences[kneelIdx].evaluateTrack(
+                  "Character.Pelvis.VerticalOffset", 1.3, pMid) &&
+                  pMid.component(0) < -0.30f,
+              "kneel sequence lowers pelvis into kneeling posture");
+    }
+    const size_t inclineIdx = findSequence("terrain_incline");
+    const size_t declineIdx = findSequence("terrain_decline");
+    const size_t stepIdx = findSequence("terrain_step");
+    if (inclineIdx < project.sequences.size() &&
+        declineIdx < project.sequences.size() &&
+        stepIdx < project.sequences.size()) {
+        const double di = project.sequences[inclineIdx].durationSeconds;
+        const double dd = project.sequences[declineIdx].durationSeconds;
+        const double ds = project.sequences[stepIdx].durationSeconds;
+        check(rootAt(inclineIdx, di).y > 0.18f &&
+                  rootAt(declineIdx, dd).y < -0.18f &&
+                  rootAt(stepIdx, ds).y > 0.10f,
+              "terrain sequences follow incline, decline and step heights");
+        check(closef(rootAt(inclineIdx, 0.0f).x, -2.0f, 1.0e-3f) &&
+                  closef(rootAt(declineIdx, 0.0f).x, 2.0f, 1.0e-3f) &&
+                  closef(rootAt(stepIdx, 0.0f).x, 6.0f, 1.0e-3f),
+              "terrain sequences occupy separate lane offsets");
+    }
+    const size_t gestureIdx = findSequence("gesture_reach_wave");
+    if (gestureIdx < project.sequences.size()) {
+        AnimationValue w0, w1;
+        check(project.sequences[gestureIdx].evaluateTrack(
+                  "Character.RightShoulder.Rotation", 0.0, w0) &&
+                  project.sequences[gestureIdx].evaluateTrack(
+                      "Character.RightShoulder.Rotation", 0.8, w1),
+              "gesture shoulder track evaluates");
+        const float dot = std::abs(glm::dot(w0.quat(), w1.quat()));
+        check(dot < 0.99f,
+              "gesture sequence articulates the right shoulder");
+    }
+
+    // Deterministic rebuild and JSON project export round-trip.
+    AnimationProject rebuilt = HumanLocomotionValidationProject::buildProject(
+        "assets/scenes/human-locomotion-validation.vkscene", rs);
+    bool identical = rebuilt.sequences.size() == project.sequences.size();
+    for (size_t i = 0; identical && i < project.sequences.size(); ++i) {
+        AnimationValue a, b;
+        if (!project.sequences[i].evaluateTrack(
+                "Character.Root.Position", 0.75, a) ||
+            !rebuilt.sequences[i].evaluateTrack(
+                "Character.Root.Position", 0.75, b) ||
+            glm::length(a.vec3() - b.vec3()) > 1.0e-6f) {
+            identical = false;
+        }
+    }
+    check(identical, "locomotion validation project rebuild is deterministic");
+    const std::filesystem::path tmp =
+        std::filesystem::temp_directory_path() /
+        "human_locomotion_validation_roundtrip.vkanim";
+    std::string saveError;
+    check(project.saveToFile(tmp.string(), &saveError),
+          "locomotion validation project saves: " + saveError);
+    AnimationProject loaded;
+    std::string loadError;
+    check(loaded.loadFromFile(tmp.string(), &loadError),
+          "locomotion validation project loads: " + loadError);
+    check(loaded.sequences.size() == project.sequences.size() &&
+              loaded.sequences.size() == keys.size() &&
+              !loaded.sequences.empty() &&
+              closef(static_cast<float>(loaded.sequences[0].durationSeconds),
+                     static_cast<float>(
+                         project.sequences[0].durationSeconds),
+                     1.0e-4f),
+          "locomotion validation project JSON round-trip preserves sequences");
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
 }
 
 static void testPropertyChannelsAndRegistry() {
@@ -1236,6 +1492,7 @@ int main() {
     testGait();
     testPropertyChannelsAndRegistry();
     testWalkingProject();
+    testLocomotionValidationProject();
     testBiomechanicsMovement();
     std::cout << "human_character_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
