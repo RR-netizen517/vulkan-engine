@@ -180,7 +180,7 @@ with far plane 200 m (authored `yawDeg 44.4`, `pitchDeg -7.1`).
   `squatting`, `sitting`, `forward-bending`, `head-rotation`, `smile`, `frown`,
   `surprise`, `angry`, `sadness`)
 - `visualizationMode`: `"complete"`
-- `views`: the 68 catalogue views (36 baseline + 18 advanced eye/canthus/lash/nail close-ups + 14 dedicated musculature views) with `key`, `displayName`, `position`,
+- `views`: the 87 catalogue views (36 baseline + 18 advanced eye/canthus/lash/nail close-ups + 14 dedicated musculature views + 19 facial head/landmark close-ups) with `key`, `displayName`, `position`,
   `target`, `fovDeg`, `focusRegion` and `closeUp`. The original 17 remain
   first in order (`front`, `back`, `left`, `right`, `three-quarter`, `top`,
   `closeup-face`, `closeup-hand-left`, `closeup-hand-right`,
@@ -194,7 +194,17 @@ with far plane 200 m (authored `yawDeg 44.4`, `pitchDeg -7.1`).
   `closeup-nails-toes-left`, `closeup-skin-forehead`, `closeup-skin-nose`,
   `closeup-skin-cheek`, `closeup-skin-eyelid`, `closeup-skin-finger`,
   `closeup-skin-hand-forearm`, `closeup-muscle-shoulder`,
-  `closeup-muscle-thigh`.
+  `closeup-muscle-thigh`, followed by the 19 facial anatomy views:
+  `head-front`, `head-left-profile`, `head-right-profile`,
+  `head-three-quarter-left`, `head-three-quarter-right`, `head-side`,
+  `head-top`, `head-bottom`, `closeup-forehead-brow`,
+  `closeup-eye-socket-eyelids`, `closeup-eyebrows-eyelashes`,
+  `closeup-nose-bridge-tip`, `closeup-nostrils-nasal-base`,
+  `closeup-lips-upper-lower`, `closeup-philtrum`,
+  `closeup-cheeks-nasolabial`, `closeup-jaw-chin`, `closeup-ear-left` and
+  `closeup-ear-right`. All 19 facial views are close-up framings
+  (`closeUp=true`, 0.17--0.81 m target distance, 12--32 deg FOV) appended
+  after the previous 68 views.
 
 `HumanAnatomyValidationProject::validateDocumentViews()` verifies the authored
 views match `CharacterAnatomyValidation::cameraViews()` and validate; the
@@ -215,8 +225,8 @@ The validation contract accepts FOV 8--45 deg and target distances
 builds a clean (empty `overlayLayers`, no branding banner) PNG `ImageSequence`
 project with constant `camera.position`/`camera.target`/`camera.fov` tracks:
 
-- empty `viewKey`: 68 frames (`frame_000000.png`..`frame_000067.png`), one per
-  catalogue view in catalogue order, project duration `68/30 s` at 30 FPS;
+- empty `viewKey`: 87 frames (`frame_000000.png`..`frame_000086.png`), one per
+  catalogue view in catalogue order, project duration `87/30 s` at 30 FPS;
 - one catalogue key: 1 frame, duration `1/30 s`; unknown keys return an empty
   project.
 
@@ -227,7 +237,9 @@ project with constant `camera.position`/`camera.target`/`camera.fov` tracks:
 sequence + `manifest.json` through the existing offline renderer, and exits.
 `VULKAN_ANIMATION_PREVIEW_FRAME=<n>` restricts the render to frame `n` (view
 index `n` for the all-views project; use `0` for a single-view project);
-`VULKAN_HUMAN_ANATOMY_VIEW=<key>` selects one view; `VULKAN_ANIMATION_WIDTH/HEIGHT`
+`VULKAN_HUMAN_ANATOMY_VIEW=<key>` selects one view;
+`VULKAN_HUMAN_ANATOMY_VIEWS=key1,key2,...` builds a custom multi-view stills
+project in one process (used for focused previews); `VULKAN_ANIMATION_WIDTH/HEIGHT`
 override resolution. Default render settings are 1280x720 PNG, keep image
 sequence, audio off, Custom quality with all overrides `-1` so the caller's
 Maximum graphics preset is preserved.
@@ -256,7 +268,7 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
 `assets/animations/human_walk_4s.vkanim` / `human_walk_in_place_4s.vkanim`
 projects; `VULKAN_ANIMATION_PREVIEW_FRAME=<n>` selects one PNG still.
 
-All 68 validation views in one run (clean PNG stills + manifest + saved
+All 87 validation views in one run (clean PNG stills + manifest + saved
 validation project under `logs/human-anatomy/validation/`):
 
 ```bash
@@ -291,7 +303,7 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
   ./app
 ```
 
-`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 107-frame validation sweep
+`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 143-frame validation sweep
 project (one process): the original 49 frames first (skin parameter low/high
 pairs, nose pore pairs, blink sequence, lash density, toe curl, SDF normals,
 tissue modes, muscle modes, poses and key-light directions), then 14 new
@@ -308,9 +320,22 @@ three eye expression poses and nail grazing), 14 dedicated musculature frames
 in `muscles` mode (anterior/posterior/side full-body, chest, abdomen, shoulder
 girdle, upper arm, forearm, gluteal, quadriceps, hamstrings, calf, Achilles and
 superficial back) and five articulated muscle poses (arms-raised,
-elbow-flexion, squatting, forward-bending and head-rotation); each frame logs
+elbow-flexion, squatting, forward-bending and head-rotation), then 36 facial
+anatomy frames: all 18 `FacialExpression` presets at `head-front` (including
+Neutral, Happy, Disgusted, Fearful, Skeptical, Confused, Relaxed and
+AsymmetricSmile), seven asymmetric/combined action frames
+(`facial_asym_smile_left/right`, `facial_asym_brow_left`,
+`facial_asym_blink_left`, `facial_combined_smile_wide`,
+`facial_combined_anger_disgust`, `facial_combined_surprise_smile`), two
+structural asymmetry frames (`facial_structural_asymmetry_pos/neg`),
+`facial_jaw_open_wide`, `facial_lip_round`, `facial_nostril_flare` and six
+facial key-light frames (`facial_light_left/right/top/back/profile/nose`).
+Each facial frame logs
 `[HumanCharacter] validation sweep frame=<i> name=<name> view=<view>` and the
-output frames follow the table order in `src/app/MyApp.cpp`. Key-light
+output frames follow the table order in `src/app/MyApp.cpp`. Setting
+`VULKAN_HUMAN_ANATOMY_SWEEP=facial` filters the sweep to frames whose name
+starts with `facial_` (the 36 facial expression/action/lighting frames) while
+keeping the same per-frame profile/view machinery. Key-light
 overrides are restored to the baseline light direction on sweep frames
 without `hasKeyDir`, so grazing/backlight frames cannot leak their lighting
 into later states. Interactive
@@ -337,21 +362,25 @@ directional key light for illumination-direction skin evidence;
 
 Default profile with the current skin/eye/nail and musculature layout: 1,362
 layered primitives (219 muscles, 46 tendons, 64 fascia structures; 1,318
-pre-upgrade). The CPU audit probe
-(`logs/human-muscle-anatomy-upgrade/audit/after_probe_median.log`, seven
-interleaved runs against `before_probe_median.log` on the same core) measured
-a 4.70 ms CPU build (3.60 ms pre-upgrade; 0.97 ms model build, 0.13 ms pack,
-0.28 ms skin sidecar append); the Complete mask is unchanged at 494
-primitives / 23 domains / 18 surface groups with 1,753 baked swept segments,
-packing 12,018 combined-field words + 212 v2 sidecar words = 12,230 vec4 =
-195,680 B. The Muscle mask has 219 primitives / 219 domains / 219 groups /
-2,190 baked swept segments / 13,793 packed words (220,688 B) / 219 primitive
-and 437 group BVH nodes; all layers total 1,362 primitives / 4,412 swept
-segments / 36,562 packed words (584,992 B) / 867 primitive and 985 group BVH
-nodes. The 128-probe Complete-mask CPU mirror query averaged 55.37 us
-(53.18 us pre-upgrade, within host clock variance) with 85.16 evaluated
-primitives and 180.81 visited BVH nodes (91.28 / 188.44 pre-upgrade); exact
-counts are deterministic, while absolute timings are host-load sensitive.
+pre-upgrade). The facial-upgrade CPU measurement probe
+(`logs/human-facial-anatomy-upgrade/measurement/measure_facial.cpp` and
+`measure_facial.json`, seven interleaved runs in this session) measured a
+1.48 ms median `buildAll` (Face-region build 0.60 ms, Complete
+`CharacterSdfModel` build 0.31 ms, word packing 0.016 ms). The Complete mask
+has 581 primitives / 27 domains / 22 surface groups / 1,984 baked swept
+segments / 373 primitive and 53 group BVH nodes, packing 13,815 combined-field
+words + 212 v2 sidecar words = 14,027 vec4 words = 224,432 B. The Muscle mask
+has 230 primitives / 230 domains / 230 groups / 2,300 baked swept segments /
+14,486 packed words (231,776 B) / 230 primitive and 459 group BVH nodes; all
+layers total 1,460 primitives / 508 domains / 4,755 swept segments / 39,060
+packed words (624,960 B) / 932 primitive and 1,015 group BVH nodes. The
+192-probe Complete-mask CPU mirror averaged 15.8 us/probe with 117.4 evaluated
+primitives, 168.0 visited primitive nodes, 4.63 evaluated domains and 25.1
+visited group nodes; exact counts are deterministic, absolute timings are
+host-load sensitive. The previous musculature-phase baseline (Complete 494
+primitives / 23 domains / 18 groups / 1,753 segments / 12,018+212 words /
+195,680 B; all layers 1,362 primitives / 4,412 segments / 36,562 words) is
+recorded in `logs/human-muscle-anatomy-upgrade/`.
 Maximum-mode validation captures from the skin-material v2 phase are stored
 under `logs/human-procedural-skin-material/after/`: the 36-view Complete suite
 (`views/`, 144.7 s warm-cache offline render, mean readback 3.979 s/frame,
@@ -363,14 +392,60 @@ backlighting) and staged named PNGs under `after/sweeps/<name>/frame_000000.png`
 with `after/sweeps/mapping.json` and `after/sweeps/diff_summary.json`. The
 previous phase's 54-view and 88-frame Maximum-mode passes remain under
 `logs/human-procedural-skin-material/final/` with selected eye/nail frames
-mirrored into the eyelid/eyelash and nail task folders; the current 68-view and
-107-frame Maximum-mode passes for the combined skin/eyelid/eyelash/nail and
-musculature HEAD are stored under `logs/human-muscle-anatomy-upgrade/before/`
-and `logs/human-muscle-anatomy-upgrade/after/`. The
+mirrored into the eyelid/eyelash and nail task folders; the historical musculature-phase 68-view and 107-frame Maximum-mode passes
+are stored under `logs/human-muscle-anatomy-upgrade/before/` and
+`logs/human-muscle-anatomy-upgrade/after/`; the facial-upgrade 87-view and
+143-frame Maximum-mode evidence lives under
+`logs/human-facial-anatomy-upgrade/`. The
 `VULKAN_HUMAN_ANATOMY_KEY_DIR` override and sweep key-light frames are
 applied after `WeatherSystem::update()` so weather sun writes cannot erase
 them. Earlier baseline/completed anatomy captures remain under
-`logs/human-anatomy-quality-upgrade/`. The current 107-frame sweep (107 = 49 preserved + 14 detail pairs + 7 skin inspection modes + 2 lighting frames + 16 eye/nail state frames + 14 musculature frames + 5 articulated muscle poses), the seven skin inspection modes and the 68-view catalogue (36 baseline + 18 eye/nail close-ups + 14 musculature views) are defined above; current eye/nail evidence lives under `logs/human-eyelid-eyelash-upgrade/` and `logs/human-nail-anatomy-upgrade/`; the musculature upgrade before/after 68-view and 107-frame Maximum-mode passes are stored under `logs/human-muscle-anatomy-upgrade/before/` and `logs/human-muscle-anatomy-upgrade/after/` (see also the musculature upgrade report `docs/human_muscle_anatomy_upgrade.tex`).
+`logs/human-anatomy-quality-upgrade/`. The current 143-frame sweep (143 = 107 preserved + 36 facial expression/asymmetry/combined/lighting frames), the seven skin inspection modes and the 87-view catalogue (68 preserved + 19 facial anatomy views) are defined above; current eye/nail evidence lives under `logs/human-eyelid-eyelash-upgrade/` and `logs/human-nail-anatomy-upgrade/`; the musculature upgrade before/after 68-view and 107-frame Maximum-mode passes are stored under `logs/human-muscle-anatomy-upgrade/before/` and `logs/human-muscle-anatomy-upgrade/after/` (see also the musculature upgrade report `docs/human_muscle_anatomy_upgrade.tex`).
+
+## Facial anatomy and structured facial actions (upgrade)
+
+The facial layer is anchored to the coherent `FacialLandmarks` skeleton
+(47 midline/paired anchors derived from `FacialParameters` and morphology)
+and adds count-bounded procedural geometry: continuous face/cheek/jaw
+contours, supraorbital brow bodies with 30 deterministic directional hair
+fibres per brow, preserved eye/eyelid/eyelash microanatomy, continuous nasal
+dorsum/domal tip/alar wings/columella with paired CSG nostril openings and
+mucosal vestibules, Cupid's-bow `LipVermilion` lips with inner mucosal rims,
+a genuine CSG oral cavity opening with oral wall/palate, 28 individual teeth
+in curved upper/lower arches, gingival arches and a curved tongue, and
+external ears with helix/antihelix/crura/tragus/antitragus/lobule plus a CSG
+concha bowl and recessed auditory canal with dermis lining. Subtractive CSG
+cuts are stored after additive leaves per `(layer, style, surfaceGroup)`
+domain; `CharacterSdfGpuGroup.meta.w` packs `(cutStart << 8) | cutCount` and
+the GLSL `rmCharEvalGroup` applies the same smooth-max subtraction with a
+compact ellipsoid/sphere/rounded-box/capsule cut evaluator and conservative
+cut bounding-sphere rejection. All facial cuts (2 nostrils + 2 per ear (concha + auditory canal) + 1 oral cavity = 7) fit the 8-cut GPU budget, and packed GPU
+words mirror CPU evaluation on the same probes.
+
+`FacialAction` exposes 46 continuous left/right-explicit action controls
+(brow raise/lower/furrow, independent eyelid open/close/blink/squint,
+nostril flare/compression/wrinkle, jaw open/close/tension, independent smile/
+corner raise/depress/cheek raise, lip protrude/round/compress, upper/lower
+lip raise/depress, mouth widen, chin tension, mentalis, platysma, speak and
+chew). `FacialExpression` composes all presets from these actions and appends
+`Happy`, `Disgusted`, `Fearful`, `Skeptical`, `Confused`, `Relaxed` and
+`AsymmetricSmile` while preserving the legacy keys. `FacialParameters` keeps
+legacy muscle-group mirrors for backwards compatibility; `setExpression()`,
+`blendExpression()`, `setFacialAction()` and `blendFacialAction()` update the
+actions and synchronize legacy fields, while geometry ignores mirrored legacy
+weights whenever actions are active so unilateral controls stay independent.
+Profile JSON persists the action map and new structural controls
+(`browProminence`, `eyeDepth`, `noseTipShape`, `chinWidth`, `faceWidth`,
+`faceHeight`, `foreheadHeight`, `earProjection`), and old documents without an
+`actions` block load with zero actions. The Studio **Face Editor** groups the
+facial workflow into Proportions & Symmetry, Eyes & Brows, Eyelids &
+Eyelashes, Nose, Lips & Mouth, Cheeks/Jaw/Chin, Ears, 46 Action Unit sliders
+and Presets & Reset. `Character.Face.Expression.*` and
+`Character.Face.Action.*` animation properties are registered in addition to
+the existing jaw/blink/gaze channels, and six missing facial muscles (corrugator supercilii, procerus, levator labii
+superioris, levator labii superioris alaeque nasi, levator anguli oris and
+depressor labii inferioris; 11 entries with left/right pairs and midline
+procerus) were added to the 230-muscle catalogue with curved orbicularis paths.
 
 ## CPU tests
 
@@ -381,8 +456,8 @@ them. Earlier baseline/completed anatomy captures remain under
   deterministic round-trip and in-place loop.
 - `scripts/test_human_anatomy.sh` (`tests/human_anatomy_test.cpp`):
   multilayer anatomy core tests including extended 4 s gait plus facial
-  microanatomy, procedural skin v2 and advanced eye/nail checks (1671 total,
-  0 failures): eyelid margin globe contact/continuity/blink/partial/squint/
+  microanatomy, procedural skin v2, advanced eye/nail and facial anatomy
+  upgrade checks (1786 total, 0 failures): eyelid margin globe contact/continuity/blink/partial/squint/
   wide/independent closure, canthus/tearline/fold/margin controls and
   eye-adaptation contracts, five-station procedural eyelash curvature/taper/
   root spacing/eye clearance/blink/partial/squint/wide deformation/detail
@@ -396,7 +471,7 @@ them. Earlier baseline/completed anatomy captures remain under
   localized crease fields, seven skin inspection modes' keys/masks/ids/JSON
   round-trip, shader source contract (Worley pores, anatomical crease families,
   eye-region mucosa/lash/nail branches, inspection modes, accepted version
-  1.5--2.5), explicit 7--11-station per-muscle routes for all 219 muscles with
+  1.5--2.5), explicit 7--11-station per-muscle routes for all 230 muscles with
   no generic sinusoidal fallback, architecture/pennation/attachment-extent/
   tendon-fraction/aponeurosis/profile uniqueness/layer and compartment ordering/
   multi-head distinction contracts, anatomical-route contraction shortening/
@@ -405,10 +480,10 @@ them. Earlier baseline/completed anatomy captures remain under
   pennation/skin-influence profile fields.
 - `scripts/test_human_anatomy_validation.sh`
   (`tests/human_anatomy_validation_test.cpp`): validation scene and metadata
-  validation against the 68-view catalogue (17 legacy keys preserved in order + 18 eye/nail close-ups + 14 dedicated musculature views),
+  validation against the 87-view catalogue (68 previous views preserved in order + 19 facial anatomy/landmark views),
   pose preset reachability through `PosePresetCatalogue`, clean validation
   project/frame/camera-view bounds, single-view and unknown-view behaviour,
-  look-at orientation and deterministic round-trip (644 checks, 0 failures).
+  look-at orientation and deterministic round-trip (797 checks, 0 failures).
 - `scripts/test_scene_documents.sh`, `scripts/test_weather_documents.sh`,
   `scripts/test_animation_studio.sh --cpu`: built-in scene library (now
   including the validation scene and Tree Lab validation scene) and Animation
