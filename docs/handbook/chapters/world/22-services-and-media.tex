@@ -704,9 +704,9 @@ appended skin inspection modes \code{skin-albedo}, \code{skin-pores},
 carrying shader inspection ids 1--7), 46 continuous left/right facial action controls with 18 action-composed expression presets, coherent 47-anchor facial landmarks and 87 validation cameras (including 14 dedicated musculature full-body/regional views and 19 facial head/landmark close-ups). The
 calibrated 1.75\,m default profile now builds \textbf{1,460 layered primitives}
 across all layers and \textbf{581 Complete-mask primitives} in a seven-run
-median of \textasciitilde1.48\,ms CPU build (Face-region build
-\textasciitilde0.60\,ms; Complete model build \textasciitilde0.31\,ms;
-word packing \textasciitilde0.018\,ms; Complete 581 surface primitives /
+median of \textasciitilde2.31\,ms CPU build (Face-region build
+\textasciitilde1.11\,ms; Complete model build \textasciitilde0.36\,ms;
+word packing \textasciitilde0.106\,ms; Complete 581 surface primitives /
 27 domains / 22 surface groups / 1,984 swept segments / 373 primitive + 53
 group BVH nodes / 13,815 combined-field vec4 words + 212 sidecar words =
 14,027 vec4 words = 224,432\,B) (\fpath{src/geometry/character/CharacterAnatomyBuilder.*});
@@ -720,8 +720,8 @@ segments / 14,486 packed words (231,776\,B) / 230 primitive and 459 group BVH
 nodes, and all layers have 1,460 primitives / 508 domains / 4,755 swept
 segments / 39,060 packed words (624,960\,B) / 932 primitive and 1,015 group
 BVH nodes. The 192-probe Complete-mask CPU mirror averages
-\textasciitilde15.8\,$\mu$s per probe with 117.4 evaluated primitives, 168.0
-visited primitive nodes, 4.63 evaluated domains and 25.1 visited group nodes
+\textasciitilde33.5\,$\mu$s per probe with 235.6 evaluated primitives, 284.3
+visited primitive nodes, 7.47 evaluated domains and 33.1 visited group nodes
 (host-clock sensitive). The Complete mask packs the
 surface primitives into the shared \code{CharacterSdfModel}
 (\fpath{src/geometry/character/CharacterSdfModel.*}) followed by the v2
@@ -773,7 +773,7 @@ keeps static octree bounce rays while skipping combined character self-bounce.
 \code{CharacterAnatomyDeformer} caches deformed primitives per granular region
 with incremental dirty-region rebuilds, pose, contraction, breathing,
 heartbeat, sway, facial/digit/jaw motion and measured diagnostics; the studio
-widget keeps 18 non-tabbed sections (including Surface \& Morphology), with
+widget keeps 19 non-tabbed sections (including Surface \& Morphology and Biomechanics \& Movement), with
 the Skin Editor extended in place with grouped global sliders for the new
 detail controls, regional thickness and detail-multiplier sliders, an
 inspection-mode combo (Shaded Skin plus the seven skin modes) and a channel
@@ -786,6 +786,42 @@ roughness branch (muted rose moist lip, reduced pore contrast), while the
 kind-aware conservative GPU cut bounding rejection with smooth-max
 subtraction; visualization modes, validation cameras, landmarks and joint
 axes are shown in the existing sections.
+
+The full-body biomechanics integration (report
+\fpath{docs/human_full_body_biomechanics_upgrade.tex}) adds the persisted
+\code{anatomy.biomechanics} block, \code{CharacterBiomechanicsProfile},
+\code{CharacterMuscleActivationSolver} (explicit overrides win; automatic
+route-shortening recruitment, resting tone, same-side antagonist
+co-contraction and facial/diaphragm exclusion),
+\code{BiomechanicalPoseSolver} (scapulothoracic clavicle/scapula rhythm with
+glenoid offsets, distributed vertebral detail follow-through, radius/ulna and
+forearm-surface twist, subtalar tarsal follow, patella tracking and bounded
+arm--torso/thigh-crossing corrective offsets), region-weighted soft-tissue
+compliance with existing skin elasticity/tension coupling, joint-fold and
+matched-sleeve contours (rest-pose identity preserved), 36 pose presets
+(14 original + 22 appended), \code{CharacterGaitParameters::running()} and
+\code{CharacterIntersectionDetector} region-pair tolerances with joint
+exclusions. The deformer resolves activation once per update, uses per-region
+bone dependency bitsets, transforms cached primitives analytically for pure
+root motion, dirties only activation-owning regions and caches catalogue
+vectors; it reports 54 new anatomy checks (1,884 total), 9 new character
+checks (1,711 total), 819 validation checks, zero severe intersections at rest
+and across all 36 presets, 42 appended \code{biomech_*} sweep frames (185
+total) and Maximum-mode before/after captures under
+\fpath{logs/human-full-body-biomechanics-upgrade/}. Studio adds a 19th
+non-tabbed section, \emph{Biomechanics \& Movement}, with profile controls,
+layer presets, validation poses, joint articulation, hand/foot presets,
+effective antagonist readouts, activation reset/clear and intersection
+diagnostics. All responses remain deterministic analytic approximations, not
+physical/FEM simulation. The biomechanics benchmark measures 2.03\,ms median
+\code{buildAll}, 0.043\,ms unchanged deformer update, 0.081\,ms pure
+root-translation update with zero regions rebuilt, 3.53\,ms left-elbow partial
+update (15 regions), 5.25/5.28\,ms walking/running updates via one shared
+builder pass, 4.24\,ms intersection analysis, 0.019\,ms mapped 224,640\,B
+upload copy and 19,816\,KiB peak RSS; a 3-frame Maximum headless GPU benchmark
+measures 1,049.6\,ms mean / 1,531.9\,ms median frame time (traversal
+372.1\,ms, solid 667.5\,ms) with 0.955\,ms CPU update and 6.015\,ms command
+recording.
 
 \code{HumanWalkAnimation} builds the deterministic 4.0 s / 30 FPS / 120-frame
 walking project with \textbf{150 tracks}: 86 gait-articulated skeleton rotation
@@ -815,7 +851,7 @@ original 17 preserved in order plus eye-front/three-quarter,
 eyelid-margin, eyelash, blink, per-digit fingernail/thumbnail/side/cuticle/toenail,
 forehead/nose/cheek/eyelid/finger/hand-forearm skin, shoulder/thigh muscle and
 18 appended right-eye, upper/lower-lid, canthus, lash, eye-side-profile,
-hand-dorsal, middle/ring/little-nail, lunula/fold, big-toe, foot-dorsal, 14 dedicated musculature full-body/regional close-ups and 19 facial head/landmark close-ups; 14 poses; neutral relaxed stance with 7$^\circ$ abduction,
+hand-dorsal, middle/ring/little-nail, lunula/fold, big-toe, foot-dorsal, 14 dedicated musculature full-body/regional close-ups and 19 facial head/landmark close-ups; 36 poses (14 original + 22 biomechanics presets); neutral relaxed stance with 7$^\circ$ abduction,
 22$^\circ$ humeral rotation, 12$^\circ$ elbow flexion and 5$^\circ$ turnout;
 complete visualization mode).
 \code{HumanAnatomyValidationProject} builds a clean (empty overlay) PNG
@@ -825,7 +861,7 @@ for a selected view) and constant camera tracks; the
 (\code{human-anatomy-validation}, \code{human_anatomy}) request the scene,
 save \code{human_anatomy_validation.vkanim} + \code{manifest.json} +
 \code{frame_000000.png}..\code{frame_000086.png} into \code{VULKAN_ANIMATION_OUTPUT}
-and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds a 143-frame batched
+and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds a 185-frame batched
 validation sweep project: the original 49 frames unchanged first
 (skin/lash/blink/toe/mode/pose/key-light variants), then 14 detail low/high
 pairs at \code{closeup-skin-cheek} (pore frequency, pore intensity,
@@ -845,7 +881,7 @@ expressions and nail grazing), 14 musculature frames and five articulated muscle
 \code{UPPER_LASH/LOWER_LASH}, \code{BLINK_LEFT/BLINK_RIGHT}, \code{SQUINT}),
 \code{VULKAN_HUMAN_ANATOMY_KEY_DIR}, \code{VULKAN_ANIMATION_PREVIEW_FRAME} and
 \code{VULKAN_GENERATE_SCENE=human-anatomy-validation}. CPU coverage:
-\fpath{tests/human_anatomy_test.cpp} (\textbf{1786 checks}, including grouped
+\fpath{tests/human_anatomy_test.cpp} (\textbf{1,884 checks}, including grouped
 composition/BVH parity, fixed-order composition, superellipse/cap parity,
 anthropometric bands, hand/foot/face geometry, eyelid margin/blink contracts,
 procedural eyelashes, curved nails/folds/frames, v2 skin sidecar/layout,
@@ -853,8 +889,8 @@ regional parameters, new global/regional detail controls, serialization
 defaults, wrinkle crease-family/tension drivers, seven inspection modes/layer
 masks/shader ids, explicit 230-muscle routes/architecture/layer/compartment/contraction/skin-contour contracts, 46 facial actions/18 presets/47 landmarks, CSG nostril/mouth/ear cuts and CPU/GPU packed parity, Cupid's-bow LipVermilion lips, 28 teeth/gums/tongue, jaw articulation and directional brows,
 morphology/continuity contracts),
-\fpath{tests/human_character_test.cpp} (\textbf{1702 checks}),
-\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{797 checks}) and
+\fpath{tests/human_character_test.cpp} (\textbf{1,711 checks}),
+\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{819 checks}) and
 \fpath{tests/scene_document_test.cpp} (\textbf{399 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
@@ -880,7 +916,7 @@ skin-contour changes and 68-view/107-frame Maximum-mode before/after captures)
 is reported in \fpath{docs/human_muscle_anatomy_upgrade.tex} with evidence
 under \fpath{logs/human-muscle-anatomy-upgrade/}; the facial anatomy and
 expression upgrade (47 landmarks, 46 actions/18 presets, CSG cavities,
-230-muscle catalogue, 87-view/143-frame captures) is reported in
+230-muscle catalogue, 87-view/185-frame captures) is reported in
 \fpath{docs/human_facial_anatomy_upgrade.tex} with evidence under
 \fpath{logs/human-facial-anatomy-upgrade/}; see also
 \fpath{docs/specs/human-anatomy-validation.md} and
