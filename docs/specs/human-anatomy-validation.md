@@ -361,7 +361,7 @@ directional key light for illumination-direction skin evidence;
 ## Combined-field performance and visual validation
 
 Default profile with the current skin/eye/nail and musculature layout: 1,362
-layered primitives (219 muscles, 46 tendons, 64 fascia structures; 1,318
+layered primitives (230 muscles, 46 tendons, 64 fascia structures; 1,318
 pre-upgrade). The facial-upgrade CPU measurement probe
 (`logs/human-facial-anatomy-upgrade/measurement/measure_facial.cpp` and
 `measure_facial.json`, seven interleaved runs in this session) measured a

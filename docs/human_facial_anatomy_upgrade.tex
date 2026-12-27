@@ -1,0 +1,472 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  columns=fullflexible,xleftmargin=0.4em,xrightmargin=0.4em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Procedural Human Facial Anatomy and Expression
+System Upgrade}
+\author{Henrique Lopes Rocha\\\url{https://hdlopesrocha.github.io/}}
+\date{27 December 2026}
+
+\hypersetup{pdfauthor={Henrique Lopes Rocha},pdftitle={Vulkan Engine -- Procedural Human Facial Anatomy and Expression System Upgrade}}
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Scope and preserved baseline}
+\label{sec:scope}
+
+The starting HEAD (\code{f953854e}) already contained the calibrated 1.75\,m
+multilayer human anatomy stack: 133 stable bones, 36 granular regions, 15
+tissue layers, 75 landmarks, the 219-muscle explicit-route catalogue,
+procedural skin material v2 (212-vec4-word GPU sidecar), eyelid/eyelash
+microanatomy, \code{CurvedPlate} nail anatomy, grouped fixed-order
+\code{(layer, style, surfaceGroup)} SDF composition, the 192\,B combined-field
+dynamic body record, the 112\,B primitive record and the frozen flat water
+shader (SHA-256
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}).
+All of these were preserved.
+
+The audit of the starting facial layer found a smooth but simplified surface:
+overlapping ellipsoids without a coherent landmark contract; straight dark
+eyebrow bars with no directional fibres; nasal bridge/tip/alae/columella sweeps
+without nostril openings; a painted mouth seam without a carved oral cavity,
+with only a shallow tongue/gum block and simple teeth boxes; ears with a
+single ellipsoid shell, helix/antihelix sweeps and tragus/lobule bumps but no
+recessed concha or auditory canal; six missing facial muscles; only 8 facial
+expression presets with no left/right action independence, no structured
+profile action block and a flat expression UI. The facial layer is still
+composed exclusively of analytic SDF primitives and is rendered through the
+existing combined-field dynamic SDF path (no triangle meshes and no
+marching-cubes reconstruction).
+
+\section{Structured facial actions, presets and landmarks}
+\label{sec:data}
+
+\paragraph{Actions and presets.}
+\code{src/core/character/FacialAction.hpp/.cpp} adds 46 continuous actions:
+bilateral brow raise/lower/furrow, inner/outer brow raise, eyelid open/close,
+blink, squint, wide eyes and eye tension, nostril flare/compression/nose
+wrinkle, jaw open/close/tension, left/right smile and lip-corner raise,
+frown, lip-corner depress, lip protrude/round/compress, upper-lip raise,
+lower-lip depress, left/right cheek raise, mouth widen, chin tension,
+mentalis contraction, platysma activation, speak and chew. Each action has a
+stable kebab-case key and display name; left/right pairs are independent
+controls even though they follow familiar facial-action coding concepts
+without claiming formal FACS compliance.
+
+\code{FacialExpression} keeps all legacy keys (\code{smile}, \code{frown},
+\code{surprise}, \code{anger}, \code{sadness}, \code{blink-left/right},
+\code{squint}, \code{speak}, \code{chew}) and appends \code{happy},
+\code{disgusted}, \code{fearful}, \code{skeptical}, \code{confused},
+\code{relaxed} and \code{asymmetric-smile}. Every preset is a pure action
+composition returned by \code{facialExpressionActionWeights()}; there is no
+separate hardcoded face model per preset.
+
+\code{FacialParameters} retains the legacy muscle-group fields for
+backwards compatibility and adds a 46-element \code{facialActions} array plus
+eight new geometric controls: \code{browProminence}, \code{eyeDepth},
+\code{noseTipShape}, \code{chinWidth}, \code{faceWidth}, \code{faceHeight},
+\code{foreheadHeight} and \code{earProjection}. Setters clamp to $[0,1]$ and
+synchronize legacy mirrors; geometry computes legacy fallback weights only
+when no structured action is active, preventing shared legacy fields (for
+example a single \code{frontalis} or \code{orbicularisOculi}) from leaking a
+unilateral action to the contralateral side. Profile JSON persists all
+structural fields and the action map; documents without an \code{actions}
+block load with zero actions and preserved legacy weights, and every field
+participates in the profile content hash.
+
+\paragraph{Landmarks.}
+\code{FacialLandmarks::derive(face, faceScale)} computes 47 coherent
+midline/paired anchors in the calibrated 1.75\,m head coordinate system:
+vertex, forehead, glabella, nasion, nasal root/bridge/dorsum mid/tip,
+columella base, subnasale, philtrum, Cupid's bow, upper/lower lip borders,
+labiomental sulcus, mental prominence and chin bottom; paired brow ridges,
+supra/infraorbital margins, orbital centers, temples, zygomatic arches and
+prominences, cheek centers, nasolabial midpoints, alar bases, oral
+commissures, mandibular bodies/angles, mastoids and ear bases. Facial geometry (orbits/eyes/lids/lashes/brows, nose, lips/philtrum,
+teeth/gums/tongue, cheeks, jaw/chin, ears and muscles) is positioned from
+these anchors and explicit anatomical offsets, so changes to proportions,
+asymmetry or expression move related structures together.
+
+\section{Procedural facial geometry}
+\label{sec:geometry}
+
+\paragraph{Face, brows and eyes.}
+The continuous forehead/orbit/maxilla/mandible volume keeps the calibrated
+anthropometric face mask, scaled by the new face-width/height/forehead
+controls, with cheek/malar/zygomatic/jaw ellipsoids driven by landmarks and
+cheek-raise/jaw-clench/platysma action states. Eyebrows combine a compact
+tapered brow body with three staggered rows of deterministic directional hair
+fibres per brow (30 tapered fibres per side); medial fibres rise modestly,
+mid/tail fibres sweep laterally along the arch and converge at the tail, and
+unilateral brow raise/prominence moves only its own side. Existing
+globe-following 19-station eyelid margins, conformal curtains, creases/folds,
+canthal sweeps, waterlines/mucosal caruncle, iris/pupil caps and individual
+curved five-station eyelashes are preserved and anchored to the landmark
+orbital centers.
+
+\paragraph{Nose.}
+A continuous 8-station dorsum sweep runs from the nasion to a domal tip arc
+and paired tip domes, with alar wing ellipsoids and crease sweeps, alar rims,
+a tapering columella and a nasal-base spreader; cartilage primitives mirror
+the dorsum, tip and alae. Paired subtractive CSG ellipsoids carve genuine
+nostril openings at the nasal base, each lined by a recessed mucosal
+vestibule in surface group \code{kNasalVestibule}, surrounded by intact alar
+skin. Philtrum columns connect the nasal base to the upper lip border;
+nostril flare, nasal compression and nose-wrinkle actions move or add
+transverse nasal skin folds.
+
+\paragraph{Lips, mouth and dentition.}
+Upper and lower lips are 21-station \code{LipVermilion} sweeps with
+paramedian Cupid's-bow peaks, a central tubercle, lower-lip lobes and a
+material style separate from both skin and wet mucosa. Inner mucosal
+transition lines are tucked behind the vermilion in surface group
+\code{kOralCavity}; modiolus skin transitions connect the commissures to the
+cheeks. A subtractive CSG ellipsoid carves a genuine oral cavity opening
+behind the vermilion whose vertical radius expands from 2.2\,mm at rest
+to approximately 10\,mm with full jaw opening (combined with the
+mandible rotation). Behind the opening sit dark recessed oral wall/palatal
+mucosa, two curved gingival arches, 14 upper and 14 lower individual teeth on
+\code{kUpperDentalArch}/\code{kLowerDentalArch} domains, and a curved tongue
+sweep. Mouth widen, lip protrude/round/compress, upper-lip raise, lower-lip
+depress and asymmetric smile/commissure actions deform the sweeps; jaw
+opening rotates the mandible so lower teeth/lip move while maxillary teeth
+remain fixed to the skull.
+
+\paragraph{Ears.}
+Each external ear combines an intact shell, helix rim, antihelix and
+superior/inferior crura, tragus, antitragus, cartilage support and
+fibrofatty lobule. Two subtractive CSG ellipsoids per ear carve the concha
+bowl and a recessed external auditory canal; a dermis plug in surface group
+\code{kEarCanalLeft/Right} lines the canal. The scapha and triangular fossa
+are bounded by the additive helix/antihelix/crura sweeps. Ear size,
+projection, rotation and position controls drive the geometry through the ear
+base landmarks.
+
+\section{CSG subtraction, materials and GPU/CPU parity}
+\label{sec:csg}
+
+\code{CharacterPrimitive} adds a \code{subtractive} flag. In
+\code{CharacterSdfModel::build()} subtractive primitives are stored after each
+\code{(layer, style, surfaceGroup)} domain's additive leaves and excluded
+from the additive BVH. Evaluation applies the additive ordered smooth union
+and then sequentially applies smooth-max subtraction
+$\max(a, -d_\text{cut})$ with each cut's blend radius. The seven facial cuts
+(2 nostrils, 4 ear concha/canal, 1 oral cavity) fit the 8-cut GPU budget.
+\code{CharacterSdfGpuGroup.meta.w} packs \code{(cutStart << 8) | cutCount};
+the GPU field decoder and \code{evaluatePackedWords()} mirror the same packed
+metadata, so packed GPU words and the CPU reference agree on cut probes and
+surface probes.
+
+The GLSL \code{rmCharEvalGroup()} implements the same post-additive smooth-max
+subtraction with a compact cut evaluator supporting ellipsoid, sphere,
+rounded box and tapered capsule cuts. Because a cut can only change the field
+when $d_\text{cut} < \text{blend} - \text{current}$, each cut is preceded by a
+cheap conservative bounding-sphere rejection test; this reduced interactive
+frame cost substantially compared with evaluating every cut at every sample.
+\code{CharacterMaterialStyle::LipVermilion = 26} is appended to the material
+enum and shader constants; \code{RaymarchDynamicShade.glsl} reuses the
+existing procedural skin sidecar, SSS and pore pipeline with a muted rose
+lip palette, reduced pore contrast and a restrained moist sheen, keeping
+lip vermilion, inner mucosa, skin, teeth, tongue, cartilage, eye and hair as
+distinct shading styles.
+
+\section{Muscles and Studio workflow}
+\label{sec:muscles-ui}
+
+Six missing facial muscle types were added to \code{MuscleCatalogue}:
+bilateral corrugator supercilii, levator labii superioris, levator labii
+superioris alaeque nasi, levator anguli oris and depressor labii inferioris,
+plus the midline procerus (11 additional muscle entries: five bilateral pairs
+plus procerus; 230 total), each with explicit routes and morphology. Orbicularis oculi and orbicularis oris use curved
+non-straight sphincter paths, and the existing sternocleidomastoid and
+musculature upgrade are preserved.
+
+The Human Character Studio Face Editor is reorganized into a non-tabbed
+facial-group selector: Proportions \& Symmetry, Eyes \& Brows, Eyelids \&
+Eyelashes, Nose, Lips \& Mouth, Cheeks/Jaw/Chin, Ears, Action Units (all 46
+continuous left/right sliders for combined and asymmetric editing), and
+Presets \& Reset (all 18 expression presets, reset actions/expressions and
+reset facial proportions). Controller methods \code{setExpression()},
+\code{setFacialAction()}, \code{resetFacialExpressions()},
+\code{applyPosePreset()} and the dirty-region rebuild path stay shared with
+tests and animation. \code{AnimationPropertyRegistry} registers all
+\code{Character.Face.Expression.*} presets and all
+\code{Character.Face.Action.*} controls in addition to the legacy jaw/blink/
+gaze properties.
+
+\section{Tests and validation}
+\label{sec:tests}
+
+CPU contract tests were extended without weakening any existing checks:
+
+\begin{itemize}
+\item \code{scripts/test_human_anatomy.sh}: the facial checks were extended
+  without weakening existing coverage and now form part of the current
+  \textbf{1,884-check, 0-failure} suite (the subsequent full-body biomechanics
+  phase contributes 54 checks; the facial phase added 159 over the original
+  1,671-check baseline). The new suite verifies all 46 action keys and
+  round-trip parsing; all 18 action-composed presets (including Happy,
+  Disgusted, Fearful, Skeptical, Confused, Relaxed and AsymmetricSmile) and
+  legacy keys; action clamp/blending, legacy synchronization, left/right
+  independent smile/blink/brow/nostril actions, preset composition and reset;
+  profile JSON round-trip of all structural controls/actions, profile hash
+  sensitivity and backwards compatibility when the \code{actions} block is
+  absent; coherent 47-anchor landmarks and structural landmark controls
+  (including ear-position sign) plus geometry response for faceWidth, eyeDepth,
+  browProminence, earProjection, noseBridgeWidth, chinWidth and ear
+  size/projection; directional brow hair count and
+  unilateral raise/prominence; orbit-centered globes and preserved sclera/
+  iris/mucosa/eyelash anatomy; paired CSG nostril cuts with recessed
+  vestibules, alar skin integrity and unilateral flare; continuous nasal
+  sweeps/cartilage and wrinkle folds; \code{LipVermilion} lips with Cupid's
+  bow, inner mucosa, CSG oral cavity expansion, 14+14 teeth, gums and tongue,
+  jaw-driven mandible motion with fixed maxillary teeth, mouth widen and lip
+  protrude; helix/antihelix/crura/tragus/antitragus/lobule/cartilage/canal
+  ear anatomy with concha/canal CSG recesses and ear size/projection; packed
+  GPU cut metadata/CPU-GPU packed-word parity on cut probes, >8-cut
+  domain truncation parity and bounded 1-Lipschitz probes around every cut;
+  230-muscle catalogue including six added facial muscle types (11 entries),
+  curved orbicularis paths and no contralateral orbicularis activation on
+  unilateral blink; geometry deformation for every expression preset,
+  ipsilateral-only unilateral smile corner X extents, teeth/gum arch alignment
+  at non-default faceWidth, truncation parity for >8 cuts in one domain and
+  exposed ear-canal dermis lining inside both carved canals.
+\item \code{scripts/test_human_anatomy_validation.sh}: \textbf{819 checks,
+  0 failures}, including all 87 views (legacy 17 order preserved), the 19
+  dedicated facial views, camera framing bounds/look-at orientation,
+  14-pose reachability, single-view and unknown-view handling and
+  deterministic project metadata.
+\item \code{scripts/test_human_character.sh}: \textbf{1,711 checks, 0
+  failures} (1,702 facial-phase checks plus 9 full-body biomechanics checks),
+  covering the registered \code{Character.Face.Expression.*}
+  presets, \code{Character.Face.Action.*} controls, existing character
+  tracks, walking project and animation integration.
+\end{itemize}
+
+The folded flat water module remains byte-compatible with SHA-256
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+Validation scene logs under \fpath{logs/human-anatomy/} are validation-clean
+(no validation errors/device loss) and the debug build completes with zero
+compiler warnings.
+
+
+All Maximum-mode captures were rendered in this session with the debug build
+(\code{VULKAN_GRAPHICS_QUALITY=maximum}, \code{VULKAN_HIDE_UI=1}, 1280$\times$720
+PNG ImageSequence, clean validation scene) into
+\fpath{logs/human-facial-anatomy-upgrade/after/}. The pre-upgrade 87-view
+baseline suite (same camera catalogue, scene and Maximum preset, rendered
+before the facial geometry rewrite) is preserved under
+\fpath{logs/human-facial-anatomy-upgrade/before/views/}.
+
+\paragraph{Before/after 87-view suite.}
+The baseline directory contains 87 1280$\times$720 frames. The facial-upgrade
+suite rendered 87 frames (mean readback 7.63\,s, max 23.92\,s, mean encode
+0.32\,s; missing 0; validation tokens: none; \code{render complete: frames=87 elapsed=664.758s skipped=0 output=/home/hdlrocha/vulkan-engine/logs/human-facial-anatomy-upgrade/after/views}),
+covering all 87 catalogue views in catalogue order (17 legacy full-body views,
+36 preserved facial/skin/nail/muscle close-ups, 18 advanced eye/nail close-ups,
+14 dedicated musculature views and the 19 new facial head/landmark
+close-ups).
+
+\paragraph{Image differences.}
+Across the 87 before/after pairs the mean absolute RGB difference (8-bit
+levels) is 1.664 (maximum single view mean: \code{closeup-nostrils-nasal-base} at 17.345). The 19 new
+facial views have mean absolute difference 2.812; the largest changes among
+them are \code{closeup-nostrils-nasal-base} (17.34), \code{closeup-philtrum} (10.13), \code{closeup-lips-upper-lower} (3.44), \code{closeup-cheeks-nasolabial} (3.33), \code{closeup-nose-bridge-tip} (3.14), \code{closeup-eyebrows-eyelashes} (2.99), \code{closeup-eye-socket-eyelids} (2.86), \code{closeup-jaw-chin} (2.05). Contact sheets:
+\fpath{logs/human-facial-anatomy-upgrade/after/contact_facial_views.png}
+(19 facial views),
+\fpath{logs/human-facial-anatomy-upgrade/after/contact_before_after_compare.png}
+(selected before/after pairs),
+\fpath{logs/human-facial-anatomy-upgrade/after/contact_facial_expressions.png}
+and
+\fpath{logs/human-facial-anatomy-upgrade/after/contact_facial_actions_lighting.png};
+per-view and per-sweep data are in
+\fpath{logs/human-facial-anatomy-upgrade/after/diff_summary.json}.
+
+\paragraph{Facial sweep (36 frames).}
+\code{VULKAN_HUMAN_ANATOMY_SWEEP=facial} rendered the 36 facial frames of
+the 143-frame validation sweep in one process (18 expression presets, 18
+asymmetric/combined action frames, 2 structural asymmetry views, 3
+jaw/lip/nostril action frames and 6 facial key-light views; mean readback
+6.92\,s, max 9.25\,s, mean encode 0.17\,s; missing 0; validation tokens: none;
+\code{render complete: frames=36 elapsed=251.038s skipped=0 output=/home/hdlrocha/vulkan-engine/logs/human-facial-anatomy-upgrade/after/facial_sweep}). The frames are staged under
+\fpath{logs/human-facial-anatomy-upgrade/after/sweeps/<name>/frame_000000.png}
+with \fpath{logs/human-facial-anatomy-upgrade/after/sweeps/mapping.json} and
+pairwise differences against the neutral frame in
+\fpath{logs/human-facial-anatomy-upgrade/after/sweeps/diff_summary.json}. The
+107 preserved non-facial sweep frames from the previous
+musculature/eye/skin tasks remain under the historical task folders, and the
+full sweep remains reproducible with
+\code{VULKAN_HUMAN_ANATOMY_SWEEP=1}; the subsequent full-body biomechanics
+phase appends 42 \code{biomech_*} frames for a current total of 185 frames.
+
+\paragraph{Visual inspection notes.}
+The rendered close-ups are a stylised analytic SDF approximation rather than a
+photoreal cadaveric face. The after suite confirms: directional brow hair rows
+and tapered brow bodies on the supraorbital ridge; smooth continuous forehead/
+cheek/jaw contours with preserved eyelid, tearline and eyelash anatomy; nasal
+dorsum/tip/alar wings with paired recessed nostril openings exposing the dark
+mucosal vestibules in the nasal-base close-up; softer
+muted-rose \code{LipVermilion} lips with Cupid's bow, philtrum columns and inner
+mucosa; a carved oral cavity with teeth, gums and tongue visible in the jaw-open
+sweep frame; external ears with helix/antihelix/crura ridges, concha bowl,
+tragus/antitragus/lobule and a dark recessed auditory canal with dermis lining;
+and asymmetric/combined action frames that move only the intended side or
+combined action set. Residual observations: the skin shading retains the
+pre-existing low-frequency macroscopic patch variation around the orbit/cheek,
+lips remain fairly full relative to the baseline, and the concha/ear-canal
+bowls read clearly but are smoother than high-resolution photogrammetry.
+
+\section{Performance measurements}
+\label{sec:performance}
+
+The CPU measurement probe
+\fpath{logs/human-facial-anatomy-upgrade/measurement/measure_facial.cpp} was
+compiled and run in this session against the current source tree; its raw
+JSON is \fpath{logs/human-facial-anatomy-upgrade/measurement/measure_facial.json}.
+Counts are deterministic and match the packed GPU layout; wall timings are
+host-load sensitive (the machine hosts a graphics desktop and other jobs).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lYYY}
+\toprule
+Quantity & Previous baseline & Facial upgrade & Change \\
+\midrule
+Complete-mask primitives & 494 & 581 & +87 (+17.6\%) \\
+Complete-mask domains & 23 & 27 & +4 (+17.4\%) \\
+Complete-mask surface groups & 18 & 22 & +4 (+22.2\%) \\
+Complete-mask swept segments & 1,753 & 1,984 & +231 (+13.2\%) \\
+Complete-mask packed words & 12,018 & 13,815 & +1,797 (+15.0\%) \\
+Complete-mask words + sidecar & 12,230 & 14,027 & +1,797 (+14.7\%) \\
+Complete-mask bytes + sidecar & 195,680 & 224,432 & +28,752 (+14.7\%) \\
+Muscle-mask primitives & 219 & 230 & +11 (+5.0\%) \\
+Muscle-mask swept segments & 2,190 & 2,300 & +110 (+5.0\%) \\
+Muscle-mask packed words & 13,793 & 14,486 & +693 (+5.0\%) \\
+Muscle-mask primitive/group nodes & 219 / 437 & 230 / 459 & +11 / +22 \\
+All-layers primitives & 1,362 & 1,460 & +98 (+7.2\%) \\
+All-layers swept segments & 4,412 & 4,755 & +343 (+7.8\%) \\
+All-layers packed words & 36,562 & 39,060 & +2,498 (+6.8\%) \\
+All-layers primitive/group nodes & 867 / 985 & 932 / 1,015 & +65 / +30 \\
+\bottomrule
+\end{tabularx}
+\caption{Deterministic geometry and packed-word costs. Baseline figures are
+the previous cutaneous/musculature upgrade counts (219 muscles); current
+figures are from the facial upgrade probe. The 192\,B dynamic body record,
+112\,B primitive record and 212-word (3,392\,B) skin sidecar are unchanged.}
+\end{table}
+
+The Complete mask now contains 581 primitives, 373 primitive BVH nodes and 53
+group BVH nodes, packing 13,815 combined-field words plus the 212-word skin
+sidecar (224,432\,B total versus 195,680\,B before). The added cost comes from the 28 individual teeth, the 30-fibre-per-brow
+hair rows (60 hair-fibre primitives; two compact brow bodies replace the previous two arcs), the new nasal/ear/mouth skin sweeps
+and the 7 subtractive cuts, while the 80 procedural eyelashes and existing
+nail/eyelid geometry are preserved unchanged; layer morphology is unchanged
+and no triangle meshes or extra bodies were added.
+The all-layers (work/editor) model is 1,460 primitives / 508 domains / 4,755
+swept segments / 39,060 words (624,960\,B) / 932 primitive and 1,015 group BVH
+nodes. The
+Muscle mask contains 230 primitives, 230 domains and 230 groups with 2,300
+segments, 14,486 words (231,776\,B) and 230/459 BVH nodes.
+
+Median CPU timings from seven interleaved probe runs: \code{buildAll()}
+1.481\,ms (range 1.412--2.437\,ms), Face-region build 0.603\,ms, Complete
+\code{CharacterSdfModel} build 0.303\,ms, GPU word packing 0.0177\,ms and
+192-probe Complete-mask query 15.8\,$\mu$s/probe (117.4 evaluated primitives,
+168.0 visited primitive nodes, 4.63 evaluated domains and 25.1 visited domain
+nodes per probe). These timings are host-load sensitive; the deterministic
+primitive/word/BVH counts and the packed-word parity tests are the exact cost
+comparison. In Maximum mode the shader pipeline compiles once in about
+88--89\,s cold (cached thereafter) and, without competing GPU load, the
+interactive frame loop with facial cuts runs at roughly 2--5\,s on the 680M
+against 5--10\,s before the conservative cut bounding-sphere rejection;
+offline capture timing and readback statistics are reported in the captures
+section below.
+
+\section{Documentation and decision record}
+\label{sec:docs}
+
+Updated documentation: \fpath{src/core/character/README.md},
+\fpath{src/core/character/API.md}, \fpath{src/geometry/character/README.md},
+\fpath{src/geometry/character/API.md},
+\fpath{shaders/includes/octree/README.md},
+\fpath{src/ui/widgets/README.md}, \fpath{src/ui/widgets/API.md},
+\fpath{src/app/controllers/README.md}, \fpath{src/app/controllers/API.md},
+\fpath{src/app/API.md}, \fpath{src/app/README.md},
+\fpath{src/world/characters/README.md}, \fpath{src/world/characters/API.md},
+\fpath{scripts/README.md}, \fpath{tests/README.md},
+\fpath{docs/README.md}, \fpath{docs/specs/human-anatomy-validation.md},
+\fpath{docs/specs/scene-document.md}, the relevant handbook chapters
+(validation/testing, decision register, scenes/worlds, services/media and
+runtime controls appendix) and this report. The frozen flat
+water-shader SPIR-V remains
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+The decision is recorded as ADR-42 in the handbook decision register:
+landmark-anchored analytic facial geometry and CSG cavities with a bounded
+compact GPU cut evaluator, structured continuous facial actions with
+action-composed presets, and preserved skin/eyelash/nail/musculature
+architecture.
+
+\section{Limitations}
+\label{sec:limitations}
+
+\begin{itemize}
+\item Facial geometry remains analytic SDF primitives (ellipsoids, swept
+  tubes, rounded boxes and subtractive ellipsoid cuts), not a mesh or
+  marching-cubes reconstruction; micro-scale wrinkles are still primarily
+  procedural shading/skin-sidecar detail rather than discrete geometry.
+\item The GPU compact CSG evaluator supports ellipsoid, sphere, rounded box
+  and tapered capsule cuts and is bounded to 8 cuts per domain; the facial
+  layer uses 7 ellipsoid cuts. Scapha and triangular fossa are bounded by
+  additive helix/antihelix/crura anatomy rather than separate subtractive
+  carvings.
+\item Lip vermilion shares the procedural skin material pipeline and sidecar
+  with its own palette/roughness branch; it is not a separate histology
+  simulation.
+\item The 46 actions are anatomical continuous controls inspired by facial
+  action coding, not a formally certified FACS implementation. Physical
+  eyelid/globe contact uses the existing analytic contact tables rather than
+  a solved soft-tissue contact model.
+\item Validation stills and timings are captured in Maximum graphics quality
+  on the available AMD Radeon 680M (RADV) host and include offline readback/
+  PNG overhead; CPU probe timings are host-load sensitive and the packed-word
+  and BVH counts are the deterministic cost comparison.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{standring2020}
+S.~Standring (ed.), \emph{Gray's Anatomy: The Anatomical Basis of Clinical
+Practice}, 42nd ed., Elsevier, 2020.
+\bibitem{netter2019}
+F.~H. Netter, \emph{Atlas of Human Anatomy}, 7th ed., Elsevier, 2019.
+\bibitem{ekman1978}
+P. Ekman, W.~V. Friesen, \emph{Facial Action Coding System: A Technique for
+the Measurement of Facial Movement}, Consulting Psychologists Press, 1978.
+\end{thebibliography}
+
+\end{document}

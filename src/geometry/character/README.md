@@ -27,7 +27,7 @@ The calibrated default 1.75 m profile produces 1,460 layered primitives (230
 muscles, 46 tendons and 64 fascia/aponeurosis structures) in a seven-run median
 CPU build of 1.48 ms (Face-region build ~0.60 ms; Complete model build
 ~0.31 ms, word pack ~0.016 ms; absolute timings are host-clock sensitive). The
-Complete visualization mask keeps 605 surface primitives (including 60 brow
+Complete visualization mask keeps 581 surface primitives (including 60 brow
 hair fibres + 2 brow bodies, 80 five-station lashes, 28 teeth, 20 CurvedPlate
 nails, eyelid/canthus/fold sweeps and 7 subtractive facial CSG cuts) in 27
 domains / 22 surface groups packed into 13,815 combined-field vec4 words plus
