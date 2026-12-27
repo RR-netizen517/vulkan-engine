@@ -26,6 +26,9 @@
 #include "src/core/character/BodyTypePreset.hpp"
 #include "src/core/character/CharacterAnatomyProfile.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
+#include "src/core/character/BiomechanicalPoseSolver.hpp"
+#include "src/core/character/CharacterBiomechanicsProfile.hpp"
+#include "src/core/character/CharacterMuscleActivationSolver.hpp"
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/CharacterDefinition.hpp"
 #include "src/core/character/CharacterNailFrame.hpp"
@@ -51,6 +54,8 @@
 #include "src/geometry/character/CharacterAnatomyDeformer.hpp"
 #include "src/geometry/character/CharacterGeometryLibrary.hpp"
 #include "src/geometry/character/CharacterGeometryTemplate.hpp"
+#include "src/geometry/character/CharacterIntersectionDetector.hpp"
+#include "src/geometry/character/CharacterIntersectionReport.hpp"
 #include "src/geometry/character/CharacterSdfModel.hpp"
 #include "src/geometry/character/CharacterSdfPackedField.hpp"
 #include "src/geometry/character/CharacterSdfQueryStats.hpp"
@@ -6857,6 +6862,536 @@ static void testFacialAnatomyUpgrade() {
     }
 }
 
+static void testBiomechanicsIntegration() {
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile profile = CharacterAnatomyProfile::defaultHuman();
+    SkeletonPose restPose;
+
+    // Persistent biomechanics profile: defaults, serialization, hashing,
+    // migration and sanitization.
+    CharacterAnatomyProfile custom = profile;
+    custom.biomechanics.poseActivationGain = 1.35f;
+    custom.biomechanics.antagonistCoContraction = 0.24f;
+    custom.biomechanics.softTissueCompliance = 0.72f;
+    custom.biomechanics.jointFoldStrength = 0.68f;
+    custom.biomechanics.skinTensionCoupling = 0.40f;
+    custom.biomechanics.correctiveConstraintStrength = 0.82f;
+    custom.biomechanics.automaticActivationEnabled = false;
+    custom.biomechanics.correctiveConstraintsEnabled = false;
+    check(custom.validate() &&
+              custom.contentHash() != profile.contentHash(),
+          "biomechanics controls validate and participate in profile hash");
+    CharacterAnatomyProfile roundtripBio;
+    check(roundtripBio.fromJson(custom.toJson()) &&
+              closef(roundtripBio.biomechanics.poseActivationGain, 1.35f) &&
+              closef(roundtripBio.biomechanics.antagonistCoContraction, 0.24f) &&
+              closef(roundtripBio.biomechanics.softTissueCompliance, 0.72f) &&
+              closef(roundtripBio.biomechanics.jointFoldStrength, 0.68f) &&
+              closef(roundtripBio.biomechanics.skinTensionCoupling, 0.40f) &&
+              closef(roundtripBio.biomechanics.correctiveConstraintStrength,
+                     0.82f) &&
+              !roundtripBio.biomechanics.automaticActivationEnabled &&
+              !roundtripBio.biomechanics.correctiveConstraintsEnabled &&
+              roundtripBio.contentHash() == custom.contentHash(),
+          "biomechanics controls serialize, round-trip and hash deterministically");
+    geojson::Value older = profile.toJson();
+    if (older.isObject()) {
+        auto& members = older.object;
+        members.erase(std::remove_if(members.begin(), members.end(),
+            [](const auto& entry) { return entry.first == "biomechanics"; }),
+            members.end());
+    }
+    CharacterAnatomyProfile migratedBio;
+    check(migratedBio.fromJson(older) &&
+              closef(migratedBio.biomechanics.poseActivationGain, 1.0f) &&
+              closef(migratedBio.biomechanics.antagonistCoContraction, 0.16f) &&
+              migratedBio.biomechanics.automaticActivationEnabled,
+          "older profiles receive default biomechanics controls");
+    CharacterAnatomyProfile invalidBio = profile;
+    invalidBio.biomechanics.poseActivationGain = 4.0f;
+    check(!invalidBio.validate(),
+          "out-of-range biomechanics control is rejected");
+    invalidBio.sanitize();
+    check(invalidBio.validate() &&
+              closef(invalidBio.biomechanics.poseActivationGain, 2.0f),
+          "biomechanics sanitize clamps controls to valid ranges");
+
+    // Coherent anatomical coordinate transforms.
+    const auto restWorld = skeleton.restWorld();
+    for (CharacterBoneId bone : {CharacterBoneId::LeftElbow,
+                                 CharacterBoneId::LeftWrist,
+                                 CharacterBoneId::LeftThumbDistal,
+                                 CharacterBoneId::Head,
+                                 CharacterBoneId::RightAnkle}) {
+        const glm::vec3 local(0.01f, -0.02f, 0.03f);
+        const glm::vec3 world = skeleton.boneLocalPointToWorld(
+            restWorld, bone, local);
+        const glm::vec3 back =
+            skeleton.worldPointToBoneLocal(restWorld, bone, world);
+        check(glm::length(back - local) < 1.0e-5f &&
+                  finiteVec3(world),
+              "bone-local/world coordinate round-trip is stable");
+    }
+    for (auto [left, right] : {
+             std::pair{CharacterBoneId::LeftShoulder,
+                       CharacterBoneId::RightShoulder},
+             std::pair{CharacterBoneId::LeftElbow,
+                       CharacterBoneId::RightElbow},
+             std::pair{CharacterBoneId::LeftWrist,
+                       CharacterBoneId::RightWrist},
+             std::pair{CharacterBoneId::LeftHip,
+                       CharacterBoneId::RightHip},
+             std::pair{CharacterBoneId::LeftKnee,
+                       CharacterBoneId::RightKnee},
+             std::pair{CharacterBoneId::LeftAnkle,
+                       CharacterBoneId::RightAnkle}}) {
+        const glm::vec3 l = skeleton.boneLocalPointToWorld(
+            restWorld, left, glm::vec3(0.0f));
+        const glm::vec3 r = skeleton.boneLocalPointToWorld(
+            restWorld, right, glm::vec3(0.0f));
+        check(closef(l.x, -r.x, 1.0e-4f) && closef(l.y, r.y, 1.0e-4f) &&
+                  closef(l.z, r.z, 1.0e-4f),
+              "left/right rest anatomical frames mirror coherently");
+    }
+    SkeletonPose rootPose;
+    rootPose.rootPosition = {0.30f, -0.10f, 0.40f};
+    rootPose.rootRotation =
+        glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const auto rootWorld = skeleton.evaluateWorld(rootPose);
+    const auto rootDeltas = skeleton.evaluateBoneDeltas(rootPose);
+    const auto muscles = MuscleCatalogue::createDefaultHuman();
+    const MuscleDefinition* biceps = MuscleCatalogue::find(
+        muscles, "muscle.biceps_brachii.left");
+    if (biceps) {
+        const glm::vec3 originWorld = skeleton.boneLocalPointToWorld(
+            rootWorld, biceps->originBone, biceps->originLocal);
+        const glm::vec3 expected = glm::vec3(rootWorld[
+            static_cast<size_t>(biceps->originBone)] *
+            glm::vec4(biceps->originLocal, 1.0f));
+        const glm::vec3 restOrigin = skeleton.boneLocalPointToWorld(
+            restWorld, biceps->originBone, biceps->originLocal);
+        const glm::vec3 viaDelta = glm::vec3(rootDeltas[
+            static_cast<size_t>(biceps->originBone)] *
+            glm::vec4(restOrigin, 1.0f));
+        check(closef(originWorld.x, expected.x, 1.0e-4f) &&
+                  closef(originWorld.y, expected.y, 1.0e-4f) &&
+                  closef(originWorld.z, expected.z, 1.0e-4f) &&
+                  closef(glm::length(originWorld - viaDelta), 0.0f, 1.0e-4f),
+              "muscle attachments follow bone-local to world transforms and bone deltas");
+    }
+    // Deformer / instance coordinate contract under root motion.
+    {
+        CharacterGeometryLibrary lib;
+        lib.createDefaultHumanTemplates();
+        CharacterDefinition def = CharacterDefinition::defaultHuman();
+        CharacterInstance inst;
+        std::string err;
+        check(inst.initialize(def, lib, &err),
+              "character instance initializes for coordinate contract");
+        inst.pose() = rootPose;
+        check(inst.updateAnatomy(nullptr, 0.0f, 0.0f, true),
+              "root-translated anatomy update succeeds");
+        const glm::vec3 localProbe(0.0f, 1.69f, 0.08f);
+        const glm::vec3 worldProbe =
+            rootPose.rootRotation * localProbe + rootPose.rootPosition;
+        const float anatomy = inst.evaluateAnatomySdf(worldProbe);
+        const auto posedPrims = inst.anatomyDeformer().primitives();
+        const CharacterSdfModel& posedModel = inst.anatomyDeformer().sdfModel();
+        check(std::isfinite(anatomy) &&
+                  closef(posedModel.evaluate(worldProbe,
+                                             kAllAnatomicalLayersMask),
+                         anatomy, 1.0e-4f) &&
+                  inst.evaluateAnatomyLayerSdf(
+                      worldProbe, AnatomicalLayer::SkinEpidermis) < 0.12f,
+              "anatomy evaluation uses the same posed world-space coordinate contract as GPU primitives");
+        (void)posedPrims;
+    }
+
+    // Coupled skeletal articulation and corrective constraints.
+    {
+        HandParameters lh, rh;
+        FacialParameters fp;
+        SkeletonPose neutral;
+        PosePresetCatalogue::apply(PosePreset::Neutral, neutral, &lh, &rh,
+                                   &fp);
+        uint32_t neutralCorrections = 999u;
+        const SkeletonPose solvedNeutral = BiomechanicalPoseSolver::solve(
+            skeleton, profile, neutral, &neutralCorrections);
+        check(neutralCorrections == 0u && finiteQuat(solvedNeutral.rootRotation),
+              "neutral standing pose needs no corrective constraint");
+        SkeletonPose raised;
+        PosePresetCatalogue::apply(PosePreset::ArmsRaised, raised, &lh, &rh,
+                                   &fp);
+        const SkeletonPose solvedRaised = BiomechanicalPoseSolver::solve(
+            skeleton, profile, raised);
+        const float clavL = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedRaised.localRotations[static_cast<size_t>(
+                CharacterBoneId::LeftClavicle)].w), 0.0f, 1.0f)));
+        const float clavR = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedRaised.localRotations[static_cast<size_t>(
+                CharacterBoneId::RightClavicle)].w), 0.0f, 1.0f)));
+        check(clavL > 2.0f && closef(clavL, clavR, 1.0f) &&
+                  solvedRaised.localOffsets[static_cast<size_t>(
+                      CharacterBoneId::LeftShoulder)].y > 0.001f &&
+                  solvedRaised.localOffsets[static_cast<size_t>(
+                      CharacterBoneId::RightShoulder)].x < 0.0f &&
+                  solvedRaised.localOffsets[static_cast<size_t>(
+                      CharacterBoneId::LeftShoulder)].x > 0.0f,
+              "scapulothoracic rhythm couples symmetric clavicle/scapula elevation and glenoid offset");
+        SkeletonPose spinePose;
+        spinePose.localRotations[static_cast<size_t>(CharacterBoneId::Spine)] =
+            glm::angleAxis(glm::radians(24.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const SkeletonPose solvedSpine =
+            BiomechanicalPoseSolver::solve(skeleton, profile, spinePose);
+        const float lumbarAngle = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedSpine.localRotations[static_cast<size_t>(
+                CharacterBoneId::Lumbar1)].w), 0.0f, 1.0f)));
+        check(lumbarAngle > 1.0f && lumbarAngle < 24.0f,
+              "vertebral detail segments follow part of the primary spine bend");
+        SkeletonPose explicitDetail;
+        explicitDetail.localRotations[static_cast<size_t>(
+            CharacterBoneId::Lumbar2)] =
+            glm::angleAxis(glm::radians(5.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const SkeletonPose solvedExplicit =
+            BiomechanicalPoseSolver::solve(skeleton, profile, explicitDetail);
+        const float explicitAngle = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedExplicit.localRotations[static_cast<size_t>(
+                CharacterBoneId::Lumbar2)].w), 0.0f, 1.0f)));
+        check(closef(explicitAngle, 5.0f, 0.2f),
+              "explicit detail-bone rotations are preserved by coupling");
+        SkeletonPose twistPose;
+        twistPose.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftWrist)] =
+            glm::angleAxis(glm::radians(40.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        const SkeletonPose solvedTwist =
+            BiomechanicalPoseSolver::solve(skeleton, profile, twistPose);
+        const float radiusAngle = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedTwist.localRotations[static_cast<size_t>(
+                CharacterBoneId::LeftRadius)].w), 0.0f, 1.0f)));
+        const float ulnaAngle = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedTwist.localRotations[static_cast<size_t>(
+                CharacterBoneId::LeftUlna)].w), 0.0f, 1.0f)));
+        check(radiusAngle > 15.0f && ulnaAngle > 8.0f &&
+                  radiusAngle > ulnaAngle &&
+                  closef(glm::degrees(BiomechanicalPoseSolver::
+                                          forearmTwistRadians(solvedTwist, true)),
+                         40.0f, 0.5f),
+              "forearm pronation couples wrist twist into radius and ulna");
+        SkeletonPose kneePose;
+        kneePose.localRotations[static_cast<size_t>(CharacterBoneId::LeftKnee)] =
+            glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const SkeletonPose solvedKnee =
+            BiomechanicalPoseSolver::solve(skeleton, profile, kneePose);
+        const float patellaAngle = glm::degrees(2.0f * std::acos(std::clamp(
+            std::abs(solvedKnee.localRotations[static_cast<size_t>(
+                CharacterBoneId::LeftPatella)].w), 0.0f, 1.0f)));
+        check(patellaAngle > 10.0f &&
+                  solvedKnee.localOffsets[static_cast<size_t>(
+                      CharacterBoneId::LeftPatella)].z > 0.001f,
+              "patella tracks knee flexion with anterior glide");
+        SkeletonPose crossing;
+        crossing.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftShoulder)] =
+            glm::angleAxis(glm::radians(-72.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        uint32_t corrections = 0u;
+        const SkeletonPose corrected = BiomechanicalPoseSolver::solve(
+            skeleton, profile, crossing, &corrections);
+        CharacterAnatomyProfile noCorrect = profile;
+        noCorrect.biomechanics.correctiveConstraintsEnabled = false;
+        uint32_t uncorrectedCount = 0u;
+        const SkeletonPose uncorrected = BiomechanicalPoseSolver::solve(
+            skeleton, noCorrect, crossing, &uncorrectedCount);
+        const auto corrWorld = skeleton.evaluateWorld(corrected);
+        const auto rawWorld = skeleton.evaluateWorld(uncorrected);
+        const glm::vec3 corrElbow = skeleton.boneWorldPosition(
+            corrWorld, CharacterBoneId::LeftElbow);
+        const glm::vec3 rawElbow = skeleton.boneWorldPosition(
+            rawWorld, CharacterBoneId::LeftElbow);
+        check(corrections > 0u && uncorrectedCount == 0u &&
+                  corrElbow.x > rawElbow.x + 0.02f,
+              "corrective constraint offsets arm-torso crossing while preserving disable control");
+    }
+
+    // Activation model: explicit overrides, pose facilitation, antagonists,
+    // co-contraction and special facial/diaphragm exclusion.
+    {
+        auto quiet = CharacterMuscleActivationSolver::resolve(
+            skeleton, profile, restPose, nullptr);
+        check(quiet.effective.size() > 150u &&
+                  quiet.effective.size() < 230u &&
+                  !quiet.effective.hasActivation("muscle.diaphragm") &&
+                  !quiet.effective.hasActivation("muscle.orbicularis_oris.left") &&
+                  quiet.explicitCount == 0u,
+              "activation solver resolves body muscles and leaves facial/diaphragm pathways untouched");
+        MuscleActivationState bicepsState;
+        bicepsState.setActivation("muscle.biceps_brachii.left", 1.0f);
+        auto active = CharacterMuscleActivationSolver::resolve(
+            skeleton, profile, restPose, &bicepsState);
+        const float bicepsRest = quiet.effective.activation(
+            "muscle.biceps_brachii.left");
+        const float bicepsActive = active.effective.activation(
+            "muscle.biceps_brachii.left");
+        const float tricepsQuiet = quiet.effective.activation(
+            "muscle.triceps_long_head.left");
+        const float tricepsActive = active.effective.activation(
+            "muscle.triceps_long_head.left");
+        const float rightTricepsQuiet = quiet.effective.activation(
+            "muscle.triceps_long_head.right");
+        const float rightTricepsActive = active.effective.activation(
+            "muscle.triceps_long_head.right");
+        check(closef(bicepsRest, 0.06f, 1.0e-4f) &&
+                  closef(bicepsActive, 1.0f, 1.0e-5f) &&
+                  tricepsActive > tricepsQuiet + 0.05f &&
+                  closef(rightTricepsActive, rightTricepsQuiet, 1.0e-5f) &&
+                  active.explicitCount == 1u &&
+                  active.antagonistContributions > 0u,
+              "explicit biceps activation overrides auto value and drives ipsilateral triceps co-contraction");
+        MuscleActivationState bothState = bicepsState;
+        bothState.setActivation("muscle.triceps_long_head.left", 0.93f);
+        auto both = CharacterMuscleActivationSolver::resolve(
+            skeleton, profile, restPose, &bothState);
+        check(closef(both.effective.activation(
+                         "muscle.triceps_long_head.left"), 0.93f, 1.0e-5f),
+              "explicit antagonist override is preserved exactly");
+        CharacterAnatomyProfile noCo = profile;
+        noCo.biomechanics.antagonistCoContraction = 0.0f;
+        auto noCoActive = CharacterMuscleActivationSolver::resolve(
+            skeleton, noCo, restPose, &bicepsState);
+        check(closef(noCoActive.effective.activation(
+                         "muscle.triceps_long_head.left"),
+                     tricepsQuiet, 1.0e-5f),
+              "co-contraction control disables antagonist coupling");
+        SkeletonPose flexed;
+        flexed.localRotations[static_cast<size_t>(CharacterBoneId::LeftElbow)] =
+            glm::angleAxis(glm::radians(-105.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        auto flexResolved = CharacterMuscleActivationSolver::resolve(
+            skeleton, profile, flexed, nullptr);
+        float maxAutoIncrease = 0.0f;
+        for (const MuscleDefinition& m : muscles) {
+            if (CharacterMuscleActivationSolver::isSpecialActivationMuscle(m))
+                continue;
+            const float base = quiet.effective.activation(m.id);
+            const float posed = flexResolved.effective.activation(m.id);
+            maxAutoIncrease = std::max(maxAutoIncrease, posed - base);
+        }
+        check(maxAutoIncrease > 0.02f,
+              "elbow flexion automatically facilitates shortened arm muscles");
+        CharacterAnatomyProfile gainZero = profile;
+        gainZero.biomechanics.poseActivationGain = 0.0f;
+        auto gainZeroResolved = CharacterMuscleActivationSolver::resolve(
+            skeleton, gainZero, flexed, nullptr);
+        float maxGainZeroDelta = 0.0f;
+        for (const MuscleDefinition& m : muscles) {
+            if (CharacterMuscleActivationSolver::isSpecialActivationMuscle(m))
+                continue;
+            maxGainZeroDelta = std::max(maxGainZeroDelta,
+                std::abs(gainZeroResolved.effective.activation(m.id) -
+                         quiet.effective.activation(m.id)));
+        }
+        check(maxGainZeroDelta < 1.0e-4f,
+              "zero pose-activation gain keeps rest activation invariant under pose");
+    }
+
+    // Partial pose rebuilds, activation-local rebuilds, soft tissue, folds and
+    // forearm twist deformation.
+    {
+        CharacterAnatomyDeformer deformer;
+        deformer.configure(skeleton, profile);
+        check(deformer.update(restPose, nullptr, 0.0f, 0.0f, false),
+              "biomechanics deformer initial update succeeds");
+        const uint64_t version0 = deformer.diagnostics().version;
+        const uint32_t totalRegions = kCharacterRegionCount;
+        check(deformer.diagnostics().lastRebuiltRegionCount == totalRegions &&
+                  deformer.diagnostics().fullUnitaryRebuilds == 1u,
+              "initial deformer update is one full rebuild");
+        const auto rightHandRest = deformer.regionPrimitives(
+            CharacterRegion::RightHand);
+        const auto leftHandRest = deformer.regionPrimitives(
+            CharacterRegion::LeftHand);
+        SkeletonPose elbowPose;
+        elbowPose.localRotations[static_cast<size_t>(CharacterBoneId::LeftElbow)] =
+            glm::angleAxis(glm::radians(-70.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        check(deformer.update(elbowPose, nullptr, 0.0f, 0.0f, false),
+              "partial pose update succeeds");
+        const auto& poseDiag = deformer.diagnostics();
+        check(poseDiag.version == version0 + 1u &&
+                  poseDiag.lastRebuiltRegionCount > 0u &&
+                  poseDiag.lastRebuiltRegionCount < totalRegions &&
+                  poseDiag.partialPoseRebuilds >= 1u,
+              "pose change rebuilds only affected regions");
+        check(primitivesEqual(
+                  deformer.regionPrimitives(CharacterRegion::RightHand),
+                  rightHandRest) &&
+                  !primitivesEqual(
+                      deformer.regionPrimitives(CharacterRegion::LeftHand),
+                      leftHandRest),
+              "partial pose rebuild keeps contralateral hand untouched");
+        const uint64_t version1 = poseDiag.version;
+        check(deformer.update(elbowPose, nullptr, 0.0f, 0.0f, false) &&
+                  deformer.diagnostics().lastRebuiltRegionCount == 0u &&
+                  deformer.diagnostics().version == version1,
+              "unchanged pose update performs no region rebuild");
+        MuscleActivationState activeBiceps;
+        activeBiceps.setActivation("muscle.biceps_brachii.left", 1.0f);
+        check(deformer.update(elbowPose, &activeBiceps, 0.0f, 0.0f, false),
+              "activation-only update succeeds");
+        check(deformer.diagnostics().version == version1 + 1u &&
+                  deformer.diagnostics().lastRebuiltRegionCount >= 1u &&
+                  deformer.diagnostics().lastRebuiltRegionCount < totalRegions &&
+                  primitivesEqual(
+                      deformer.regionPrimitives(CharacterRegion::RightHand),
+                      rightHandRest),
+              "activation change rebuilds only its local muscle region");
+        bool partialFinite = true;
+        for (const CharacterPrimitive& p : deformer.primitives())
+            if (!primitiveFinite(p)) partialFinite = false;
+        check(partialFinite,
+              "partially rebuilt posed primitives remain finite");
+
+        const auto restDefault = CharacterAnatomyBuilder::buildAll(
+            skeleton, profile, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        CharacterAnatomyProfile noFold = profile;
+        noFold.biomechanics.jointFoldStrength = 0.0f;
+        CharacterAnatomyProfile noCompliance = profile;
+        noCompliance.biomechanics.softTissueCompliance = 0.0f;
+        const auto restNoFold = CharacterAnatomyBuilder::buildAll(
+            skeleton, noFold, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const auto restNoCompliance = CharacterAnatomyBuilder::buildAll(
+            skeleton, noCompliance, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        check(primitivesEqual(restDefault, restNoFold) &&
+                  primitivesEqual(restDefault, restNoCompliance),
+              "soft-tissue and joint-fold controls preserve rest-pose geometry");
+        const auto elbowDefault = CharacterAnatomyBuilder::buildAll(
+            skeleton, profile, elbowPose, nullptr, 0.0f, 0.0f);
+        const auto elbowNoFold = CharacterAnatomyBuilder::buildAll(
+            skeleton, noFold, elbowPose, nullptr, 0.0f, 0.0f);
+        const auto elbowNoCompliance = CharacterAnatomyBuilder::buildAll(
+            skeleton, noCompliance, elbowPose, nullptr, 0.0f, 0.0f);
+        check(elbowDefault.size() > elbowNoFold.size() &&
+                  !primitivesEqual(elbowDefault, elbowNoCompliance),
+              "elbow flexion adds fold contours and compliance-driven soft-tissue deformation");
+        int elbowFoldInForearm = 0;
+        for (const CharacterPrimitive& p : elbowDefault)
+            if (p.region == CharacterRegion::LeftForearm &&
+                p.kind == CharacterPrimitiveKind::TaperedCapsule &&
+                p.style == CharacterMaterialStyle::SkinEpidermis)
+                ++elbowFoldInForearm;
+        int elbowFoldOff = 0;
+        for (const CharacterPrimitive& p : elbowNoFold)
+            if (p.region == CharacterRegion::LeftForearm &&
+                p.kind == CharacterPrimitiveKind::TaperedCapsule &&
+                p.style == CharacterMaterialStyle::SkinEpidermis)
+                ++elbowFoldOff;
+        check(elbowFoldInForearm > elbowFoldOff,
+              "elbow fold primitive appears only when joint-fold strength is enabled");
+        SkeletonPose kneePose;
+        kneePose.localRotations[static_cast<size_t>(CharacterBoneId::LeftKnee)] =
+            glm::angleAxis(glm::radians(95.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const auto kneeDefault = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::LeftLowerLeg, kneePose,
+            nullptr, 0.0f, 0.0f);
+        const auto kneeNoFold = CharacterAnatomyBuilder::buildRegion(
+            skeleton, noFold, CharacterRegion::LeftLowerLeg, kneePose,
+            nullptr, 0.0f, 0.0f);
+        check(kneeDefault.size() > kneeNoFold.size(),
+              "knee flexion adds patellar and popliteal fold contours");
+        SkeletonPose twistPose;
+        twistPose.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftWrist)] =
+            glm::angleAxis(glm::radians(40.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        const auto twistRegion = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::LeftForearm, twistPose,
+            nullptr, 0.0f, 0.0f);
+        const auto noTwistRegion = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::LeftForearm, SkeletonPose{},
+            nullptr, 0.0f, 0.0f);
+        check(!primitivesEqual(twistRegion, noTwistRegion),
+              "forearm pronation twists forearm skin and muscle primitives");
+        bool twistFinite = true;
+        for (const CharacterPrimitive& p : twistRegion)
+            if (!primitiveFinite(p)) twistFinite = false;
+        check(twistFinite,
+              "pronated forearm primitives remain finite and non-degenerate");
+    }
+
+    // Self-intersection diagnostics: rest/pose cleanliness, synthetic
+    // severe overlaps by anatomical class, deterministic reports.
+    {
+        const auto restPrims = CharacterAnatomyBuilder::buildAll(
+            skeleton, profile, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const auto restReport = CharacterIntersectionDetector::analyze(
+            restPrims, &skeleton, nullptr, 1.0f);
+        const auto restReport2 = CharacterIntersectionDetector::analyze(
+            restPrims, &skeleton, nullptr, 1.0f);
+        check(!restReport.severe() && restReport.issues.empty() &&
+                  restReport.sampledPrimitives > 100u &&
+                  restReport2.issues.size() == restReport.issues.size() &&
+                  closef(restReport2.maxPenetration,
+                         restReport.maxPenetration, 1.0e-6f),
+              "rest anatomy reports zero severe intersections deterministically");
+        bool allPosesIntersectionFree = true;
+        for (size_t pi = 0; pi < kPosePresetCount; ++pi) {
+            SkeletonPose pose;
+            HandParameters lhp, rhp;
+            FacialParameters fp;
+            PosePresetCatalogue::apply(static_cast<PosePreset>(pi), pose,
+                                       &lhp, &rhp, &fp);
+            const auto posed = CharacterAnatomyBuilder::buildAll(
+                skeleton, profile, pose, nullptr, 0.0f, 0.0f);
+            const auto report = CharacterIntersectionDetector::analyze(
+                posed, &skeleton, &pose, 1.0f);
+            if (report.severe()) allPosesIntersectionFree = false;
+        }
+        check(allPosesIntersectionFree,
+              "all pose presets avoid severe surface intersections");
+        auto sphereAt = [](glm::vec3 center, float radius,
+                           CharacterRegion region) {
+            return makeTestSphere(center, radius,
+                CharacterMaterialStyle::SkinEpidermis,
+                AnatomicalLayer::SkinEpidermis, region,
+                CharacterBoneId::LeftWrist);
+        };
+        std::vector<CharacterPrimitive> fingerOverlap = {
+            sphereAt({0.0f, 0.0f, 0.0f}, 0.025f,
+                     CharacterRegion::LeftIndexFinger),
+            sphereAt({0.022f, 0.0f, 0.0f}, 0.025f,
+                     CharacterRegion::LeftMiddleFinger)};
+        auto fingerReport = CharacterIntersectionDetector::analyze(
+            fingerOverlap, nullptr, nullptr, 1.0f);
+        fingerOverlap[1].center = {0.12f, 0.0f, 0.0f};
+        auto fingerSeparated = CharacterIntersectionDetector::analyze(
+            fingerOverlap, nullptr, nullptr, 1.0f);
+        check(fingerReport.severe() &&
+                  fingerReport.issueCountForPair("finger_finger") > 0u &&
+                  fingerReport.maxPenetration > 0.01f &&
+                  fingerSeparated.issues.empty(),
+              "detector reports severe adjacent finger overlap and ignores separated fingers");
+        std::vector<CharacterPrimitive> armTorso = {
+            sphereAt({0.0f, 1.3f, 0.0f}, 0.12f, CharacterRegion::Thorax),
+            sphereAt({0.02f, 1.3f, 0.0f}, 0.05f,
+                     CharacterRegion::LeftUpperArm)};
+        auto armReport = CharacterIntersectionDetector::analyze(
+            armTorso, nullptr, nullptr, 1.0f);
+        check(armReport.issueCountForPair("arm_torso") > 0u,
+              "detector reports severe arm-torso penetration");
+        std::vector<CharacterPrimitive> jawNeck = {
+            sphereAt({0.0f, 1.5f, 0.0f}, 0.08f, CharacterRegion::Neck),
+            sphereAt({0.0f, 1.54f, 0.0f}, 0.05f, CharacterRegion::Mouth)};
+        auto jawReport = CharacterIntersectionDetector::analyze(
+            jawNeck, nullptr, nullptr, 1.0f);
+        check(jawReport.issueCountForPair("jaw_neck") > 0u,
+              "detector reports severe jaw-neck penetration");
+        std::vector<CharacterPrimitive> facialOverlap = {
+            sphereAt({0.0f, 1.6f, 0.0f}, 0.05f, CharacterRegion::Nose),
+            sphereAt({0.02f, 1.61f, 0.0f}, 0.04f,
+                     CharacterRegion::LeftEye)};
+        auto facialReport = CharacterIntersectionDetector::analyze(
+            facialOverlap, nullptr, nullptr, 1.0f);
+        check(facialReport.issueCountForPair("facial_components") > 0u,
+              "detector reports severe facial component penetration");
+    }
+}
+
 int main() {
     testStableIdsAndSkeleton();
     testCatalogues();
@@ -6871,6 +7406,7 @@ int main() {
     testMuscleAnatomyUpgrade();
     testFacialSkinNailsAndMuscleUpgrade();
     testFacialAnatomyUpgrade();
+    testBiomechanicsIntegration();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
     return gFailures == 0 ? 0 : 1;

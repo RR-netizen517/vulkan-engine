@@ -24,6 +24,7 @@
 #include "src/core/animation/AnimationSequence.hpp"
 #include "src/core/animation/AnimationTrack.hpp"
 #include "src/core/character/AnatomicalId.hpp"
+#include "src/core/character/CharacterAnatomyProfile.hpp"
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/CharacterDefinition.hpp"
 #include "src/core/character/CharacterGaitParameters.hpp"
@@ -32,8 +33,12 @@
 #include "src/core/character/GeometryTemplateKey.hpp"
 #include "src/core/character/JointConstraint.hpp"
 #include "src/core/character/JointType.hpp"
+#include "src/core/character/PosePresetCatalogue.hpp"
+#include "src/core/character/PosePreset.hpp"
+#include "src/core/character/HandGesture.hpp"
 #include "src/core/character/SkeletonPose.hpp"
 #include "src/core/io/DocumentJson.hpp"
+#include "src/geometry/character/CharacterAnatomyBuilder.hpp"
 #include "src/geometry/character/CharacterGeometryLibrary.hpp"
 #include "src/geometry/character/CharacterGeometryTemplate.hpp"
 #include "src/world/characters/CharacterGait.hpp"
@@ -1072,12 +1077,166 @@ static void testWalkingProject() {
     }
 }
 
+static void testBiomechanicsMovement() {
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile profile = CharacterAnatomyProfile::defaultHuman();
+    auto applyPreset = [&](PosePreset preset, SkeletonPose& pose,
+                           HandParameters& lh, HandParameters& rh,
+                           FacialParameters& face) {
+        PosePresetCatalogue::apply(preset, pose, &lh, &rh, &face);
+    };
+    SkeletonPose neutral, squat, deep, hipAbd, shoulderAbd, pron, sup, pinch;
+    HandParameters lh, rh;
+    FacialParameters face;
+    applyPreset(PosePreset::Neutral, neutral, lh, rh, face);
+    applyPreset(PosePreset::Squatting, squat, lh, rh, face);
+    applyPreset(PosePreset::DeepSquat, deep, lh, rh, face);
+    applyPreset(PosePreset::HipAbduction, hipAbd, lh, rh, face);
+    applyPreset(PosePreset::ShoulderAbduction, shoulderAbd, lh, rh, face);
+    applyPreset(PosePreset::ForearmPronation, pron, lh, rh, face);
+    HandParameters pinchL, pinchR;
+    FacialParameters pinchF;
+    applyPreset(PosePreset::Pinch, pinch, pinchL, pinchR, pinchF);
+    applyPreset(PosePreset::ForearmSupination, sup, lh, rh, face);
+    const auto neutralWorld = skeleton.evaluateWorld(
+        CharacterAnatomyBuilder::effectivePose(skeleton, profile, neutral, 0));
+    const auto deepWorld = skeleton.evaluateWorld(
+        CharacterAnatomyBuilder::effectivePose(skeleton, profile, deep, 0));
+    const auto squatWorld = skeleton.evaluateWorld(
+        CharacterAnatomyBuilder::effectivePose(skeleton, profile, squat, 0));
+    check(skeleton.boneWorldPosition(deepWorld, CharacterBoneId::Pelvis).y <
+              skeleton.boneWorldPosition(squatWorld,
+                                         CharacterBoneId::Pelvis).y - 0.05f,
+          "deep squat lowers pelvis further than squatting");
+    auto worldOf = [&](const SkeletonPose& pose) {
+        return skeleton.evaluateWorld(
+            CharacterAnatomyBuilder::effectivePose(skeleton, profile, pose, 0));
+    };
+    const auto hipAbdWorld = worldOf(hipAbd);
+    const auto shAbdWorld = worldOf(shoulderAbd);
+    const auto neutralL = skeleton.boneWorldPosition(
+        neutralWorld, CharacterBoneId::LeftKnee);
+    const auto neutralR = skeleton.boneWorldPosition(
+        neutralWorld, CharacterBoneId::RightKnee);
+    const auto abdL = skeleton.boneWorldPosition(
+        hipAbdWorld, CharacterBoneId::LeftKnee);
+    const auto abdR = skeleton.boneWorldPosition(
+        hipAbdWorld, CharacterBoneId::RightKnee);
+    check(std::abs(abdL.x - abdR.x) >
+              std::abs(neutralL.x - neutralR.x) + 0.10f,
+          "hip abduction widens knee separation");
+    const glm::vec3 neutralWrist = skeleton.boneWorldPosition(
+        neutralWorld, CharacterBoneId::LeftWrist);
+    const glm::vec3 abdWrist = skeleton.boneWorldPosition(
+        shAbdWorld, CharacterBoneId::LeftWrist);
+    check(abdWrist.x > neutralWrist.x + 0.30f,
+          "shoulder abduction moves wrist laterally");
+    check(pinchL.gesture == HandGesture::Pinch &&
+              pinchR.gesture == HandGesture::Pinch,
+          "pinch preset sets bilateral pinch hand gesture");
+    const float pronY = glm::degrees(glm::eulerAngles(
+        pron.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftWrist)]).y);
+    const float supY = glm::degrees(glm::eulerAngles(
+        sup.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftWrist)]).y);
+    check(pronY > 20.0f && supY < -20.0f &&
+              pronY * supY < 0.0f,
+          "forearm pronation/supination presets drive opposite wrist twist");
+
+    // Anthropometric limb scaling uses the calibrated skeleton segment
+    // lengths, keeping bone-local and geometry frames coherent.
+    CharacterAnatomyProfile proportioned = profile;
+    proportioned.proportions.armLengthScale = 1.20f;
+    proportioned.proportions.legLengthScale = 1.15f;
+    const auto propPose = CharacterAnatomyBuilder::effectivePose(
+        skeleton, proportioned, SkeletonPose{}, 0.0f);
+    const auto propWorld = skeleton.evaluateWorld(propPose);
+    const auto restWorld = skeleton.restWorld();
+    auto segmentLen = [&](const auto& world, CharacterBoneId a,
+                          CharacterBoneId b) {
+        return glm::length(skeleton.boneWorldPosition(world, b) -
+                           skeleton.boneWorldPosition(world, a));
+    };
+    const float armScale =
+        segmentLen(propWorld, CharacterBoneId::LeftShoulder,
+                   CharacterBoneId::LeftElbow) /
+        std::max(segmentLen(restWorld, CharacterBoneId::LeftShoulder,
+                            CharacterBoneId::LeftElbow), 1.0e-4f);
+    const float foreScale =
+        segmentLen(propWorld, CharacterBoneId::LeftElbow,
+                   CharacterBoneId::LeftWrist) /
+        std::max(segmentLen(restWorld, CharacterBoneId::LeftElbow,
+                            CharacterBoneId::LeftWrist), 1.0e-4f);
+    const float legScale =
+        segmentLen(propWorld, CharacterBoneId::LeftHip,
+                   CharacterBoneId::LeftKnee) /
+        std::max(segmentLen(restWorld, CharacterBoneId::LeftHip,
+                            CharacterBoneId::LeftKnee), 1.0e-4f);
+    check(closef(armScale, 1.20f, 0.01f) &&
+              closef(foreScale, 1.20f, 0.01f) &&
+              closef(legScale, 1.15f, 0.01f),
+          "limb proportions scale calibrated skeleton segments coherently");
+
+    // Running approximation uses the same deterministic gait solver with a
+    // real flight phase and high-speed cadence; planted stance feet still
+    // reach their targets without significant ground penetration.
+    const CharacterGaitParameters run = CharacterGaitParameters::running();
+    check(run.valid() && run.stanceFraction < 0.45f &&
+              run.speed > CharacterGaitParameters{}.speed * 2.0f,
+          "running gait preset is valid with flight-capable stance fraction");
+    int flightFrames = 0, leftStanceFrames = 0, rightStanceFrames = 0;
+    bool runFinite = true, rootMonotonic = true, kneesPositive = true;
+    float residualMax = 0.0f;
+    float previousRootZ = -1.0e9f;
+    for (int frame = 0; frame <= 90; ++frame) {
+        const float t = static_cast<float>(frame) / 30.0f;
+        SkeletonPose pose;
+        GaitSample sample;
+        if (!CharacterGait::evaluate(skeleton, run, t, pose, &sample)) {
+            runFinite = false;
+            continue;
+        }
+        if (!finiteVec3(pose.rootPosition) || !finiteQuat(pose.rootRotation) ||
+            !finiteVec3(sample.leftAnkleTarget) ||
+            !finiteVec3(sample.rightAnkleTarget))
+            runFinite = false;
+        for (size_t b = 0; b < kCharacterBoneCount; ++b)
+            if (!finiteQuat(pose.localRotations[b])) runFinite = false;
+        if (sample.rootZ <= previousRootZ) rootMonotonic = false;
+        previousRootZ = sample.rootZ;
+        if (!sample.leftStance && !sample.rightStance) ++flightFrames;
+        if (sample.leftStance) ++leftStanceFrames;
+        if (sample.rightStance) ++rightStanceFrames;
+        const auto world = skeleton.evaluateWorld(pose);
+        residualMax = std::max(residualMax, glm::length(
+            skeleton.boneWorldPosition(world, CharacterBoneId::LeftAnkle) -
+            sample.leftAnkleTarget));
+        residualMax = std::max(residualMax, glm::length(
+            skeleton.boneWorldPosition(world, CharacterBoneId::RightAnkle) -
+            sample.rightAnkleTarget));
+        const float kneeL = glm::degrees(glm::eulerAngles(
+            pose.localRotations[static_cast<size_t>(
+                CharacterBoneId::LeftKnee)]).x);
+        const float kneeR = glm::degrees(glm::eulerAngles(
+            pose.localRotations[static_cast<size_t>(
+                CharacterBoneId::RightKnee)]).x);
+        if (kneeL < -1.0f || kneeR < -1.0f) kneesPositive = false;
+    }
+    check(runFinite && rootMonotonic && kneesPositive,
+          "running gait poses, roots and knee hinges remain finite and coherent");
+    check(flightFrames > 2 && leftStanceFrames > 10 && rightStanceFrames > 10 &&
+              residualMax < 0.02f,
+          "running gait cycles stance/flight phases and tracks planted foot targets");
+}
+
 int main() {
     testIdentifiersAndSkeleton();
     testGeometryLibrary();
     testGait();
     testPropertyChannelsAndRegistry();
     testWalkingProject();
+    testBiomechanicsMovement();
     std::cout << "human_character_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
     return gFailures == 0 ? 0 : 1;
