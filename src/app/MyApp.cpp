@@ -4271,6 +4271,51 @@ const std::vector<ValidationSweepFrame>& humanAnatomySweepFrames() {
         addPose("eye_expression_sadness", "closeup-eye-front", "sadness");
         addKeyDir("nail_grazing_left", "closeup-nail-finger-left",
                   {0.92f, -0.28f, -0.05f});
+        // Dedicated musculature group sweep frames (muscles visualization
+        // mode, neutral studio lighting) appended after the eye/nail states.
+        const struct {
+            const char* name;
+            const char* viewKey;
+            const char* mode;
+            const char* pose;
+        } muscleFrames[] = {
+            {"muscle_anterior_full", "muscle-anterior-full", "muscles", nullptr},
+            {"muscle_posterior_full", "muscle-posterior-full", "muscles", nullptr},
+            {"muscle_side_full", "muscle-side-full", "muscles", nullptr},
+            {"muscle_chest", "closeup-muscle-chest", "muscles", nullptr},
+            {"muscle_abdomen", "closeup-muscle-abdomen", "muscles", nullptr},
+            {"muscle_shoulder_girdle", "closeup-muscle-shoulder-girdle",
+             "muscles", nullptr},
+            {"muscle_upper_arm", "closeup-muscle-upper-arm", "muscles", nullptr},
+            {"muscle_forearm", "closeup-muscle-forearm", "muscles", nullptr},
+            {"muscle_gluteal", "closeup-muscle-gluteal", "muscles", nullptr},
+            {"muscle_quadriceps", "closeup-muscle-thigh-anterior", "muscles",
+             nullptr},
+            {"muscle_hamstrings", "closeup-muscle-hamstrings", "muscles",
+             nullptr},
+            {"muscle_calf", "closeup-muscle-calf", "muscles", nullptr},
+            {"muscle_achilles", "closeup-muscle-achilles", "muscles", nullptr},
+            {"muscle_back_superficial", "closeup-muscle-back-superficial",
+             "superficial-muscles", nullptr},
+            {"muscle_pose_arms_raised", "muscle-anterior-full", "muscles",
+             "arms-raised"},
+            {"muscle_pose_elbow_flexion", "closeup-muscle-upper-arm",
+             "muscles", "elbow-flexion"},
+            {"muscle_pose_squatting", "muscle-anterior-full", "muscles",
+             "squatting"},
+            {"muscle_pose_forward_bend", "muscle-posterior-full", "muscles",
+             "forward-bending"},
+            {"muscle_pose_head_rotation", "closeup-muscle-shoulder-girdle",
+             "muscles", "head-rotation"},
+        };
+        for (const auto& entry : muscleFrames) {
+            ValidationSweepFrame frame;
+            frame.name = entry.name;
+            frame.viewKey = entry.viewKey;
+            frame.mode = entry.mode;
+            frame.pose = entry.pose;
+            add(frame);
+        }
         return f;
     }();
     return frames;

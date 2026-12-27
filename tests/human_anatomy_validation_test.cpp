@@ -171,6 +171,30 @@ void testValidationScenes() {
                   views[i].closeUp == catalogue[i].closeUp,
               "validation view matches catalogue entry: " + catalogue[i].key);
     }
+    const char* muscleViewKeys[] = {
+        "muscle-anterior-full", "muscle-posterior-full", "muscle-side-full",
+        "closeup-muscle-chest", "closeup-muscle-abdomen",
+        "closeup-muscle-shoulder-girdle", "closeup-muscle-upper-arm",
+        "closeup-muscle-forearm", "closeup-muscle-gluteal",
+        "closeup-muscle-thigh-anterior", "closeup-muscle-hamstrings",
+        "closeup-muscle-calf", "closeup-muscle-achilles",
+        "closeup-muscle-back-superficial"};
+    bool muscleViewsPresent = catalogue.size() == 68u;
+    for (const char* key : muscleViewKeys) {
+        const CharacterValidationCamera* camera =
+            CharacterAnatomyValidation::findCamera(key);
+        if (!camera) {
+            muscleViewsPresent = false;
+            continue;
+        }
+        const std::string keyString(key);
+        const bool closeUp = keyString.rfind("closeup-", 0) == 0;
+        if (camera->closeUp != closeUp || camera->fovDeg <= 0.0f ||
+            glm::length(camera->target - camera->position) < 0.12f)
+            muscleViewsPresent = false;
+    }
+    check(muscleViewsPresent,
+          "dedicated anterior/posterior/side and regional musculature validation views exist");
     check(HumanAnatomyValidationProject::defaultViewFromDocument(validation) ==
               "three-quarter",
           "validation scene default view is three-quarter");

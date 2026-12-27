@@ -1222,6 +1222,244 @@
           "fovDeg": 30,
           "focusRegion": "left-foot",
           "closeUp": true
+        },
+        {
+          "key": "muscle-anterior-full",
+          "displayName": "Musculature Anterior Full Body",
+          "position": [
+            0,
+            1.02,
+            2.65
+          ],
+          "target": [
+            0,
+            0.96,
+            0
+          ],
+          "fovDeg": 31,
+          "focusRegion": "thorax",
+          "closeUp": false
+        },
+        {
+          "key": "muscle-posterior-full",
+          "displayName": "Musculature Posterior Full Body",
+          "position": [
+            0,
+            1.02,
+            -2.65
+          ],
+          "target": [
+            0,
+            0.96,
+            0
+          ],
+          "fovDeg": 31,
+          "focusRegion": "thorax",
+          "closeUp": false
+        },
+        {
+          "key": "muscle-side-full",
+          "displayName": "Musculature Left Side Full Body",
+          "position": [
+            2.65,
+            1.02,
+            0
+          ],
+          "target": [
+            0,
+            0.96,
+            0
+          ],
+          "fovDeg": 31,
+          "focusRegion": "thorax",
+          "closeUp": false
+        },
+        {
+          "key": "closeup-muscle-chest",
+          "displayName": "Chest Musculature Close-Up",
+          "position": [
+            0.22,
+            1.43,
+            0.62
+          ],
+          "target": [
+            0.075,
+            1.4,
+            0.07
+          ],
+          "fovDeg": 24,
+          "focusRegion": "thorax",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-abdomen",
+          "displayName": "Abdominal Wall Close-Up",
+          "position": [
+            0.28,
+            1.17,
+            0.62
+          ],
+          "target": [
+            0.055,
+            1.15,
+            0.075
+          ],
+          "fovDeg": 24,
+          "focusRegion": "abdomen",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-shoulder-girdle",
+          "displayName": "Shoulder Girdle and Rotator Cuff Close-Up",
+          "position": [
+            0.42,
+            1.5,
+            0.4
+          ],
+          "target": [
+            0.145,
+            1.455,
+            -0.005
+          ],
+          "fovDeg": 24,
+          "focusRegion": "left-upper-arm",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-upper-arm",
+          "displayName": "Biceps and Triceps Close-Up",
+          "position": [
+            0.52,
+            1.33,
+            0.24
+          ],
+          "target": [
+            0.205,
+            1.31,
+            -0.005
+          ],
+          "fovDeg": 23,
+          "focusRegion": "left-upper-arm",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-forearm",
+          "displayName": "Forearm Compartments Close-Up",
+          "position": [
+            0.43,
+            1.09,
+            0.31
+          ],
+          "target": [
+            0.205,
+            1.08,
+            0.005
+          ],
+          "fovDeg": 24,
+          "focusRegion": "left-forearm",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-gluteal",
+          "displayName": "Gluteal Musculature Close-Up",
+          "position": [
+            0.4,
+            0.96,
+            -0.48
+          ],
+          "target": [
+            0.075,
+            0.925,
+            -0.045
+          ],
+          "fovDeg": 24,
+          "focusRegion": "pelvis",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-thigh-anterior",
+          "displayName": "Quadriceps Close-Up",
+          "position": [
+            0.31,
+            0.75,
+            0.57
+          ],
+          "target": [
+            0.085,
+            0.73,
+            0.025
+          ],
+          "fovDeg": 24,
+          "focusRegion": "left-thigh",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-hamstrings",
+          "displayName": "Hamstrings Close-Up",
+          "position": [
+            0.34,
+            0.71,
+            -0.51
+          ],
+          "target": [
+            0.085,
+            0.72,
+            -0.03
+          ],
+          "fovDeg": 24,
+          "focusRegion": "left-thigh",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-calf",
+          "displayName": "Gastrocnemius and Soleus Close-Up",
+          "position": [
+            0.36,
+            0.36,
+            -0.44
+          ],
+          "target": [
+            0.085,
+            0.34,
+            -0.025
+          ],
+          "fovDeg": 24,
+          "focusRegion": "left-lower-leg",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-achilles",
+          "displayName": "Achilles Tendon Close-Up",
+          "position": [
+            0.42,
+            0.2,
+            -0.38
+          ],
+          "target": [
+            0.09,
+            0.17,
+            -0.045
+          ],
+          "fovDeg": 22,
+          "focusRegion": "left-lower-leg",
+          "closeUp": true
+        },
+        {
+          "key": "closeup-muscle-back-superficial",
+          "displayName": "Back Musculature Close-Up",
+          "position": [
+            0.26,
+            1.35,
+            -0.63
+          ],
+          "target": [
+            0.045,
+            1.33,
+            -0.065
+          ],
+          "fovDeg": 26,
+          "focusRegion": "thorax",
+          "closeUp": true
         }
       ]
     }

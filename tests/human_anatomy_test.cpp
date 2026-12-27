@@ -3331,6 +3331,542 @@ static void testAnthropometricQualityUpgrade() {
     }
 }
 
+static void testMuscleAnatomyUpgrade() {
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile base = CharacterAnatomyProfile::defaultHuman();
+    const auto rest = skeleton.restWorld();
+    const auto muscles = MuscleCatalogue::createDefaultHuman();
+    check(muscles.size() == 219,
+          "muscle catalogue includes trapezius parts, anconeus, extensor "
+          "pollicis, intercostals, quadratus lumborum, SCM and deep hip "
+          "rotators (219 total)");
+
+    const char* addedMuscles[] = {
+        "trapezius_transversus", "trapezius_ascendens", "anconeus",
+        "forearm_extensor_pollicis_longus",
+        "forearm_extensor_pollicis_brevis", "piriformis",
+        "obturator_internus", "obturator_externus", "gemelli",
+        "quadratus_femoris", "intercostales_externi",
+        "intercostales_interni", "quadratus_lumborum",
+        "sternocleidomastoid"};
+    bool addedPresent = true;
+    for (const char* baseName : addedMuscles) {
+        const std::string left = std::string("muscle.") + baseName + ".left";
+        const std::string right = std::string("muscle.") + baseName + ".right";
+        if (!MuscleCatalogue::find(muscles, left.c_str()) ||
+            !MuscleCatalogue::find(muscles, right.c_str()))
+            addedPresent = false;
+    }
+    check(addedPresent,
+          "new anatomical muscle definitions are present bilaterally");
+
+    const auto worldOf = [&](const MuscleDefinition& m, bool insertion) {
+        const CharacterBoneId bone = insertion ? m.insertionBone : m.originBone;
+        const glm::vec3 local = insertion ? m.insertionLocal : m.originLocal;
+        return glm::vec3(rest[static_cast<size_t>(bone)] *
+                         glm::vec4(local, 1.0f));
+    };
+    const auto pathAt = [](const std::vector<glm::vec3>& path, float t) {
+        if (path.empty()) return glm::vec3(0.0f);
+        if (path.size() == 1u) return path.front();
+        const float scaled = std::clamp(t, 0.0f, 1.0f) *
+                             static_cast<float>(path.size() - 1);
+        const size_t i = std::min(static_cast<size_t>(scaled), path.size() - 2);
+        return glm::mix(path[i], path[i + 1],
+                        scaled - static_cast<float>(i));
+    };
+
+    int routeComplete = 0;
+    int finiteExtents = 0;
+    std::set<std::vector<float>> profileShapes;
+    int archCounts[static_cast<size_t>(MuscleArchitecture::Count)] = {};
+    int pennateDefs = 0;
+    int pennateSkewedFibres = 0;
+    int tendonFractionsValid = 0;
+    bool pathsStayInBody = true;
+    bool allAttachmentsExact = true;
+    for (const MuscleDefinition& m : muscles) {
+        if (m.restPath.size() >= 7u) ++routeComplete;
+        const auto finiteNonNeg = [](const glm::vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) &&
+                   std::isfinite(v.z) && v.x >= 0.0f && v.y >= 0.0f &&
+                   v.z >= 0.0f;
+        };
+        if (finiteNonNeg(m.originAttachmentExtent) &&
+            finiteNonNeg(m.insertionAttachmentExtent))
+            ++finiteExtents;
+        if (m.proximalTendonFraction + m.distalTendonFraction < 0.72f &&
+            m.aponeurosisFraction >= 0.0f && m.aponeurosisFraction <= 1.0f)
+            ++tendonFractionsValid;
+        const size_t ai = static_cast<size_t>(m.architecture);
+        if (ai < static_cast<size_t>(MuscleArchitecture::Count))
+            ++archCounts[ai];
+        profileShapes.insert(m.bellyProfile);
+        if (muscleArchitectureIsPennate(m.architecture) &&
+            m.fiberAngleDeg > 4.0f) {
+            ++pennateDefs;
+            const glm::vec3 chord = m.restPath.back() - m.restPath.front();
+            if (glm::length(chord) > 1.0e-5f) {
+                const float parallel = std::abs(glm::dot(
+                    m.fiberDirection, glm::normalize(chord)));
+                if (parallel < 0.995f) ++pennateSkewedFibres;
+            }
+        }
+        for (const glm::vec3& p : m.restPath) {
+            if (p.x < -0.36f || p.x > 0.36f || p.y < -0.05f ||
+                p.y > 1.88f || p.z < -0.26f || p.z > 0.26f)
+                pathsStayInBody = false;
+        }
+        if (glm::length(worldOf(m, false) - m.restPath.front()) > 1.0e-4f ||
+            glm::length(worldOf(m, true) - m.restPath.back()) > 1.0e-4f)
+            allAttachmentsExact = false;
+    }
+    check(routeComplete == 219,
+          "every muscle has an explicit multi-waypoint route (no generic fallback)");
+    check(finiteExtents == 219 && tendonFractionsValid == 219,
+          "muscle attachment extents and tendon/aponeurosis fractions are valid");
+    check(allAttachmentsExact && pathsStayInBody,
+          "muscle routes keep exact bone attachments inside the body envelope");
+    check(profileShapes.size() >= 50,
+          "muscle belly profiles are distinct per anatomical definition");
+    check(archCounts[static_cast<size_t>(MuscleArchitecture::Fusiform)] > 10 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::ParallelStrap)] > 10 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::Convergent)] > 10 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::Unipennate)] > 5 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::Bipennate)] > 3 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::Multipennate)] > 3 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::Circular)] >= 2 &&
+              archCounts[static_cast<size_t>(MuscleArchitecture::Sphincter)] >= 1,
+          "fusiform, strap, convergent, pennate, circular and sphincter architectures represented");
+    check(pennateDefs >= 20 && pennateSkewedFibres == pennateDefs,
+          "pennate muscles carry fibre directions skewed from their centreline");
+
+    // Broad attachments are regions rather than isolated points.
+    const auto extentLength = [](const glm::vec3& v) {
+        return glm::length(v);
+    };
+    const MuscleDefinition* pectSt = MuscleCatalogue::find(
+        muscles, "muscle.pectoralis_major_sternocostal.left");
+    const MuscleDefinition* lat = MuscleCatalogue::find(
+        muscles, "muscle.latissimus_dorsi.left");
+    const MuscleDefinition* gluteMax = MuscleCatalogue::find(
+        muscles, "muscle.gluteus_maximus.left");
+    const MuscleDefinition* anconeus = MuscleCatalogue::find(
+        muscles, "muscle.anconeus.left");
+    check(pectSt && lat && gluteMax && anconeus &&
+              extentLength(pectSt->originAttachmentExtent) > 0.03f &&
+              extentLength(lat->originAttachmentExtent) > 0.05f &&
+              extentLength(gluteMax->originAttachmentExtent) > 0.04f &&
+              extentLength(anconeus->originAttachmentExtent) < 0.02f,
+          "broad muscular origins use attachment regions while compact tendons stay point-like");
+
+    // Layering and compartment relationships.
+    const auto depthOf = [&](const char* id) {
+        const MuscleDefinition* m = MuscleCatalogue::find(muscles, id);
+        return m ? static_cast<int>(m->depthLayer) : -1;
+    };
+    check(depthOf("muscle.pectoralis_major_sternocostal.left") <
+              depthOf("muscle.pectoralis_minor.left") &&
+              depthOf("muscle.obliques_external.left") <
+              depthOf("muscle.obliques_internal.left") &&
+              depthOf("muscle.obliques_internal.left") <
+              depthOf("muscle.transversus_abdominis.left") &&
+              depthOf("muscle.gluteus_maximus.left") <
+              depthOf("muscle.gluteus_medius.left") &&
+              depthOf("muscle.gluteus_medius.left") <
+              depthOf("muscle.gluteus_minimus.left") &&
+              depthOf("muscle.gluteus_medius.left") <
+              depthOf("muscle.piriformis.left") &&
+              depthOf("muscle.forearm_flexor_digitorum_superficialis.left") <
+              depthOf("muscle.forearm_flexor_digitorum_profundus.left") &&
+              depthOf("muscle.gastrocnemius_medialis.left") <
+              depthOf("muscle.soleus.left") &&
+              depthOf("muscle.soleus.left") <
+              depthOf("muscle.tibialis_posterior.left"),
+          "chest, abdominal, gluteal, forearm and calf muscles occupy correct depth layers");
+
+    // Corrected attachment locations and characteristic trajectories.
+    if (pectSt && lat && gluteMax) {
+        const glm::vec3 pectO = worldOf(*pectSt, false);
+        const glm::vec3 pectI = worldOf(*pectSt, true);
+        const glm::vec3 latO = worldOf(*lat, false);
+        const glm::vec3 latI = worldOf(*lat, true);
+        const glm::vec3 gluteO = worldOf(*gluteMax, false);
+        check(pectO.z > 0.06f && pectO.y > 1.32f && pectO.x < 0.10f &&
+                  pectI.x > 0.15f && pectI.y > 1.32f,
+              "pectoralis major arises on the anterior chest and inserts on the humerus");
+        check(latO.z < -0.05f && latO.y < 1.25f &&
+                  latI.x > 0.17f && latI.y > 1.30f,
+              "latissimus dorsi sweeps from thoracolumbar fascia to the humerus");
+        check(gluteO.z < -0.05f && gluteO.y < 1.02f &&
+                  worldOf(*gluteMax, true).z < 0.0f,
+              "gluteus maximus occupies the posterior pelvis and femur");
+    }
+    const MuscleDefinition* bLong = MuscleCatalogue::find(
+        muscles, "muscle.biceps_long_head.left");
+    const MuscleDefinition* bShort = MuscleCatalogue::find(
+        muscles, "muscle.biceps_short_head.left");
+    const MuscleDefinition* bParent = MuscleCatalogue::find(
+        muscles, "muscle.biceps_brachii.left");
+    if (bLong && bShort && bParent) {
+        const glm::vec3 oL = worldOf(*bLong, false);
+        const glm::vec3 oS = worldOf(*bShort, false);
+        const glm::vec3 iL = worldOf(*bLong, true);
+        const glm::vec3 iS = worldOf(*bShort, true);
+        check(glm::length(oL - oS) > 0.015f &&
+                  glm::length(iL - iS) < 0.015f &&
+                  glm::length(pathAt(bLong->restPath, 0.35f) -
+                              pathAt(bShort->restPath, 0.35f)) > 0.006f &&
+                  bParent->baseRadius < bLong->baseRadius * 1.35f,
+              "biceps heads have separate scapular origins and trajectories before the distal belly");
+    }
+    const MuscleDefinition* triLong = MuscleCatalogue::find(
+        muscles, "muscle.triceps_long_head.left");
+    const MuscleDefinition* triLat = MuscleCatalogue::find(
+        muscles, "muscle.triceps_lateral_head.left");
+    const MuscleDefinition* triMed = MuscleCatalogue::find(
+        muscles, "muscle.triceps_medial_head.left");
+    if (triLong && triLat && triMed) {
+        check(glm::length(worldOf(*triLong, false) - worldOf(*triLat, false)) > 0.04f &&
+                  glm::length(worldOf(*triLat, false) - worldOf(*triMed, false)) > 0.02f &&
+                  glm::length(worldOf(*triLong, true) - worldOf(*triMed, true)) < 0.012f,
+              "triceps heads have distinct origins and converge at the olecranon");
+    }
+    const MuscleDefinition* trapU = MuscleCatalogue::find(
+        muscles, "muscle.trapezius.left");
+    const MuscleDefinition* trapT = MuscleCatalogue::find(
+        muscles, "muscle.trapezius_transversus.left");
+    const MuscleDefinition* trapA = MuscleCatalogue::find(
+        muscles, "muscle.trapezius_ascendens.left");
+    if (trapU && trapT && trapA) {
+        check(worldOf(*trapU, false).y > worldOf(*trapA, false).y + 0.12f &&
+                  glm::length(worldOf(*trapU, true) - worldOf(*trapA, true)) > 0.025f &&
+                  trapU->restPath.size() >= 7u && trapA->restPath.size() >= 7u,
+              "trapezius descending, transverse and ascending parts cover distinct regions");
+    }
+    const MuscleDefinition* vm = MuscleCatalogue::find(
+        muscles, "muscle.vastus_medialis.left");
+    const MuscleDefinition* vl = MuscleCatalogue::find(
+        muscles, "muscle.vastus_lateralis.left");
+    const MuscleDefinition* rf = MuscleCatalogue::find(
+        muscles, "muscle.rectus_femoris.left");
+    if (vm && vl && rf) {
+        const float midM = pathAt(vm->restPath, 0.5f).x;
+        const float midR = pathAt(rf->restPath, 0.5f).x;
+        const float midL = pathAt(vl->restPath, 0.5f).x;
+        check(midM < midR - 0.015f && midL > midR + 0.02f &&
+                  worldOf(*vm, true).y < worldOf(*vl, false).y + 0.10f,
+              "vastus medialis, rectus femoris and vastus lateralis occupy distinct thigh compartments");
+    }
+    const MuscleDefinition* sart = MuscleCatalogue::find(
+        muscles, "muscle.sartorius.left");
+    if (sart) {
+        const glm::vec3 o = worldOf(*sart, false);
+        const glm::vec3 i = worldOf(*sart, true);
+        const glm::vec3 mid = pathAt(sart->restPath, 0.35f);
+        check(mid.x > std::max(o.x, i.x) + 0.006f &&
+                  mid.x > i.x + 0.030f && mid.z > 0.02f &&
+                  sart->architecture == MuscleArchitecture::ParallelStrap,
+              "sartorius follows its oblique strap course across the anterior thigh");
+    }
+    const MuscleDefinition* fcr = MuscleCatalogue::find(
+        muscles, "muscle.forearm_flexor_carpi_radialis.left");
+    const MuscleDefinition* ecrl = MuscleCatalogue::find(
+        muscles, "muscle.forearm_extensor_carpi_radialis_longus.left");
+    if (fcr && ecrl) {
+        const glm::vec3 fMid = pathAt(fcr->restPath, 0.45f);
+        const glm::vec3 eMid = pathAt(ecrl->restPath, 0.45f);
+        check(fMid.z > eMid.z + 0.02f &&
+                  worldOf(*fcr, false).x < worldOf(*ecrl, false).x - 0.015f,
+              "forearm flexor and extensor compartments separate anteriorly and medially");
+    }
+    const MuscleDefinition* gMed = MuscleCatalogue::find(
+        muscles, "muscle.gastrocnemius_medialis.left");
+    const MuscleDefinition* gLat = MuscleCatalogue::find(
+        muscles, "muscle.gastrocnemius_lateralis.left");
+    const MuscleDefinition* soleus = MuscleCatalogue::find(
+        muscles, "muscle.soleus.left");
+    if (gMed && gLat && soleus) {
+        check(pathAt(gMed->restPath, 0.5f).x <
+                  pathAt(gLat->restPath, 0.5f).x - 0.025f &&
+                  worldOf(*soleus, false).y < worldOf(*gMed, false).y - 0.08f &&
+                  glm::length(worldOf(*gMed, true) - worldOf(*soleus, true)) < 0.025f,
+              "gastrocnemius heads straddle soleus and converge on the Achilles/calcaneus");
+    }
+    const MuscleDefinition* rectusAb = MuscleCatalogue::find(
+        muscles, "muscle.rectus_abdominis.left");
+    if (rectusAb) {
+        int dips = 0;
+        for (size_t i = 1; i + 1 < rectusAb->bellyProfile.size(); ++i) {
+            if (rectusAb->bellyProfile[i] < rectusAb->bellyProfile[i - 1] &&
+                rectusAb->bellyProfile[i] < rectusAb->bellyProfile[i + 1])
+                ++dips;
+        }
+        check(dips >= 2,
+              "rectus abdominis profile models segmented tendinous intersections");
+    }
+
+    const auto muscleIndex = [&](const char* id) {
+        for (size_t i = 0; i < muscles.size(); ++i)
+            if (muscles[i].id == id) return static_cast<int>(i);
+        return -1;
+    };
+    const auto findMusclePrim = [&](const std::vector<CharacterPrimitive>& list,
+                                    int index) {
+        if (index < 0) return static_cast<const CharacterPrimitive*>(nullptr);
+        const uint32_t group = CharacterSurfaceGroupId::muscle(
+            static_cast<uint32_t>(index));
+        for (const CharacterPrimitive& p : list)
+            if (p.layer == AnatomicalLayer::Muscle &&
+                p.surfaceGroup == group)
+                return &p;
+        return static_cast<const CharacterPrimitive*>(nullptr);
+    };
+    // Activation contracts: shortening along the anatomical route, radial
+    // thickening, approximate volume, fixed tendon endpoints.
+    {
+        MuscleActivationState quiet;
+        MuscleActivationState active;
+        active.setActivation("muscle.biceps_long_head.left", 1.0f);
+        const auto restPrims = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, &quiet, 0.0f, 0.0f);
+        const auto activePrims = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, &active, 0.0f, 0.0f);
+        const int idx = muscleIndex("muscle.biceps_long_head.left");
+        const CharacterPrimitive* rp = findMusclePrim(restPrims, idx);
+        const CharacterPrimitive* ap = findMusclePrim(activePrims, idx);
+        check(rp && ap && rp->sweep.size() >= 7u &&
+                  rp->sweep.size() == ap->sweep.size(),
+              "biceps long head builds a multi-station swept belly");
+        if (rp && ap) {
+            double volR = 0.0, volA = 0.0;
+            double lenR = 0.0, lenA = 0.0;
+            double meanRR = 0.0, meanRA = 0.0;
+            for (size_t i = 0; i < rp->sweep.size(); ++i) {
+                const auto& sr = rp->sweep[i];
+                const auto& sa = ap->sweep[i];
+                meanRR += 0.5 * (sr.radii.x + sr.radii.y);
+                meanRA += 0.5 * (sa.radii.x + sa.radii.y);
+                if (i > 0) {
+                    lenR += glm::length(sr.position - rp->sweep[i - 1].position);
+                    lenA += glm::length(sa.position - ap->sweep[i - 1].position);
+                }
+            }
+            meanRR /= static_cast<double>(rp->sweep.size());
+            meanRA /= static_cast<double>(ap->sweep.size());
+            volR = 3.14159265 * meanRR * meanRR * lenR;
+            volA = 3.14159265 * meanRA * meanRA * lenA;
+            const double volRatio = volA / std::max(volR, 1.0e-12);
+            const float midR = 0.5f * (rp->sweep[rp->sweep.size() / 2].radii.x +
+                                       rp->sweep[rp->sweep.size() / 2].radii.y);
+            const float midA = 0.5f * (ap->sweep[ap->sweep.size() / 2].radii.x +
+                                       ap->sweep[ap->sweep.size() / 2].radii.y);
+            const float endR = 0.5f * (rp->sweep.front().radii.x +
+                                       rp->sweep.front().radii.y);
+            const float endA = 0.5f * (ap->sweep.front().radii.x +
+                                       ap->sweep.front().radii.y);
+            check(midA > midR * 1.03f,
+                  "biceps long head contracts into a thicker belly");
+            check(volRatio > 0.80 && volRatio < 1.45,
+                  "biceps long head contraction keeps plausible volume (ratio " +
+                      std::to_string(volRatio) + ")");
+            const glm::quat rq = glm::normalize(rp->rotation);
+            const glm::quat aq = glm::normalize(ap->rotation);
+            const glm::vec3 restFront =
+                rp->center + rq * rp->sweep.front().position;
+            const glm::vec3 activeFront =
+                ap->center + aq * ap->sweep.front().position;
+            const glm::vec3 restBack =
+                rp->center + rq * rp->sweep.back().position;
+            const glm::vec3 activeBack =
+                ap->center + aq * ap->sweep.back().position;
+            check(glm::length(activeFront - restFront) < 1.0e-5f &&
+                      glm::length(activeBack - restBack) < 1.0e-5f,
+                  "tendon attachments stay fixed during contraction");
+            check(std::abs(ap->sweep.front().radii.x - rp->sweep.front().radii.x) <
+                      0.05f * std::max(endR, 0.001f) &&
+                      std::abs(ap->sweep.back().radii.x -
+                               rp->sweep.back().radii.x) <
+                          0.05f * std::max(ap->sweep.back().radii.x, 0.001f),
+                  "tendon transitions remain stiff during contraction");
+            check(lenA < lenR * 1.02f && lenA > lenR * 0.55f,
+                  "contracted biceps belly remains continuous along its anatomical route");
+            (void)endA;
+        }
+    }
+
+    // Studio profile controls affect real geometry / deformation and persist.
+    {
+        CharacterAnatomyProfile stretched = base;
+        stretched.muscleBellyLengthScale = 1.30f;
+        CharacterAnatomyProfile compact = base;
+        compact.muscleBellyLengthScale = 0.75f;
+        const auto restA = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const auto restB = CharacterAnatomyBuilder::buildAll(
+            skeleton, stretched, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const auto restC = CharacterAnatomyBuilder::buildAll(
+            skeleton, compact, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const int idx = muscleIndex("muscle.rectus_femoris.left");
+        const CharacterPrimitive* pA = findMusclePrim(restA, idx);
+        const CharacterPrimitive* pB = findMusclePrim(restB, idx);
+        const CharacterPrimitive* pC = findMusclePrim(restC, idx);
+        check(pA && pB && pC && !primitivesEqual(restA, restB) &&
+                  !primitivesEqual(restA, restC),
+              "global belly length control changes generated muscle geometry");
+
+        CharacterAnatomyProfile highPen = base;
+        highPen.musclePennationScale = 1.50f;
+        CharacterAnatomyProfile lowPen = base;
+        lowPen.musclePennationScale = 0.50f;
+        const auto penA = CharacterAnatomyBuilder::buildAll(
+            skeleton, highPen, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const auto penB = CharacterAnatomyBuilder::buildAll(
+            skeleton, lowPen, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        const int soleusIdx = muscleIndex("muscle.soleus.left");
+        const CharacterPrimitive* sA = findMusclePrim(penA, soleusIdx);
+        const CharacterPrimitive* sB = findMusclePrim(penB, soleusIdx);
+        bool penAspectDiffers = false;
+        if (sA && sB && sA->sweep.size() == sB->sweep.size()) {
+            const size_t mid = sA->sweep.size() / 2;
+            const float ratioA = sA->sweep[mid].radii.x /
+                                 std::max(sA->sweep[mid].radii.y, 1.0e-5f);
+            const float ratioB = sB->sweep[mid].radii.x /
+                                 std::max(sB->sweep[mid].radii.y, 1.0e-5f);
+            penAspectDiffers = ratioA > ratioB * 1.03f;
+        }
+        check(penAspectDiffers,
+              "global pennation control changes pennate belly cross-section geometry");
+
+        CharacterAnatomyProfile noSkin = base;
+        noSkin.muscleSkinInfluence = 0.0f;
+        MuscleActivationState active;
+        active.setActivation("muscle.biceps_brachii.left", 1.0f);
+        const auto skinA = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, &active, 0.0f, 0.0f);
+        const auto skinB = CharacterAnatomyBuilder::buildAll(
+            skeleton, noSkin, SkeletonPose{}, &active, 0.0f, 0.0f);
+        const auto skinQuiet = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, nullptr, 0.0f, 0.0f);
+        float shiftA = 0.0f, shiftB = 0.0f;
+        for (size_t i = 0; i < skinA.size() && i < skinB.size(); ++i) {
+            if (skinA[i].region == CharacterRegion::LeftUpperArm &&
+                skinA[i].layer == AnatomicalLayer::SkinEpidermis &&
+                skinA[i].style == CharacterMaterialStyle::SkinEpidermis) {
+                if (i < skinQuiet.size())
+                    shiftA = std::max(shiftA,
+                        glm::length(skinA[i].center - skinQuiet[i].center));
+                shiftB = std::max(shiftB,
+                    glm::length(skinB[i].center - skinQuiet[i].center));
+            }
+        }
+        check(shiftA > 0.0004f && shiftA < 0.010f && shiftB < 1.0e-6f,
+              "skin contour influence scales controlled muscle-driven surface deformation");
+
+        CharacterAnatomyProfile custom = base;
+        custom.muscleBellyLengthScale = 1.18f;
+        custom.musclePennationScale = 1.22f;
+        custom.muscleSkinInfluence = 0.83f;
+        check(custom.validate(), "muscle architecture profile controls validate");
+        const geojson::Value json = custom.toJson();
+        CharacterAnatomyProfile roundtrip;
+        check(roundtrip.fromJson(json) &&
+                  closef(roundtrip.muscleBellyLengthScale, 1.18f) &&
+                  closef(roundtrip.musclePennationScale, 1.22f) &&
+                  closef(roundtrip.muscleSkinInfluence, 0.83f) &&
+                  roundtrip.contentHash() == custom.contentHash(),
+              "muscle architecture controls serialize, hash and round-trip");
+        CharacterAnatomyProfile older = base;
+        geojson::Value olderJson = older.toJson();
+        if (olderJson.isObject()) {
+            auto& members = olderJson.object;
+            members.erase(std::remove_if(members.begin(), members.end(),
+                [](const auto& entry) {
+                    return entry.first == "muscleBellyLengthScale" ||
+                           entry.first == "musclePennationScale" ||
+                           entry.first == "muscleSkinInfluence";
+                }), members.end());
+        }
+        CharacterAnatomyProfile migrated;
+        check(migrated.fromJson(olderJson) &&
+                  closef(migrated.muscleBellyLengthScale, 1.0f) &&
+                  closef(migrated.musclePennationScale, 1.0f) &&
+                  closef(migrated.muscleSkinInfluence, 1.0f),
+              "older anatomy profiles receive default muscle architecture controls");
+        CharacterAnatomyProfile invalid = base;
+        invalid.muscleBellyLengthScale = 4.0f;
+        check(!invalid.validate(),
+              "out-of-range muscle architecture control is rejected");
+        invalid.sanitize();
+        check(invalid.validate() && closef(invalid.muscleBellyLengthScale, 1.30f),
+              "muscle architecture sanitize clamps controls to valid range");
+    }
+
+    // Attachments follow bones through articulated poses.
+    {
+        SkeletonPose pose;
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftShoulder)] =
+            glm::angleAxis(glm::radians(-55.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftElbow)] =
+            glm::angleAxis(glm::radians(-80.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftHip)] =
+            glm::angleAxis(glm::radians(-45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftKnee)] =
+            glm::angleAxis(glm::radians(70.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftAnkle)] =
+            glm::angleAxis(glm::radians(22.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftWrist)] =
+            glm::angleAxis(glm::radians(-28.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const SkeletonPose effective =
+            CharacterAnatomyBuilder::effectivePose(skeleton, base, pose, 0.0f);
+        const auto posedWorld = skeleton.evaluateWorld(effective);
+        const auto posedPrims = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, pose, nullptr, 0.0f, 0.0f);
+        const char* articulated[] = {
+            "muscle.biceps_long_head.left", "muscle.triceps_long_head.left",
+            "muscle.rectus_femoris.left", "muscle.gastrocnemius_medialis.left",
+            "muscle.forearm_flexor_carpi_radialis.left"};
+        bool attachmentsFollow = true;
+        bool articulatedFinite = true;
+        for (const char* id : articulated) {
+            const int idx = muscleIndex(id);
+            const MuscleDefinition* def = MuscleCatalogue::find(muscles, id);
+            const CharacterPrimitive* prim =
+                findMusclePrim(posedPrims, idx);
+            if (!def || !prim || prim->sweep.size() < 2u) {
+                attachmentsFollow = false;
+                continue;
+            }
+            const glm::vec3 originExpected = glm::vec3(
+                posedWorld[static_cast<size_t>(def->originBone)] *
+                glm::vec4(def->originLocal, 1.0f));
+            const glm::vec3 insertionExpected = glm::vec3(
+                posedWorld[static_cast<size_t>(def->insertionBone)] *
+                glm::vec4(def->insertionLocal, 1.0f));
+            const glm::vec3 originActual =
+                prim->center + glm::normalize(prim->rotation) *
+                prim->sweep.front().position;
+            const glm::vec3 insertionActual =
+                prim->center + glm::normalize(prim->rotation) *
+                prim->sweep.back().position;
+            if (glm::length(originActual - originExpected) > 2.0e-4f ||
+                glm::length(insertionActual - insertionExpected) > 2.0e-4f)
+                attachmentsFollow = false;
+            for (const CharacterSweepSample& s : prim->sweep) {
+                if (!finiteVec3(s.position) ||
+                    !std::isfinite(s.radii.x) || s.radii.x <= 0.0f ||
+                    !std::isfinite(s.radii.y) || s.radii.y <= 0.0f ||
+                    s.radii.x > 0.12f || s.radii.y > 0.12f)
+                    articulatedFinite = false;
+            }
+        }
+        check(attachmentsFollow,
+              "articulated upper/lower limb muscles keep exact origin/insertion attachments");
+        check(articulatedFinite,
+              "articulated muscle geometry remains finite with plausible cross-sections");
+    }
+}
+
 static std::pair<float, float> lashRootStats(
     const std::vector<const CharacterPrimitive*>& lashes,
     const std::function<glm::vec3(const CharacterPrimitive&,
@@ -4819,8 +5355,8 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
     // Muscle-specific anatomical trajectories and localized skin influence.
     {
         const auto muscles = MuscleCatalogue::createDefaultHuman();
-        check(muscles.size() == 191,
-              "muscle catalogue count remains stable at 191");
+        check(muscles.size() == 219,
+              "muscle catalogue count expands to 219 with added anatomical heads/rotators");
         const char* complexFamilies[] = {
             "pectoralis_major", "pectoralis_major_clavicular",
             "pectoralis_major_sternocostal", "deltoid_anterior",
@@ -5013,6 +5549,7 @@ int main() {
     testMorphologyAndAnatomicalContinuity();
     testExtendedGait();
     testAnthropometricQualityUpgrade();
+    testMuscleAnatomyUpgrade();
     testFacialSkinNailsAndMuscleUpgrade();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
