@@ -30,6 +30,7 @@ const char* kSections[] = {
     "Character Overview",
     "Visualization Modes",
     "Body Editor",
+    "Surface & Morphology",
     "Skeleton Editor",
     "Joint Editor",
     "Muscle Editor",
@@ -155,19 +156,20 @@ void HumanCharacterStudioWidget::render() {
         case 0: renderOverview(); break;
         case 1: renderVisualizationModes(); break;
         case 2: renderBodyEditor(); break;
-        case 3: renderSkeletonEditor(); break;
-        case 4: renderJointEditor(); break;
-        case 5: renderMuscleEditor(); break;
-        case 6: renderTendonFasciaEditor(); break;
-        case 7: renderFatEditor(); break;
-        case 8: renderSkinEditor(); break;
-        case 9: renderFaceEditor(); break;
-        case 10: renderEarNoseEditor(); break;
-        case 11: renderHandEditor(); break;
-        case 12: renderFootEditor(); break;
-        case 13: renderPresetsEditor(); break;
-        case 14: renderAnatomyExplorer(); break;
-        case 15: renderValidationCameras(); break;
+        case 3: renderMorphologyEditor(); break;
+        case 4: renderSkeletonEditor(); break;
+        case 5: renderJointEditor(); break;
+        case 6: renderMuscleEditor(); break;
+        case 7: renderTendonFasciaEditor(); break;
+        case 8: renderFatEditor(); break;
+        case 9: renderSkinEditor(); break;
+        case 10: renderFaceEditor(); break;
+        case 11: renderEarNoseEditor(); break;
+        case 12: renderHandEditor(); break;
+        case 13: renderFootEditor(); break;
+        case 14: renderPresetsEditor(); break;
+        case 15: renderAnatomyExplorer(); break;
+        case 16: renderValidationCameras(); break;
         default: renderDiagnostics(); break;
     }
 }
@@ -191,11 +193,13 @@ void HumanCharacterStudioWidget::renderOverview() {
                 diag.landmarkCount, diag.uniqueTemplateCount);
     ImGui::Text("Anatomy primitives: %u   Visible/uploaded: %u",
                 diag.anatomyPrimitiveCount, diag.visibleAnatomyPrimitiveCount);
-    ImGui::Text("Dynamic SDF bodies: %u / %u (%u capsules, %u ellipsoids, "
-                "%u rounded boxes)",
+    ImGui::Text("Dynamic SDF records: %u / %u (combined field; %u capsules, "
+                "%u ellipsoids, %u rounded boxes, %u swept tubes)",
                 diag.dynamicBodyCount, diag.dynamicBodyCapacity,
                 diag.dynamicCapsuleCount, diag.dynamicEllipsoidCount,
-                diag.dynamicRoundedBoxCount);
+                diag.dynamicRoundedBoxCount, diag.dynamicSweptTubeCount);
+    ImGui::Text("Surface groups: %u   Active domains: %u",
+                diag.surfaceGroupCount, diag.activeSdfDomainCount);
     ImGui::Text("GPU snapshot: %u bytes", diag.gpuUploadBytes);
     ImGui::Text("Visualization: %s (mask 0x%X)",
                 characterVisualizationModeDisplayName(
@@ -208,9 +212,10 @@ void HumanCharacterStudioWidget::renderOverview() {
     ImGui::Separator();
     ImGui::TextWrapped(
         "The character is a multilayer anatomical SDF rendered through the "
-        "existing octree raymarch dynamic-body path. Smooth unions run inside "
-        "tissue layers only; boundaries between bone/muscle/tendon/fascia/fat/"
-        "skin stay hard. Use Visualization Modes and the anatomy sections to "
+        "existing octree raymarch dynamic-body path as one combined field: "
+        "ordered smooth unions run inside explicit surface/material domains, "
+        "with hard minima across domains/layers and conservative BVH "
+        "acceleration. Use Visualization Modes and the anatomy sections to "
         "inspect and edit the actual structure.");
 }
 
@@ -343,6 +348,84 @@ void HumanCharacterStudioWidget::renderBodyEditor() {
     if (changed) {
         if (dirty == 0) dirty = kAllCharacterRegionsMask;
         controller_->commitAnatomyEdit(dirty);
+    }
+}
+
+void HumanCharacterStudioWidget::renderMorphologyEditor() {
+    CharacterAnatomyProfile& profile = controller_->editProfile();
+    CharacterMorphologyProfile& morphology = profile.morphology;
+    bool changed = false;
+    ImGui::Text("Anatomical Surface & Morphology");
+    ImGui::TextDisabled(
+        "Geometry controls evaluated by the combined SDF field (not a "
+        "material overlay). Presets apply coherent anatomical profiles.");
+    struct MorphPreset {
+        const char* name;
+        float blend;
+        float continuity;
+        float torso;
+        float shoulder;
+        float limb;
+        float joint;
+        float face;
+        float hand;
+        float foot;
+    };
+    static const MorphPreset presets[] = {
+        {"Balanced", 1.0f, 0.50f, 1.00f, 0.50f, 1.00f, 0.50f, 0.50f, 1.00f, 1.00f},
+        {"Athletic Definition", 0.95f, 0.45f, 1.04f, 0.72f, 1.06f, 0.68f, 0.45f, 1.02f, 1.02f},
+        {"Soft / Rounded", 1.18f, 0.68f, 1.12f, 0.42f, 1.12f, 0.35f, 0.74f, 1.08f, 1.08f},
+        {"Slender", 1.05f, 0.50f, 0.90f, 0.38f, 0.82f, 0.50f, 0.42f, 0.88f, 0.90f},
+        {"Powerful", 0.90f, 0.45f, 1.08f, 0.85f, 1.18f, 0.78f, 0.38f, 1.10f, 1.06f},
+    };
+    if (ImGui::BeginCombo("Anatomical Preset", "Apply Preset")) {
+        for (const MorphPreset& preset : presets) {
+            if (ImGui::Selectable(preset.name)) {
+                morphology.surfaceBlendScale = preset.blend;
+                morphology.surfaceContinuity = preset.continuity;
+                morphology.torsoVolume = preset.torso;
+                morphology.shoulderMorphology = preset.shoulder;
+                morphology.limbVolume = preset.limb;
+                morphology.jointDefinition = preset.joint;
+                morphology.facialSoftness = preset.face;
+                morphology.handVolume = preset.hand;
+                morphology.footVolume = preset.foot;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("Surface Blending & Continuity");
+    changed |= ImGui::SliderFloat("Surface Blend Scale",
+                                  &morphology.surfaceBlendScale, 0.25f, 2.0f);
+    changed |= ImGui::SliderFloat("Surface Continuity",
+                                  &morphology.surfaceContinuity, 0.0f, 1.0f);
+    ImGui::Separator();
+    ImGui::TextDisabled("Regional Volume Profiles");
+    changed |= ImGui::SliderFloat("Torso Morphology",
+                                  &morphology.torsoVolume, 0.75f, 1.30f);
+    changed |= ImGui::SliderFloat("Shoulder Morphology",
+                                  &morphology.shoulderMorphology, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Limb Morphology",
+                                  &morphology.limbVolume, 0.70f, 1.35f);
+    changed |= ImGui::SliderFloat("Hand Morphology",
+                                  &morphology.handVolume, 0.75f, 1.30f);
+    changed |= ImGui::SliderFloat("Foot Morphology",
+                                  &morphology.footVolume, 0.75f, 1.30f);
+    ImGui::Separator();
+    ImGui::TextDisabled("Anatomical Definition");
+    changed |= ImGui::SliderFloat("Joint Definition",
+                                  &morphology.jointDefinition, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Facial Softness",
+                                  &morphology.facialSoftness, 0.0f, 1.0f);
+    if (ImGui::Button("Reset Morphology")) {
+        morphology = CharacterMorphologyProfile{};
+        changed = true;
+    }
+    if (changed) {
+        profile.sanitize();
+        controller_->commitAnatomyEdit(kAllCharacterRegionsMask);
     }
 }
 
@@ -1042,6 +1125,16 @@ void HumanCharacterStudioWidget::renderDiagnostics() {
                 static_cast<unsigned long long>(d.deformerUpdateCount),
                 static_cast<unsigned long long>(d.deformerTotalRegionRebuilds));
     ImGui::Text("Last rebuilt regions: %u", d.lastRebuiltRegionCount);
+    ImGui::Separator();
+    ImGui::Text("Surface groups: %u   Active SDF domains: %u",
+                d.surfaceGroupCount, d.activeSdfDomainCount);
+    ImGui::Text("Combined field words: %u   BVH nodes: %u (+%u group)",
+                d.characterSdfWordCount, d.characterSdfBvhNodeCount,
+                d.characterSdfGroupNodeCount);
+    ImGui::Text("Avg candidates/query: %.2f   Avg BVH nodes/query: %.2f",
+                d.candidatePrimitiveAverage, d.bvhTraversalAverage);
+    ImGui::Text("Avg SDF query: %.4f ms   Normal eval: %.4f ms",
+                d.sdfQueryAverageMs, d.normalEvaluationMs);
     ImGui::TextDisabled("Visualization mode %u  active layer mask 0x%X",
                         d.currentVisualizationMode, d.activeLayerMask);
     ImGui::Separator();

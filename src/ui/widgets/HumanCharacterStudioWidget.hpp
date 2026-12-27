@@ -21,6 +21,7 @@ private:
     void renderOverview();
     void renderVisualizationModes();
     void renderBodyEditor();
+    void renderMorphologyEditor();
     void renderSkeletonEditor();
     void renderJointEditor();
     void renderMuscleEditor();

@@ -627,13 +627,14 @@ void OctreeRaymarchRenderer::init(VulkanApp* app) {
     // packed compressed scene table (`SdfCompressionTable`), binding 3 =
     // dynamic SDF bodies (DynamicSdfBodyGpu), binding 4 = dynamic SDF
     // fragment half-space planes, binding 5 = dynamic SDF counts, binding 6 =
-    // persistent surface-water SSBO. The node table is read by the fragment
+    // persistent surface-water SSBO, binding 7 = combined character SDF word
+    // buffer. The node table is read by the fragment
     // march and written by the payload derive compute pass, so its stage mask
     // spans both stages; the other bindings are fragment-only. Every binding is
     // always valid (zero-count/host-visible buffers for the dynamic scene
     // layer, zeroed dummy for surface water) because all pipeline variants
     // share this layout.
-    constexpr uint32_t kSet2Bindings = 7;
+    constexpr uint32_t kSet2Bindings = 8;
     VkDescriptorSetLayoutBinding bindings[kSet2Bindings]{};
     for (uint32_t b = 0; b < kSet2Bindings; ++b) {
         bindings[b].binding = b;
@@ -726,6 +727,10 @@ void OctreeRaymarchRenderer::init(VulkanApp* app) {
                 .writeBuffer(sets_[fi], 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                              slot.params.buffer, 0,
                              app->getClampedWholeSizeRange(slot.params.buffer))
+                .writeBuffer(sets_[fi], 7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                             slot.characterWords.buffer, 0,
+                             app->getClampedWholeSizeRange(
+                                 slot.characterWords.buffer))
                 .flush();
         } else if (sets_[fi] != VK_NULL_HANDLE &&
                    compressedDummy_.buffer != VK_NULL_HANDLE) {
@@ -739,6 +744,9 @@ void OctreeRaymarchRenderer::init(VulkanApp* app) {
                              compressedDummy_.buffer, 0,
                              app->getClampedWholeSizeRange(compressedDummy_.buffer))
                 .writeBuffer(sets_[fi], 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                             compressedDummy_.buffer, 0,
+                             app->getClampedWholeSizeRange(compressedDummy_.buffer))
+                .writeBuffer(sets_[fi], 7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                              compressedDummy_.buffer, 0,
                              app->getClampedWholeSizeRange(compressedDummy_.buffer))
                 .flush();
@@ -1123,11 +1131,18 @@ void OctreeRaymarchRenderer::init(VulkanApp* app) {
                      "(compiled only for the march-telemetry debug views)"
                   << std::endl;
 
-        // Build the flat split trace/shade pair eagerly. The procedural variant
-        // (base source modules) is lazy; loaded-only scenes never compile it.
-        if (!buildTracePipeline(app, kShaderVariantFlat, true) ||
-            !buildShadePipelines(app, kShaderVariantFlat, true)) {
+        // Build the flat split trace/solid-shade pair eagerly. The flat water
+        // shading module is compiled lazily on the first frame that actually
+        // contains a water layer (keeps non-water scenes' startup/shader
+        // compile memory low); procedural variants remain lazy as before.
+        if (!buildTracePipeline(app, kShaderVariantFlat, true)) {
             throw std::runtime_error("flat octree shader variant unavailable");
+        }
+        shadingPipeline_[kShaderVariantFlat] = createSolidShadePipeline(
+            app, shadingLayout_, app->getSwapchainImageFormat(),
+            kShaderVariantFlat, true, shadeDepthReject_);
+        if (shadingPipeline_[kShaderVariantFlat] == VK_NULL_HANDLE) {
+            throw std::runtime_error("flat octree solid shading unavailable");
         }
         activeTraceVariant_ = kShaderVariantFlat;
         activeShadeVariant_ = kShaderVariantFlat;
@@ -1148,7 +1163,6 @@ void OctreeRaymarchRenderer::init(VulkanApp* app) {
     }
     if (tracePipeline_[kShaderVariantFlat] == VK_NULL_HANDLE ||
         shadingPipeline_[kShaderVariantFlat] == VK_NULL_HANDLE ||
-        waterShadingPipeline_[kShaderVariantFlat] == VK_NULL_HANDLE ||
         shadingLayout_ == VK_NULL_HANDLE) {
         loggedSplitUnavailable_ = true;
         std::cerr << "[OctreeRaymarchRenderer] split traversal/shading unavailable; "
@@ -3084,6 +3098,8 @@ bool OctreeRaymarchRenderer::createDynamicSdfBuffers(VulkanApp* app) {
     const VkDeviceSize planeBytes =
         static_cast<VkDeviceSize>(kDynamicSdfMaxPlanes) * sizeof(glm::vec4);
     const VkDeviceSize paramBytes = sizeof(DynamicSdfParamsGpu);
+    const VkDeviceSize characterWordBytes =
+        static_cast<VkDeviceSize>(kCharacterSdfMaxWords) * sizeof(glm::vec4);
     const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     bool ok = true;
@@ -3096,12 +3112,16 @@ bool OctreeRaymarchRenderer::createDynamicSdfBuffers(VulkanApp* app) {
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, host, true);
             slot.params = app->createBuffer(paramBytes,
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, host, true);
+            slot.characterWords = app->createBuffer(characterWordBytes,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, host, true);
             if (slot.bodies.buffer == VK_NULL_HANDLE ||
                 slot.planes.buffer == VK_NULL_HANDLE ||
                 slot.params.buffer == VK_NULL_HANDLE ||
+                slot.characterWords.buffer == VK_NULL_HANDLE ||
                 slot.bodies.mappedData == nullptr ||
                 slot.planes.mappedData == nullptr ||
-                slot.params.mappedData == nullptr) {
+                slot.params.mappedData == nullptr ||
+                slot.characterWords.mappedData == nullptr) {
                 ok = false;
                 break;
             }
@@ -3122,6 +3142,8 @@ void OctreeRaymarchRenderer::destroyDynamicSdfBuffers(VulkanApp* app) {
         if (slot.bodies.buffer != VK_NULL_HANDLE) app->destroyBuffer(slot.bodies);
         if (slot.planes.buffer != VK_NULL_HANDLE) app->destroyBuffer(slot.planes);
         if (slot.params.buffer != VK_NULL_HANDLE) app->destroyBuffer(slot.params);
+        if (slot.characterWords.buffer != VK_NULL_HANDLE)
+            app->destroyBuffer(slot.characterWords);
         slot = DynamicSdfSlot{};
     }
 }
@@ -3134,16 +3156,23 @@ uint32_t OctreeRaymarchRenderer::dynamicSdfPlaneCount(uint32_t frameIndex) const
     return dynamicSdfSlots_[frameIndex % RAYMARCH_FRAMES].planeCount;
 }
 
+uint32_t OctreeRaymarchRenderer::dynamicSdfCharacterWordCount(
+    uint32_t frameIndex) const {
+    return dynamicSdfSlots_[frameIndex % RAYMARCH_FRAMES].characterWordCount;
+}
+
 void OctreeRaymarchRenderer::uploadDynamicSdf(uint32_t frameIndex) {
     if (!app_) return;
     DynamicSdfSlot& slot = dynamicSdfSlots_[frameIndex % RAYMARCH_FRAMES];
     if (slot.params.mappedData == nullptr ||
         slot.bodies.mappedData == nullptr ||
-        slot.planes.mappedData == nullptr) {
+        slot.planes.mappedData == nullptr ||
+        slot.characterWords.mappedData == nullptr) {
         return;
     }
     slot.bodyCount = 0u;
     slot.planeCount = 0u;
+    slot.characterWordCount = 0u;
     DynamicSdfParamsGpu params{};
     if (dynamicSdfBodiesOverride_) {
         auto* bodies = static_cast<DynamicSdfBodyGpu*>(slot.bodies.mappedData);
@@ -3152,7 +3181,20 @@ void OctreeRaymarchRenderer::uploadDynamicSdf(uint32_t frameIndex) {
             std::min<size_t>(src.size(), kDynamicSdfMaxBodies));
         if (count > 0u) std::memcpy(bodies, src.data(), count * sizeof(DynamicSdfBodyGpu));
         slot.bodyCount = count;
-        params.counts = glm::uvec4(count, 0u, 0u, 0u);
+        uint32_t wordCount = 0u;
+        if (dynamicSdfCharacterWordsOverride_ &&
+            !dynamicSdfCharacterWordsOverride_->empty()) {
+            auto* words = static_cast<glm::vec4*>(slot.characterWords.mappedData);
+            const std::vector<glm::vec4>& wordSrc =
+                *dynamicSdfCharacterWordsOverride_;
+            wordCount = static_cast<uint32_t>(
+                std::min<size_t>(wordSrc.size(), kCharacterSdfMaxWords));
+            if (wordCount > 0u)
+                std::memcpy(words, wordSrc.data(),
+                            static_cast<size_t>(wordCount) * sizeof(glm::vec4));
+        }
+        slot.characterWordCount = wordCount;
+        params.counts = glm::uvec4(count, 0u, wordCount, 0u);
         std::memcpy(slot.params.mappedData, &params, sizeof(params));
         return;
     }
@@ -3344,6 +3386,13 @@ void OctreeRaymarchRenderer::uploadDynamicSdf(uint32_t frameIndex) {
 
 void OctreeRaymarchRenderer::upload(uint32_t frameIndex, const OctreeRaymarchTable& table) {
     if (!app_) return;
+    waterRootsPresent_ = false;
+    for (const OctreeRaymarchRoot& root : table.layerRoots) {
+        if (root.kind == 1u) {
+            waterRootsPresent_ = true;
+            break;
+        }
+    }
     const uint32_t fi = frameIndex % RAYMARCH_FRAMES;
     ++uploadSerial_;
     slotUploadSerial_[fi] = uploadSerial_;
@@ -4066,13 +4115,8 @@ bool OctreeRaymarchRenderer::splitPathReady(uint32_t fi, uint32_t width,
     if (fi >= RAYMARCH_FRAMES) return false;
     if (activeTraceVariant_ >= kShaderVariantCount ||
         activeShadeVariant_ >= kShaderVariantCount) return false;
-    const VkPipeline waterPipeline =
-        waterShadingPipeline_[activeShadeVariant_] != VK_NULL_HANDLE
-            ? waterShadingPipeline_[activeShadeVariant_]
-            : waterShadingPipeline_[kShaderVariantFlat];
     if (tracePipeline_[activeTraceVariant_] == VK_NULL_HANDLE ||
         shadingPipeline_[activeShadeVariant_] == VK_NULL_HANDLE ||
-        waterPipeline == VK_NULL_HANDLE ||
         shadingLayout_ == VK_NULL_HANDLE || hitRecordSetLayout_ == VK_NULL_HANDLE ||
         hitRecordSampler_ == VK_NULL_HANDLE || hitRecordSets_[fi] == VK_NULL_HANDLE ||
         sets_[fi] == VK_NULL_HANDLE || pipelineLayout_ == VK_NULL_HANDLE)
@@ -4548,7 +4592,15 @@ void OctreeRaymarchRenderer::recordShadeDraw(
     }
     if (mainSet == VK_NULL_HANDLE) return;
     if (!waterPipeline && brushSet == VK_NULL_HANDLE) return;
+    if (waterPipeline && !waterRootsPresent_) return;
     const uint32_t shadeVariant = activeShadeVariant_;
+    if (waterPipeline && shadeVariant < kShaderVariantCount &&
+        waterShadingPipeline_[shadeVariant] == VK_NULL_HANDLE &&
+        waterShadingPipeline_[kShaderVariantFlat] == VK_NULL_HANDLE) {
+        waterShadingPipeline_[kShaderVariantFlat] = createWaterShadePipeline(
+            app, shadingLayout_, app->getSwapchainImageFormat(),
+            kShaderVariantFlat, true, shadeDepthReject_);
+    }
     const VkPipeline waterPipe =
         shadeVariant < kShaderVariantCount &&
                 waterShadingPipeline_[shadeVariant] != VK_NULL_HANDLE
@@ -4556,7 +4608,8 @@ void OctreeRaymarchRenderer::recordShadeDraw(
             : waterShadingPipeline_[kShaderVariantFlat];
     if (shadeVariant >= kShaderVariantCount ||
         shadingPipeline_[shadeVariant] == VK_NULL_HANDLE ||
-        waterPipe == VK_NULL_HANDLE || shadingLayout_ == VK_NULL_HANDLE ||
+        (waterPipeline && waterPipe == VK_NULL_HANDLE) ||
+        shadingLayout_ == VK_NULL_HANDLE ||
         hitRecordSets_[fi] == VK_NULL_HANDLE || sets_[fi] == VK_NULL_HANDLE ||
         slotRevision_[fi] < 0 ||
         static_cast<size_t>(slotRevision_[fi]) >= revisions_.size())

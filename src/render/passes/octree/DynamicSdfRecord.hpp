@@ -40,6 +40,19 @@ struct DynamicSdfBodyGpu {
     // half extents. Same meta.y region and meta.z CharacterMaterialStyle
     // convention as kCapsule/kEllipsoid.
     static constexpr uint32_t kRoundedBox = 11u;
+    // Combined character SDF field. One record describes the whole visible
+    // character (grouped smooth union inside explicit surface/material
+    // domains + hard minimum across domains): its conservative world AABB is
+    // boundsMin/boundsMax; shape = (primitiveCount, sweptSegmentCount,
+    // primitiveNodeCount, groupCount); cutMin = (primitiveWordOffset,
+    // segmentWordOffset, primitiveNodeWordOffset, groupWordOffset); cutMax =
+    // (groupNodeWordOffset, groupBvhRootNode, maxBlendRadius, groupNodeCount)
+    // in set=2 binding=7 vec4 words (see CharacterSdfPackedField). meta.x seed,
+    // meta.y/z reserved (0), meta.w = 12. wall0/wall1/home/carveCenter carry
+    // benign far-away brick-wall parameters so the water-only legacy dynamic
+    // SDF module (frozen for RADV pipeline-cache stability) misses character
+    // bodies safely instead of misreading the combined-field header.
+    static constexpr uint32_t kCharacterField = 12u;
 
     glm::vec4 posType{0.0f};      // xyz body position, w unused
     glm::vec4 rot{0.0f, 0.0f, 0.0f, 1.0f}; // xyzw world <- local quaternion
@@ -65,3 +78,4 @@ static_assert(sizeof(DynamicSdfParamsGpu) == 16,
 
 inline constexpr uint32_t kDynamicSdfMaxBodies = 2048u;
 inline constexpr uint32_t kDynamicSdfMaxPlanes = 8192u;
+inline constexpr uint32_t kCharacterSdfMaxWords = 65536u;

@@ -1,4 +1,5 @@
 #version 460
+#define OCTREE_WATER_SHADE_PASS 1
 
 // ── Octree SDF raymarcher: water shading pass ──────────────────────────────
 // Companion to OctreeRaymarchShade.frag: the solid shading pipeline compiles

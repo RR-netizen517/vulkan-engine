@@ -71,6 +71,9 @@ public:
                             const JointConstraint& joint);
 
     const std::vector<DynamicSdfBodyGpu>& bodies() const { return bodies_; }
+    const std::vector<glm::vec4>& characterSdfWords() const {
+        return characterWords_;
+    }
     const CharacterDiagnostics& diagnostics() const { return diagnostics_; }
 
     // Applies Character.* timeline values (stable semantic property ids).
@@ -142,6 +145,7 @@ private:
     CharacterInstance character_;
     CharacterAnatomyProfile editProfile_;
     std::vector<DynamicSdfBodyGpu> bodies_;
+    std::vector<glm::vec4> characterWords_;
     CharacterDiagnostics diagnostics_;
     const SceneDocument* document_ = nullptr;
     bool configured_ = false;

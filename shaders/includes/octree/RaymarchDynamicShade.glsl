@@ -23,14 +23,18 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
     if (bodyIndex >= min(rmDynParams.x, 2048u)) return vec3(0.05, 0.05, 0.05);
     DynamicSdfBody body = rmDynBodies[bodyIndex];
     const uint type = body.meta.w;
+    if (type == RM_DYN_CHARACTER_FIELD) body.meta.z = uint(material);
     float detailAo = 1.0;
     float wearMask = 0.0;
-    rmDynamicSurfaceDetail(bodyIndex, hitPos, detailAo, wearMask);
+    rmDynamicSurfaceDetail(bodyIndex, hitPos, uint(material), detailAo,
+                           wearMask);
     vec3 N = (dot(normal, normal) > 1.0e-12) ? normalize(normal)
                                              : vec3(0.0, 1.0, 0.0);
     if (dot(N, rd) > 0.0) N = -N;
     vec3 V = normalize(ubo.viewPosition - hitPos);
-    vec3 albedo = rmDynamicAlbedoAt(bodyIndex, hitPos);
+    vec3 albedo = type == RM_DYN_CHARACTER_FIELD
+        ? rmCharacterStyleAlbedo(uint(material))
+        : rmDynamicAlbedoAt(bodyIndex, hitPos);
     float roughness = 0.82;
     float metallic = 0.0;
     float specStrength = 0.05;
@@ -69,30 +73,30 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
         const float seed = float(body.meta.x & 0xFFFFu) * 0.0113;
         if (style == RM_CHAR_STYLE_SKIN || style == RM_CHAR_STYLE_SKIN_EPIDERMIS ||
             style == RM_CHAR_STYLE_SKIN_DERMIS) {
-            const float tone = rmDynUnitHash(rmDynHashCell(
-                int(floor(local.x * 37.0 + local.z * 19.0)),
-                int(floor(local.y * 41.0 + local.z * 23.0)),
+            // Subtle multi-scale skin variation only: keep form readable,
+            // avoid large-scale marbling/blotches. Fine pores/creases stay in
+            // material detail; anatomical contours come from geometry.
+            const float microTone = rmDynUnitHash(rmDynHashCell(
+                int(floor(local.x * 310.0 + local.z * 230.0)),
+                int(floor(local.y * 300.0 + local.z * 210.0)),
                 body.meta.x ^ 0x51ed270bu));
             const float pores = rmDynUnitHash(rmDynHashCell(
-                int(floor(local.x * 910.0 + local.z * 670.0)),
-                int(floor(local.y * 880.0 + local.z * 610.0)),
+                int(floor(local.x * 1500.0 + local.z * 1110.0)),
+                int(floor(local.y * 1480.0 + local.z * 1030.0)),
                 body.meta.x ^ 0x51ed270bu));
-            const float folds = 0.5 + 0.5 * sin(local.y * 260.0 +
-                                                local.x * 90.0 + seed);
-            albedo *= 0.93 + 0.12 * tone;
-            albedo *= 0.96 + 0.07 * (1.0 - smoothstep(0.72, 1.0, pores));
-            albedo *= 1.0 - 0.05 * folds * folds;
+            albedo *= 0.975 + 0.045 * microTone;
+            albedo *= 0.985 + 0.025 * (1.0 - smoothstep(0.80, 1.0, pores));
             if (style == RM_CHAR_STYLE_SKIN_DERMIS) {
-                albedo = mix(albedo, vec3(0.62, 0.28, 0.24), 0.35);
+                albedo = mix(albedo, vec3(0.50, 0.23, 0.20), 0.35);
             }
-            roughness = clamp(0.54 + 0.12 * pores - 0.05 * folds, 0.32, 0.82);
+            roughness = clamp(0.48 + 0.08 * pores, 0.32, 0.68);
             metallic = 0.0;
-            specStrength = 0.10;
-            envStrength = 0.055;
-            subsurfaceWrap = 0.55;
-            subsurfaceStrength = 0.35;
-            subsurfaceColor = vec3(0.78, 0.24, 0.16);
-            microNormalStrength = 0.055;
+            specStrength = 0.14;
+            envStrength = 0.050;
+            subsurfaceWrap = 0.50;
+            subsurfaceStrength = 0.42;
+            subsurfaceColor = vec3(0.72, 0.22, 0.15);
+            microNormalStrength = 0.016;
         } else if (style == RM_CHAR_STYLE_SHIRT || style == RM_CHAR_STYLE_PANTS) {
             const float weave = rmDynUnitHash(rmDynHashCell(
                 int(floor(local.x * 191.0 + local.z * 97.0)),
@@ -107,25 +111,26 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             specStrength = 0.08;
             envStrength = 0.05;
         } else if (style == RM_CHAR_STYLE_HAIR) {
-            const float strand = 0.5 + 0.5 * sin(local.x * 900.0 +
-                                                  local.y * 310.0 + seed);
-            albedo *= 0.85 + 0.30 * strand;
-            roughness = 0.70;
-            specStrength = 0.075;
-            envStrength = 0.035;
-            microNormalStrength = 0.08;
+            const float strand = 0.5 + 0.5 * sin(local.x * 430.0 +
+                                                  local.y * 170.0 +
+                                                  local.z * 90.0 + seed);
+            albedo *= 0.94 + 0.12 * strand;
+            roughness = 0.62;
+            specStrength = 0.10;
+            envStrength = 0.05;
+            microNormalStrength = 0.05;
         } else if (style == RM_CHAR_STYLE_EYE) {
             roughness = 0.22;
             metallic = 0.05;
             specStrength = 0.55;
             envStrength = 0.22;
         } else if (style == RM_CHAR_STYLE_EYE_SCLERA) {
-            albedo *= 0.94 + 0.08 * rmDynUnitHash(rmDynHashCell(
+            albedo *= 0.97 + 0.03 * rmDynUnitHash(rmDynHashCell(
                 int(floor(local.x * 120.0)), int(floor(local.y * 120.0)),
                 body.meta.x ^ 0x2f1b3c4du));
-            roughness = 0.16;
-            specStrength = 0.70;
-            envStrength = 0.30;
+            roughness = 0.34;
+            specStrength = 0.28;
+            envStrength = 0.08;
         } else if (style == RM_CHAR_STYLE_EYE_CORNEA) {
             roughness = 0.06;
             metallic = 0.0;
@@ -133,9 +138,10 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             envStrength = 0.45;
             albedo = vec3(0.82, 0.90, 0.94);
         } else if (style == RM_CHAR_STYLE_EYE_IRIS) {
-            const float radial = 0.5 + 0.5 * sin(atan(local.y, local.x) * 26.0 +
+            const float radial = 0.5 + 0.5 * sin(atan(local.y, local.x) * 18.0 +
                                                  seed);
-            albedo = mix(vec3(0.16, 0.24, 0.34), vec3(0.42, 0.34, 0.20), radial);
+            albedo = mix(vec3(0.16, 0.24, 0.34), vec3(0.40, 0.33, 0.22),
+                         radial * 0.55 + 0.20);
             roughness = 0.14;
             specStrength = 0.75;
             envStrength = 0.34;

@@ -486,9 +486,19 @@ public:
     void setDynamicSdfBodiesOverride(const std::vector<DynamicSdfBodyGpu>* bodies) {
         dynamicSdfBodiesOverride_ = bodies;
     }
+    // Optional combined-character SDF word buffer (set=2 binding=7); used
+    // when the override body list contains a kCharacterField record.
+    void setDynamicSdfCharacterWordsOverride(
+        const std::vector<glm::vec4>* words) {
+        dynamicSdfCharacterWordsOverride_ = words;
+    }
     void uploadDynamicSdf(uint32_t frameIndex);
     uint32_t dynamicSdfBodyCount(uint32_t frameIndex) const;
     uint32_t dynamicSdfPlaneCount(uint32_t frameIndex) const;
+    uint32_t dynamicSdfCharacterWordCount(uint32_t frameIndex) const;
+    // True when the published octree table contains a water-kind layer root;
+    // the flat water shading pipeline is compiled lazily only when needed.
+    bool hasWaterLayer() const { return waterRootsPresent_; }
 
     // Publish the shared revision's host-side table/root upload and, when the
     // revision has not been derived yet, run the once-per-revision payload
@@ -633,8 +643,10 @@ private:
         Buffer bodies;
         Buffer planes;
         Buffer params;
+        Buffer characterWords;
         uint32_t bodyCount = 0u;
         uint32_t planeCount = 0u;
+        uint32_t characterWordCount = 0u;
     };
     bool createDynamicSdfBuffers(VulkanApp* app);
     void destroyDynamicSdfBuffers(VulkanApp* app);
@@ -815,11 +827,13 @@ private:
     const SdfWallDestructionSimulation* dynamicSdfSimulation_ = nullptr;
     const SdfMasonryWallSimulation* dynamicSdfMasonrySimulation_ = nullptr;
     const std::vector<DynamicSdfBodyGpu>* dynamicSdfBodiesOverride_ = nullptr;
+    const std::vector<glm::vec4>* dynamicSdfCharacterWordsOverride_ = nullptr;
     std::array<DynamicSdfSlot, RAYMARCH_FRAMES> dynamicSdfSlots_{};
     VkDeviceSize compressedStagingCapacity_ = 0;
     std::vector<uint32_t> compressedMirror_;
     uint64_t compressedMirrorVersion_ = 0;
     bool compressedMirrorValid_ = false;
+    bool waterRootsPresent_ = false;
     std::atomic<bool> compressedActive_{false};
     std::atomic<bool> compressedPipelinesPending_{false};
     std::array<bool, 2> compressedTraceAttempted_{};

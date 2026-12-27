@@ -4566,6 +4566,10 @@ public:
                 ? &brickTextRuntime_.bodies()
                 : (activeSceneHasHumanCharacter()
                     ? &humanCharacterController_.bodies() : nullptr));
+            r->setDynamicSdfCharacterWordsOverride(
+                activeSceneHasHumanCharacter() && !activeSceneIsBrickText()
+                    ? &humanCharacterController_.characterSdfWords()
+                    : nullptr);
             r->uploadDynamicSdf(static_cast<uint32_t>(getCurrentFrame()));
         }
 

@@ -43,4 +43,17 @@ struct CharacterDiagnostics {
     uint32_t lastRebuiltRegionCount = 0;
     uint32_t currentVisualizationMode = 0;
     uint32_t activeLayerMask = 0;
+
+    // Combined-field composition and spatial acceleration diagnostics
+    // (measured on the CPU mirror of the exact GPU BVH/evaluator).
+    uint32_t surfaceGroupCount = 0;
+    uint32_t activeSdfDomainCount = 0;
+    uint32_t dynamicSweptTubeCount = 0;
+    uint32_t characterSdfWordCount = 0;
+    uint32_t characterSdfBvhNodeCount = 0;
+    uint32_t characterSdfGroupNodeCount = 0;
+    float candidatePrimitiveAverage = 0.0f;
+    float bvhTraversalAverage = 0.0f;
+    float normalEvaluationMs = 0.0f;
+    float sdfQueryAverageMs = 0.0f;
 };
