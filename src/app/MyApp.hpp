@@ -164,6 +164,7 @@
 #include "src/app/controllers/MatrixSphereRuntime.hpp"
 #include "src/render/passes/matrix/MatrixSphereRenderer.hpp"
 #include "src/app/controllers/HumanCharacterStudioController.hpp"
+#include "src/core/character/CharacterAnatomyProfile.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
 #include "src/app/controllers/ProceduralBiomeTextRuntime.hpp"
 #include "src/app/controllers/SdfVegetationSceneBuilder.hpp"
@@ -707,9 +708,18 @@ public:
     std::string humanCharacterAppliedPoseKey_;
     std::string humanCharacterAppliedModeKey_;
     std::string humanCharacterAppliedViewKey_;
+    std::string humanCharacterAppliedSkinEnvKey_;
     int humanCharacterAppliedCameraIndex_ = -1;
     bool humanCharacterCameraInitialized_ = false;
     bool humanCharacterDefaultViewCameraApplied_ = false;
+    // Optional batched validation sweep mode (VULKAN_HUMAN_ANATOMY_SWEEP=1):
+    // one offline project renders all parameter/mode/pose/validation sweeps
+    // while applying each frame's profile edits through the normal commit path.
+    CharacterAnatomyProfile humanCharacterSweepBaseProfile_;
+    bool humanCharacterSweepBaseValid_ = false;
+    int humanCharacterAppliedSweepFrame_ = -1;
+    bool anatomyKeyDirOverrideActive_ = false;
+    glm::vec3 anatomyKeyDirOverride_{0.0f};
     bool brickTextRuntimeConfigured_ = false;
     bool biomeTextLabStateReady_ = false;
     bool biomeTextLabLogged_ = false;
@@ -4642,6 +4652,17 @@ public:
                             0.85f + 0.25f * (static_cast<float>(ev.seed & 15u) / 15.0f));
                     }
                 }
+            }
+        }
+        // Anatomy validation key-light override is re-applied after weather
+        // updates so static/transition weather writes cannot erase it before
+        // fillLightingUniform packs the UBO.
+        if (anatomyKeyDirOverrideActive_) {
+            if (lighting::LightCollection* lights = activeLightCollection()) {
+                lights->withFirstDirectional(
+                    [&](lighting::DirectionalLight& light) {
+                        light.setDirection(anatomyKeyDirOverride_);
+                    });
             }
         }
         if (sceneRenderer && sceneRenderer->vegetationRenderer) {

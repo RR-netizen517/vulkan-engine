@@ -7,6 +7,9 @@
 #include <zlib.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include "src/world/scenes/components/HeightmapIslandTerrain.hpp"
 #include "src/world/scenes/components/LisbonTerrain.hpp"
 #include "src/core/expr/ExpressionValue.hpp"
@@ -3972,10 +3975,299 @@ bool MyApp::activeSceneHasHumanCharacter() const {
            type->document->configObject("character") != nullptr;
 }
 
+
+namespace {
+
+enum ValidationSweepField : uint32_t {
+    kSweepMelanin = 1u << 0,
+    kSweepRoughness = 1u << 1,
+    kSweepPore = 1u << 2,
+    kSweepSss = 1u << 3,
+    kSweepOiliness = 1u << 4,
+    kSweepWrinkle = 1u << 5,
+    kSweepUpperLash = 1u << 6,
+    kSweepLowerLash = 1u << 7,
+    kSweepBlinkLeft = 1u << 8,
+    kSweepBlinkRight = 1u << 9,
+    kSweepSquint = 1u << 10,
+    kSweepToeCurl = 1u << 11
+};
+
+struct ValidationSweepFrame {
+    const char* name = "";
+    const char* viewKey = "";
+    uint32_t flags = 0u;
+    float melanin = 0.0f;
+    float roughness = 0.0f;
+    float pore = 0.0f;
+    float sss = 0.0f;
+    float oiliness = 0.0f;
+    float wrinkle = 0.0f;
+    float upperLash = 0.0f;
+    float lowerLash = 0.0f;
+    float blinkLeft = 0.0f;
+    float blinkRight = 0.0f;
+    float squint = 0.0f;
+    float toeCurl = 0.0f;
+    const char* mode = nullptr;
+    const char* pose = nullptr;
+    bool hasKeyDir = false;
+    glm::vec3 keyDir{0.0f};
+};
+
+const std::vector<ValidationSweepFrame>& humanAnatomySweepFrames() {
+    static const std::vector<ValidationSweepFrame> frames = []() {
+        std::vector<ValidationSweepFrame> f;
+        auto add = [&](ValidationSweepFrame frame) {
+            f.push_back(std::move(frame));
+        };
+        auto addSkin = [&](const char* name, uint32_t flags, float melanin,
+                           float roughness, float pore, float sss,
+                           float oiliness, float wrinkle) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = "closeup-skin-cheek";
+            frame.flags = flags;
+            frame.melanin = melanin;
+            frame.roughness = roughness;
+            frame.pore = pore;
+            frame.sss = sss;
+            frame.oiliness = oiliness;
+            frame.wrinkle = wrinkle;
+            add(frame);
+        };
+        addSkin("melanin_low", kSweepMelanin, 0.05f, 0, 0, 0, 0, 0);
+        addSkin("melanin_high", kSweepMelanin, 0.95f, 0, 0, 0, 0, 0);
+        addSkin("roughness_low", kSweepRoughness, 0, 0.05f, 0, 0, 0, 0);
+        addSkin("roughness_high", kSweepRoughness, 0, 0.95f, 0, 0, 0, 0);
+        addSkin("pore_low", kSweepPore, 0, 0, 0.05f, 0, 0, 0);
+        addSkin("pore_high", kSweepPore, 0, 0, 0.95f, 0, 0, 0);
+        addSkin("sss_low", kSweepSss, 0, 0, 0, 0.0f, 0, 0);
+        addSkin("sss_high", kSweepSss, 0, 0, 0, 1.0f, 0, 0);
+        addSkin("oiliness_low", kSweepOiliness, 0, 0, 0, 0, 0.0f, 0);
+        addSkin("oiliness_high", kSweepOiliness, 0, 0, 0, 0, 1.0f, 0);
+        addSkin("wrinkle_low", kSweepWrinkle, 0, 0, 0, 0, 0, 0.0f);
+        addSkin("wrinkle_high", kSweepWrinkle, 0, 0, 0, 0, 0, 1.0f);
+        addSkin("pore_low_nose", kSweepPore, 0, 0, 0.05f, 0, 0, 0);
+        f.back().viewKey = "closeup-skin-nose";
+        addSkin("pore_high_nose", kSweepPore, 0, 0, 0.95f, 0, 0, 0);
+        f.back().viewKey = "closeup-skin-nose";
+        for (const char* name : {"blink_00", "blink_35", "blink_65", "blink_100"}) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = "closeup-blink";
+            frame.flags = kSweepBlinkLeft | kSweepBlinkRight;
+            frame.blinkLeft = std::string(name) == "blink_00" ? 0.0f :
+                              std::string(name) == "blink_35" ? 0.35f :
+                              std::string(name) == "blink_65" ? 0.65f : 1.0f;
+            frame.blinkRight = frame.blinkLeft;
+            add(frame);
+        }
+        auto addLash = [&](const char* name, float upper, float lower) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = "closeup-eyelash";
+            frame.flags = kSweepUpperLash | kSweepLowerLash;
+            frame.upperLash = upper;
+            frame.lowerLash = lower;
+            add(frame);
+        };
+        addLash("lash_sparse", 0.12f, 0.04f);
+        addLash("lash_dense", 0.95f, 0.75f);
+        auto addToe = [&](const char* name, float curl) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = "closeup-nails-toes-left";
+            frame.flags = kSweepToeCurl;
+            frame.toeCurl = curl;
+            add(frame);
+        };
+        addToe("toe_curl_0", 0.0f);
+        addToe("toe_curl_60", 0.6f);
+        {
+            ValidationSweepFrame frame;
+            frame.name = "skin_normals";
+            frame.viewKey = "closeup-skin-cheek";
+            frame.mode = "sdf-normals";
+            add(frame);
+        }
+        for (const char* mode : {"skeleton", "muscles", "superficial-muscles",
+                                 "tendons", "fascia", "fat", "skin", "facial",
+                                 "hand", "foot"}) {
+            ValidationSweepFrame frame;
+            frame.viewKey = "front";
+            frame.mode = mode;
+            add(frame);
+        }
+        {
+            const char* names[] = {"mode_skeleton", "mode_muscles",
+                "mode_superficial-muscles", "mode_tendons", "mode_fascia",
+                "mode_fat", "mode_skin", "mode_facial", "mode_hand",
+                "mode_foot"};
+            for (size_t i = 0; i < 10; ++i)
+                f[f.size() - 10 + i].name = names[i];
+        }
+        auto addMuscleMode = [&](const char* name, const char* view,
+                                 const char* mode) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.mode = mode;
+            add(frame);
+        };
+        addMuscleMode("mode_muscles_shoulder", "closeup-muscle-shoulder",
+                      "muscles");
+        addMuscleMode("mode_superficial_shoulder", "closeup-muscle-shoulder",
+                      "superficial-muscles");
+        addMuscleMode("mode_muscles_thigh", "closeup-muscle-thigh", "muscles");
+        addMuscleMode("mode_superficial_thigh", "closeup-muscle-thigh",
+                      "superficial-muscles");
+        auto addPose = [&](const char* name, const char* view,
+                           const char* pose) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.pose = pose;
+            add(frame);
+        };
+        addPose("pose_arms-raised_front", "front", "arms-raised");
+        addPose("pose_elbow-flexion_front", "front", "elbow-flexion");
+        addPose("pose_closed-fist_front", "front", "closed-fist");
+        addPose("pose_open-hand_front", "front", "open-hand");
+        addPose("pose_closed-fist_hand", "closeup-hand-left", "closed-fist");
+        addPose("pose_smile_face", "closeup-face", "smile");
+        addPose("pose_surprise_face", "closeup-face", "surprise");
+        addPose("pose_sadness_face", "closeup-face", "sadness");
+        auto addKeyDir = [&](const char* name, const char* view,
+                             glm::vec3 dir) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.hasKeyDir = true;
+            frame.keyDir = dir;
+            add(frame);
+        };
+        addKeyDir("keydir_left", "closeup-face", {0.85f, -0.35f, -0.35f});
+        addKeyDir("keydir_right", "closeup-face", {-0.85f, -0.35f, -0.35f});
+        addKeyDir("keydir_top", "closeup-face", {0.0f, -0.95f, -0.2f});
+        addKeyDir("keydir_cheek_side", "closeup-skin-cheek",
+                  {0.9f, -0.25f, -0.2f});
+        return f;
+    }();
+    return frames;
+}
+
+}  // namespace
+
 void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
     if (!humanCharacterController_.configured()) return;
+    const char* sweepEnv = std::getenv("VULKAN_HUMAN_ANATOMY_SWEEP");
+    const bool sweepActive = sweepEnv && *sweepEnv &&
+                             !humanAnatomySweepFrames().empty();
+    const ValidationSweepFrame* sweepFrame = nullptr;
+    if (sweepActive) {
+        const int frameCount =
+            static_cast<int>(humanAnatomySweepFrames().size());
+        int frameIndex = animationOfflineRenderActive_
+            ? static_cast<int>(std::lround(
+                  std::max(0.0f, deterministicSceneTime_) * 30.0f))
+            : 0;
+        frameIndex = std::clamp(frameIndex, 0, frameCount - 1);
+        sweepFrame = &humanAnatomySweepFrames()[static_cast<size_t>(frameIndex)];
+        if (frameIndex != humanCharacterAppliedSweepFrame_) {
+            CharacterAnatomyProfile& edit = humanCharacterController_.editProfile();
+            if (!humanCharacterSweepBaseValid_) {
+                humanCharacterSweepBaseProfile_ = edit;
+                humanCharacterSweepBaseValid_ = true;
+            }
+            const CharacterAnatomyProfile& base =
+                humanCharacterSweepBaseProfile_;
+            edit.skin.melanin = base.skin.melanin;
+            edit.skin.roughness = base.skin.roughness;
+            edit.skin.poreSize = base.skin.poreSize;
+            edit.skin.sssStrength = base.skin.sssStrength;
+            edit.skin.oiliness = base.skin.oiliness;
+            edit.skin.wrinkleDepth = base.skin.wrinkleDepth;
+            edit.face.upperEyelashDensity = base.face.upperEyelashDensity;
+            edit.face.lowerEyelashDensity = base.face.lowerEyelashDensity;
+            edit.face.blinkLeft = base.face.blinkLeft;
+            edit.face.blinkRight = base.face.blinkRight;
+            edit.face.squint = base.face.squint;
+            edit.leftFoot.toeCurl = base.leftFoot.toeCurl;
+            edit.rightFoot.toeCurl = base.rightFoot.toeCurl;
+            const uint32_t flags = sweepFrame->flags;
+            const bool skinChanged = (flags & (kSweepMelanin | kSweepRoughness |
+                kSweepPore | kSweepSss | kSweepOiliness | kSweepWrinkle)) != 0u;
+            const bool faceChanged = (flags & (kSweepUpperLash |
+                kSweepLowerLash | kSweepBlinkLeft | kSweepBlinkRight |
+                kSweepSquint)) != 0u;
+            const bool feetChanged = (flags & kSweepToeCurl) != 0u;
+            if (flags & kSweepMelanin) edit.skin.melanin = sweepFrame->melanin;
+            if (flags & kSweepRoughness) edit.skin.roughness = sweepFrame->roughness;
+            if (flags & kSweepPore) edit.skin.poreSize = sweepFrame->pore;
+            if (flags & kSweepSss) edit.skin.sssStrength = sweepFrame->sss;
+            if (flags & kSweepOiliness) edit.skin.oiliness = sweepFrame->oiliness;
+            if (flags & kSweepWrinkle) edit.skin.wrinkleDepth = sweepFrame->wrinkle;
+            if (flags & kSweepUpperLash)
+                edit.face.upperEyelashDensity = sweepFrame->upperLash;
+            if (flags & kSweepLowerLash)
+                edit.face.lowerEyelashDensity = sweepFrame->lowerLash;
+            if (flags & kSweepBlinkLeft) edit.face.blinkLeft = sweepFrame->blinkLeft;
+            if (flags & kSweepBlinkRight) edit.face.blinkRight = sweepFrame->blinkRight;
+            if (flags & kSweepSquint) edit.face.squint = sweepFrame->squint;
+            if (flags & kSweepToeCurl) {
+                edit.leftFoot.toeCurl.fill(sweepFrame->toeCurl);
+                edit.rightFoot.toeCurl.fill(sweepFrame->toeCurl);
+            }
+            CharacterVisualizationMode mode = CharacterVisualizationMode::Complete;
+            if (sweepFrame->mode) {
+                characterVisualizationModeFromKey(sweepFrame->mode, mode);
+            }
+            humanCharacterController_.setVisualizationMode(mode);
+            humanCharacterAppliedModeKey_ = characterVisualizationModeKey(mode);
+            PosePreset preset = PosePreset::Neutral;
+            if (sweepFrame->pose) posePresetFromKey(sweepFrame->pose, preset);
+            humanCharacterController_.applyPosePreset(preset);
+            humanCharacterAppliedPoseKey_ = posePresetKey(preset);
+            if (skinChanged || faceChanged || feetChanged) {
+                uint64_t dirty = 0;
+                if (skinChanged) dirty |= kAllCharacterRegionsMask;
+                if (faceChanged) {
+                    for (CharacterRegion r : {
+                             CharacterRegion::Head, CharacterRegion::Face,
+                             CharacterRegion::LeftEye, CharacterRegion::RightEye,
+                             CharacterRegion::LeftEar, CharacterRegion::RightEar,
+                             CharacterRegion::Mouth, CharacterRegion::Nose}) {
+                        dirty |= characterRegionBit(r);
+                    }
+                }
+                if (feetChanged) {
+                    for (CharacterRegion r : {
+                             CharacterRegion::LeftFoot, CharacterRegion::RightFoot,
+                             CharacterRegion::LeftFootToes,
+                             CharacterRegion::RightFootToes}) {
+                        dirty |= characterRegionBit(r);
+                    }
+                }
+                humanCharacterController_.commitAnatomyEdit(dirty);
+            }
+            if (sweepFrame->hasKeyDir) {
+                glm::vec3 dir = sweepFrame->keyDir;
+                if (glm::length(dir) > 1.0e-4f) {
+                    anatomyKeyDirOverride_ = glm::normalize(dir);
+                    anatomyKeyDirOverrideActive_ = true;
+                }
+            }
+            std::cout << "[HumanCharacter] validation sweep frame="
+                      << frameIndex << " name=" << sweepFrame->name
+                      << " view=" << sweepFrame->viewKey << std::endl;
+            humanCharacterAppliedSweepFrame_ = frameIndex;
+        }
+    }
     std::string poseKey;
-    if (const char* env = std::getenv("VULKAN_HUMAN_ANATOMY_POSE");
+    if (sweepActive) {
+        poseKey = humanCharacterAppliedPoseKey_;
+    } else if (const char* env = std::getenv("VULKAN_HUMAN_ANATOMY_POSE");
         env && *env) {
         PosePreset parsed;
         if (posePresetFromKey(env, parsed))
@@ -3983,15 +4275,163 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
     } else if (document) {
         poseKey = HumanAnatomyValidationProject::poseFromDocument(document);
     }
-    if (!poseKey.empty() && poseKey != humanCharacterAppliedPoseKey_) {
+    if (!sweepActive && !poseKey.empty() &&
+        poseKey != humanCharacterAppliedPoseKey_) {
         PosePreset preset;
         if (posePresetFromKey(poseKey.c_str(), preset)) {
             humanCharacterController_.applyPosePreset(preset);
             humanCharacterAppliedPoseKey_ = poseKey;
         }
     }
+    // Optional validation-capture overrides for skin/eyelash parameters and
+    // key-light direction. Values are applied once per distinct env set and
+    // committed through the Studio dirty-region path so the GPU sidecar is
+    // rebuilt and uploaded like an editor edit. Batched sweeps drive the same
+    // profile fields per animation frame instead.
+    if (!sweepActive) {
+        auto envValue = [](const char* name) -> const char* {
+            const char* value = std::getenv(name);
+            return value && *value ? value : nullptr;
+        };
+        const char* skins[] = {
+            "VULKAN_HUMAN_ANATOMY_MELANIN",
+            "VULKAN_HUMAN_ANATOMY_ROUGHNESS",
+            "VULKAN_HUMAN_ANATOMY_PORE",
+            "VULKAN_HUMAN_ANATOMY_SSS",
+            "VULKAN_HUMAN_ANATOMY_OILINESS",
+            "VULKAN_HUMAN_ANATOMY_WRINKLE",
+            "VULKAN_HUMAN_ANATOMY_UPPER_LASH",
+            "VULKAN_HUMAN_ANATOMY_LOWER_LASH",
+            "VULKAN_HUMAN_ANATOMY_BLINK_LEFT",
+            "VULKAN_HUMAN_ANATOMY_BLINK_RIGHT",
+            "VULKAN_HUMAN_ANATOMY_SQUINT",
+            "VULKAN_HUMAN_ANATOMY_TOE_CURL"};
+        std::string key;
+        for (const char* name : skins) {
+            if (const char* value = envValue(name)) {
+                key += name;
+                key += '=';
+                key += value;
+                key += ';';
+            }
+        }
+        if (!key.empty() && key != humanCharacterAppliedSkinEnvKey_) {
+            CharacterAnatomyProfile& edit =
+                humanCharacterController_.editProfile();
+            auto parse = [&](const char* name, float fallback) {
+                const char* value = envValue(name);
+                if (!value) return fallback;
+                char* end = nullptr;
+                const float parsed = std::strtof(value, &end);
+                return (end != value && std::isfinite(parsed)) ? parsed
+                                                              : fallback;
+            };
+            bool skinChanged = false;
+            bool faceChanged = false;
+            if (envValue("VULKAN_HUMAN_ANATOMY_MELANIN")) {
+                edit.skin.melanin = parse("VULKAN_HUMAN_ANATOMY_MELANIN",
+                                          edit.skin.melanin);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_ROUGHNESS")) {
+                edit.skin.roughness = parse("VULKAN_HUMAN_ANATOMY_ROUGHNESS",
+                                            edit.skin.roughness);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_PORE")) {
+                edit.skin.poreSize = parse("VULKAN_HUMAN_ANATOMY_PORE",
+                                           edit.skin.poreSize);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_SSS")) {
+                edit.skin.sssStrength = parse("VULKAN_HUMAN_ANATOMY_SSS",
+                                              edit.skin.sssStrength);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_OILINESS")) {
+                edit.skin.oiliness = parse("VULKAN_HUMAN_ANATOMY_OILINESS",
+                                           edit.skin.oiliness);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_WRINKLE")) {
+                edit.skin.wrinkleDepth = parse("VULKAN_HUMAN_ANATOMY_WRINKLE",
+                                               edit.skin.wrinkleDepth);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_UPPER_LASH")) {
+                edit.face.upperEyelashDensity =
+                    parse("VULKAN_HUMAN_ANATOMY_UPPER_LASH",
+                          edit.face.upperEyelashDensity);
+                faceChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_LOWER_LASH")) {
+                edit.face.lowerEyelashDensity =
+                    parse("VULKAN_HUMAN_ANATOMY_LOWER_LASH",
+                          edit.face.lowerEyelashDensity);
+                faceChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_BLINK_LEFT")) {
+                edit.face.blinkLeft = parse("VULKAN_HUMAN_ANATOMY_BLINK_LEFT",
+                                            edit.face.blinkLeft);
+                faceChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_BLINK_RIGHT")) {
+                edit.face.blinkRight =
+                    parse("VULKAN_HUMAN_ANATOMY_BLINK_RIGHT",
+                          edit.face.blinkRight);
+                faceChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_SQUINT")) {
+                edit.face.squint = parse("VULKAN_HUMAN_ANATOMY_SQUINT",
+                                         edit.face.squint);
+                faceChanged = true;
+            }
+            bool feetChanged = false;
+            if (envValue("VULKAN_HUMAN_ANATOMY_TOE_CURL")) {
+                const float curl = std::clamp(
+                    parse("VULKAN_HUMAN_ANATOMY_TOE_CURL",
+                          edit.leftFoot.toeCurl[0]), -0.15f, 1.15f);
+                edit.leftFoot.toeCurl.fill(curl);
+                edit.rightFoot.toeCurl.fill(curl);
+                feetChanged = true;
+            }
+            uint64_t dirty = 0;
+            if (skinChanged) dirty |= kAllCharacterRegionsMask;
+            if (faceChanged) {
+                for (CharacterRegion r : {
+                         CharacterRegion::Head, CharacterRegion::Face,
+                         CharacterRegion::LeftEye, CharacterRegion::RightEye,
+                         CharacterRegion::LeftEar, CharacterRegion::RightEar,
+                         CharacterRegion::Mouth, CharacterRegion::Nose}) {
+                    dirty |= characterRegionBit(r);
+                }
+            }
+            if (feetChanged) {
+                for (CharacterRegion r : {
+                         CharacterRegion::LeftFoot, CharacterRegion::RightFoot,
+                         CharacterRegion::LeftFootToes,
+                         CharacterRegion::RightFootToes}) {
+                    dirty |= characterRegionBit(r);
+                }
+            }
+            if (dirty != 0) humanCharacterController_.commitAnatomyEdit(dirty);
+            humanCharacterAppliedSkinEnvKey_ = key;
+        }
+        if (const char* value = envValue("VULKAN_HUMAN_ANATOMY_KEY_DIR")) {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (std::sscanf(value, "%f,%f,%f", &x, &y, &z) == 3) {
+                glm::vec3 dir(x, y, z);
+                if (glm::length(dir) > 1.0e-4f) {
+                    anatomyKeyDirOverride_ = glm::normalize(dir);
+                    anatomyKeyDirOverrideActive_ = true;
+                }
+            }
+        }
+    }
     std::string modeKey;
-    if (const char* env = std::getenv("VULKAN_HUMAN_ANATOMY_MODE");
+    if (sweepActive) {
+        modeKey = humanCharacterAppliedModeKey_;
+    } else if (const char* env = std::getenv("VULKAN_HUMAN_ANATOMY_MODE");
         env && *env) {
         CharacterVisualizationMode mode;
         if (characterVisualizationModeFromKey(env, mode))
@@ -4000,7 +4440,8 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
         modeKey =
             HumanAnatomyValidationProject::visualizationModeFromDocument(document);
     }
-    if (!modeKey.empty() && modeKey != humanCharacterAppliedModeKey_) {
+    if (!sweepActive && !modeKey.empty() &&
+        modeKey != humanCharacterAppliedModeKey_) {
         CharacterVisualizationMode mode;
         if (characterVisualizationModeFromKey(modeKey.c_str(), mode)) {
             humanCharacterController_.setVisualizationMode(mode);
@@ -5976,7 +6417,10 @@ void MyApp::startPendingAnimationAutoTest() {
         const uint32_t viewH = static_cast<uint32_t>(
             std::max(16, envInt("VULKAN_ANIMATION_HEIGHT", 720)));
         std::string viewKey = envStr("VULKAN_HUMAN_ANATOMY_VIEW", "");
-        if (!viewKey.empty() &&
+        const std::string sweepKey = envStr("VULKAN_HUMAN_ANATOMY_SWEEP", "");
+        const bool sweepMode = !sweepKey.empty() &&
+                               !humanAnatomySweepFrames().empty();
+        if (!sweepMode && !viewKey.empty() &&
             !CharacterAnatomyValidation::findCamera(viewKey.c_str())) {
             std::cout << "[AnimationStudioTest] unknown anatomy validation view: "
                       << viewKey << std::endl;
@@ -5993,8 +6437,14 @@ void MyApp::startPendingAnimationAutoTest() {
             SettingsDocument::loadActive().documentPath(
                 SettingsDocumentKind::Scene,
                 HumanAnatomyValidationProject::kSceneFileName);
+        std::vector<std::string> sweepViews;
+        if (sweepMode) {
+            for (const ValidationSweepFrame& frame : humanAnatomySweepFrames())
+                sweepViews.emplace_back(frame.viewKey);
+        }
         animationStudio_->project() =
-            HumanAnatomyValidationProject::buildProject(scenePath, viewKey, rs);
+            HumanAnatomyValidationProject::buildProject(
+                scenePath, viewKey, rs, sweepMode ? &sweepViews : nullptr);
         AnimationProject& project = animationStudio_->project();
         if (project.sequences.empty()) {
             std::cout << "[AnimationStudioTest] anatomy validation project build failed\n";
@@ -6014,12 +6464,15 @@ void MyApp::startPendingAnimationAutoTest() {
             std::cout << "[AnimationStudioTest] anatomy validation save failed: "
                       << saveErr << std::endl;
         }
-        const size_t viewCount = viewKey.empty()
-            ? CharacterAnatomyValidation::cameraViews().size()
-            : 1u;
+        const size_t viewCount = sweepMode
+            ? sweepViews.size()
+            : (viewKey.empty()
+                   ? CharacterAnatomyValidation::cameraViews().size()
+                   : 1u);
         std::cout << "[AnimationStudioTest] saved anatomy validation project: "
                   << projectPath << " views=" << viewCount
-                  << " view=\"" << (viewKey.empty() ? "all" : viewKey)
+                  << " view=\"" << (sweepMode ? "sweep"
+                                              : (viewKey.empty() ? "all" : viewKey))
                   << "\" frame=\"" << (std::getenv("VULKAN_ANIMATION_PREVIEW_FRAME")
                                            ? std::getenv("VULKAN_ANIMATION_PREVIEW_FRAME")
                                            : "")

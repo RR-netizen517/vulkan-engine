@@ -814,6 +814,14 @@ void HumanCharacterStudioWidget::renderFaceEditor() {
     slider("Brow Arch", &face.browArch, 0.0f, 1.0f);
     slider("Brow Thickness", &face.browThickness, 0.0f, 1.0f);
     ImGui::Separator();
+    ImGui::TextDisabled("Procedural eyelashes (individual curved SDF fibres)");
+    slider("Upper Eyelash Density", &face.upperEyelashDensity, 0.0f, 1.0f);
+    slider("Lower Eyelash Density", &face.lowerEyelashDensity, 0.0f, 1.0f);
+    slider("Eyelash Length", &face.eyelashLength, 0.0f, 1.0f);
+    slider("Eyelash Thickness", &face.eyelashThickness, 0.0f, 1.0f);
+    slider("Eyelash Curvature", &face.eyelashCurvature, 0.0f, 1.0f);
+    slider("Eyelash Variation", &face.eyelashVariation, 0.0f, 1.0f);
+    ImGui::Separator();
     slider("Nose Bridge Height", &face.noseBridgeHeight, 0.0f, 1.0f);
     slider("Nose Bridge Width", &face.noseBridgeWidth, 0.0f, 1.0f);
     slider("Nose Tip Projection", &face.noseTipProjection, 0.0f, 1.0f);

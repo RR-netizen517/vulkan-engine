@@ -57,9 +57,10 @@ public:
     // Builds the deterministic one-frame-per-view inspection project.
     // `viewKey` is empty for all catalogue views or a catalogue key for one
     // view. Returns an empty project when the key is unknown or invalid.
-    static AnimationProject buildProject(const std::string& scenePath,
-                                         const std::string& viewKey,
-                                         const RenderSettings& renderSettings);
+    static AnimationProject buildProject(
+        const std::string& scenePath, const std::string& viewKey,
+        const RenderSettings& renderSettings,
+        const std::vector<std::string>* viewSequence = nullptr);
 
     // Convenience ImageSequence PNG / keepImageSequence / full-range settings
     // (audio off, Custom quality with -1 overrides, caller Maximum preserved).

@@ -258,9 +258,18 @@ RenderSettings HumanAnatomyValidationProject::defaultRenderSettings(
 
 AnimationProject HumanAnatomyValidationProject::buildProject(
     const std::string& scenePath, const std::string& viewKey,
-    const RenderSettings& renderSettings) {
+    const RenderSettings& renderSettings,
+    const std::vector<std::string>* viewSequence) {
     std::vector<CharacterValidationCamera> selected;
-    if (viewKey.empty()) {
+    if (viewSequence && !viewSequence->empty()) {
+        selected.reserve(viewSequence->size());
+        for (const std::string& key : *viewSequence) {
+            const CharacterValidationCamera* view =
+                CharacterAnatomyValidation::findCamera(key.c_str());
+            if (!view) return AnimationProject{};
+            selected.push_back(*view);
+        }
+    } else if (viewKey.empty()) {
         selected = CharacterAnatomyValidation::cameraViews();
     } else {
         const CharacterValidationCamera* view =
@@ -277,9 +286,10 @@ AnimationProject HumanAnatomyValidationProject::buildProject(
     project.name = "Human Anatomy Validation";
     project.description =
         "Deterministic anatomy inspection stills: one PNG frame per standard "
-        "validation view (front/back/left/right/three-quarter/top/face/hand/"
-        "foot close-ups) from the Human Character Studio multilayer anatomy "
-        "implementation, clean without branding overlay.";
+        "validation view (original front/back/side/three-quarter/top and "
+        "face/hand/foot close-ups plus facial, eyelid, eyelash, blink, nail, "
+        "skin-pore and muscle close-ups) from the Human Character Studio "
+        "multilayer anatomy implementation, clean without branding overlay.";
     project.sceneRecipe.sceneType = "referenced";
     project.sceneRecipe.sceneName = kSceneTitle;
     project.sceneRecipe.requiredFeatures = {

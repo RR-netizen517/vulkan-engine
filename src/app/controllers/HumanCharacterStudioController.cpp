@@ -1,6 +1,7 @@
 #include "src/app/controllers/HumanCharacterStudioController.hpp"
 
 #include "src/geometry/character/CharacterSdfModel.hpp"
+#include "src/geometry/character/CharacterSkinGpuSidecar.hpp"
 #include "src/geometry/character/CharacterSdfPackedField.hpp"
 #include "src/geometry/character/CharacterSdfQueryStats.hpp"
 #include "src/geometry/character/CharacterSurfaceGroup.hpp"
@@ -1131,6 +1132,137 @@ void HumanCharacterStudioController::rebuildBodies() {
     model.build(visible, profile.morphology.effectiveSurfaceBlendScale());
     CharacterSdfPackedField field;
     model.packGpuWords(characterWords_, field);
+
+    // Compact skin/material sidecar appended after the combined-field words:
+    // effective per-region skin parameters, deformation wrinkle drivers
+    // derived from the CPU wrinkleField() model and posed nail digit frames.
+    std::array<float, kCharacterRegionCount> wrinkleDrivers{};
+    const SkeletonPose effectivePose = CharacterAnatomyBuilder::effectivePose(
+        character_.skeleton(), profile, character_.pose(), sceneTimeSeconds_);
+    const auto quatAngle = [](const glm::quat& q) {
+        return 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
+    };
+    const auto boneBend = [&](CharacterBoneId bone) {
+        return quatAngle(effectivePose.localRotations[
+            static_cast<size_t>(bone)]);
+    };
+    const FacialParameters& faceForSkin = profile.face;
+    const float facialExpression = clamp01(
+        faceForSkin.expressionIntensity() +
+        0.5f * (faceForSkin.blinkLeft + faceForSkin.blinkRight));
+    const float postureStrain = clamp01(
+        (std::abs(profile.posture.forwardHeadDeg) +
+         std::abs(profile.posture.roundedShouldersDeg) +
+         std::abs(profile.posture.thoracicKyphosisDeg) +
+         std::abs(profile.posture.lumbarLordosisDeg) +
+         std::abs(profile.posture.pelvicTiltDeg) +
+         std::abs(profile.posture.kneeValgusDeg) +
+         std::abs(profile.posture.footRotationDeg)) / 120.0f);
+    for (size_t ri = 0; ri < kCharacterRegionCount; ++ri) {
+        const CharacterRegion region = static_cast<CharacterRegion>(ri);
+        float bend = 0.0f;
+        float expression = facialExpression;
+        if (region == CharacterRegion::LeftEye ||
+            region == CharacterRegion::RightEye) {
+            const bool leftEye = region == CharacterRegion::LeftEye;
+            expression = clamp01(
+                (leftEye ? faceForSkin.blinkLeft : faceForSkin.blinkRight) +
+                faceForSkin.squint + faceForSkin.orbicularisOculi);
+            bend = 0.35f * expression;
+        } else if (region == CharacterRegion::Mouth) {
+            expression = clamp01(faceForSkin.effectiveMouthOpen() +
+                                 faceForSkin.orbicularisOris +
+                                 faceForSkin.expressionIntensity());
+            bend = std::max(bend, faceForSkin.effectiveMouthOpen() * 0.9f);
+        } else if (characterRegionIsFacial(region) ||
+                   region == CharacterRegion::Head) {
+            bend = 0.35f * facialExpression;
+        } else if (region == CharacterRegion::Neck) {
+            bend = boneBend(CharacterBoneId::Neck) +
+                   boneBend(CharacterBoneId::Head);
+        } else if (region == CharacterRegion::Thorax) {
+            bend = boneBend(CharacterBoneId::Chest) +
+                   boneBend(CharacterBoneId::Thoracic1) +
+                   boneBend(CharacterBoneId::Thoracic2) +
+                   boneBend(CharacterBoneId::Thoracic3);
+        } else if (region == CharacterRegion::Abdomen) {
+            bend = boneBend(CharacterBoneId::Spine) +
+                   boneBend(CharacterBoneId::Lumbar1) +
+                   boneBend(CharacterBoneId::Lumbar2) +
+                   boneBend(CharacterBoneId::Lumbar3);
+        } else if (region == CharacterRegion::Pelvis) {
+            bend = boneBend(CharacterBoneId::Pelvis);
+        } else if (region == CharacterRegion::LeftUpperArm ||
+                   region == CharacterRegion::RightUpperArm) {
+            bend = boneBend(region == CharacterRegion::LeftUpperArm
+                                ? CharacterBoneId::LeftShoulder
+                                : CharacterBoneId::RightShoulder);
+        } else if (region == CharacterRegion::LeftForearm ||
+                   region == CharacterRegion::RightForearm) {
+            bend = boneBend(region == CharacterRegion::LeftForearm
+                                ? CharacterBoneId::LeftElbow
+                                : CharacterBoneId::RightElbow) +
+                   boneBend(region == CharacterRegion::LeftForearm
+                                ? CharacterBoneId::LeftWrist
+                                : CharacterBoneId::RightWrist);
+        } else if (region == CharacterRegion::LeftThigh ||
+                   region == CharacterRegion::RightThigh) {
+            bend = boneBend(region == CharacterRegion::LeftThigh
+                                ? CharacterBoneId::LeftHip
+                                : CharacterBoneId::RightHip);
+        } else if (region == CharacterRegion::LeftLowerLeg ||
+                   region == CharacterRegion::RightLowerLeg) {
+            bend = boneBend(region == CharacterRegion::LeftLowerLeg
+                                ? CharacterBoneId::LeftKnee
+                                : CharacterBoneId::RightKnee) +
+                   boneBend(region == CharacterRegion::LeftLowerLeg
+                                ? CharacterBoneId::LeftAnkle
+                                : CharacterBoneId::RightAnkle);
+        } else if (characterRegionIsHandDigit(region)) {
+            const bool left = characterRegionIsLeft(region);
+            const HandParameters& hand = left ? profile.leftHand : profile.rightHand;
+            if (region == CharacterRegion::LeftThumb ||
+                region == CharacterRegion::RightThumb) {
+                bend = hand.fingers[0].proximalCurl +
+                       hand.fingers[0].distalCurl;
+            } else {
+                const uint32_t idx = static_cast<uint32_t>(region) -
+                    static_cast<uint32_t>(left ? CharacterRegion::LeftIndexFinger
+                                               : CharacterRegion::RightIndexFinger);
+                const int digit = std::clamp(static_cast<int>(idx) + 1, 0, 4);
+                const FingerParameters& fp =
+                    hand.fingers[static_cast<size_t>(digit)];
+                bend = fp.proximalCurl + fp.middleCurl + fp.distalCurl;
+            }
+            expression *= 0.5f;
+        } else if (characterRegionIsFootToes(region) ||
+                   region == CharacterRegion::LeftFoot ||
+                   region == CharacterRegion::RightFoot) {
+            const bool left = region == CharacterRegion::LeftFootToes ||
+                              region == CharacterRegion::LeftFoot;
+            const FootParameters& foot = left ? profile.leftFoot : profile.rightFoot;
+            bend = std::abs(foot.toeCurl[0]) +
+                   boneBend(left ? CharacterBoneId::LeftAnkle
+                                 : CharacterBoneId::RightAnkle);
+        } else if (region == CharacterRegion::LeftHand ||
+                   region == CharacterRegion::RightHand) {
+            const HandParameters& hand =
+                region == CharacterRegion::LeftHand ? profile.leftHand
+                                                    : profile.rightHand;
+            bend = hand.maximumCurl() +
+                   boneBend(region == CharacterRegion::LeftHand
+                                ? CharacterBoneId::LeftWrist
+                                : CharacterBoneId::RightWrist);
+        }
+        wrinkleDrivers[ri] = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+            profile.skin, region, clamp01(bend / 1.5f),
+            clamp01(expression), profile.fat.regionThickness(region),
+            postureStrain);
+    }
+    const std::array<CharacterNailFrame, 20> nailFrames =
+        CharacterAnatomyBuilder::extractNailFrames(primitives);
+    const uint32_t skinWordOffset = CharacterSkinGpuSidecar::append(
+        characterWords_, profile.skin, wrinkleDrivers, nailFrames);
     uint32_t surfaceGroupCount = model.surfaceGroupCount();
     uint32_t domainCount = model.domainCount();
     uint32_t primitiveNodeCount = model.primitiveNodeCount();
@@ -1157,7 +1289,7 @@ void HumanCharacterStudioController::rebuildBodies() {
         body.cutMax = glm::vec4(
             static_cast<float>(field.groupNodeOffset),
             static_cast<float>(field.groupRoot),
-            field.maxBlend,
+            static_cast<float>(skinWordOffset),
             static_cast<float>(field.groupNodeCount));
         body.wall0 = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
         body.wall1 = glm::vec4(0.25f, 0.01f, 0.005f, 0.0f);
