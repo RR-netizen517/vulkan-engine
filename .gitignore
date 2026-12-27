@@ -115,3 +115,6 @@ __pycache__/
 
 # GDAL sidecar statistics
 *.aux.xml
+
+# Local render/export artifacts (large media deliverables are not tracked)
+/output/
