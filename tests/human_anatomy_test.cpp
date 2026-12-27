@@ -7,10 +7,12 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,7 @@
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/CharacterDefinition.hpp"
+#include "src/core/character/CharacterNailFrame.hpp"
 #include "src/core/character/CharacterRegion.hpp"
 #include "src/core/character/CharacterSkeleton.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
@@ -48,6 +51,7 @@
 #include "src/geometry/character/CharacterSdfModel.hpp"
 #include "src/geometry/character/CharacterSdfPackedField.hpp"
 #include "src/geometry/character/CharacterSdfQueryStats.hpp"
+#include "src/geometry/character/CharacterSkinGpuSidecar.hpp"
 #include "src/geometry/character/CharacterSurfaceGroup.hpp"
 #include "src/geometry/character/CharacterMaterialStyle.hpp"
 #include "src/world/characters/CharacterGait.hpp"
@@ -3117,6 +3121,820 @@ static void testAnthropometricQualityUpgrade() {
     }
 }
 
+static std::pair<float, float> lashRootStats(
+    const std::vector<const CharacterPrimitive*>& lashes,
+    const std::function<glm::vec3(const CharacterPrimitive&,
+                                  const CharacterSweepSample&)>& worldPoint);
+
+static void testFacialSkinNailsAndMuscleUpgrade() {
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile base = CharacterAnatomyProfile::defaultHuman();
+    const auto buildEye = [&](const std::function<void(CharacterAnatomyProfile&)>& edit,
+                              CharacterRegion region = CharacterRegion::LeftEye) {
+        CharacterAnatomyProfile p = base;
+        edit(p);
+        return CharacterAnatomyBuilder::buildRegion(skeleton, p, region);
+    };
+    const auto eyeOpen = buildEye([](CharacterAnatomyProfile&) {});
+    const auto eyeClosed = buildEye(
+        [](CharacterAnatomyProfile& p) { p.face.blinkLeft = 1.0f; });
+    const auto eyePartial = buildEye(
+        [](CharacterAnatomyProfile& p) { p.face.blinkLeft = 0.5f; });
+    const auto eyeSquint = buildEye(
+        [](CharacterAnatomyProfile& p) { p.face.squint = 1.0f; });
+    const auto eyeWide = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelidOpenLeft = 1.0f;
+        p.face.orbicularisOculi = 0.0f;
+    });
+    const auto eyeRightIndependent = buildEye(
+        [](CharacterAnatomyProfile& p) { p.face.blinkLeft = 1.0f; },
+        CharacterRegion::RightEye);
+    const auto eyeRightOpen = buildEye(
+        [](CharacterAnatomyProfile&) {}, CharacterRegion::RightEye);
+
+    glm::vec3 eyeCenter(0.0f);
+    float eyeR = 0.0f;
+    for (const CharacterPrimitive& p : eyeOpen) {
+        if (p.style == CharacterMaterialStyle::EyeSclera) {
+            eyeCenter = p.center;
+            eyeR = p.radii.x;
+        }
+    }
+    check(eyeR > 0.010f && eyeR < 0.014f,
+          "eye globe available for eyelid/microanatomy contracts");
+    const auto sweepWorldPoint = [](const CharacterPrimitive& p,
+                                    const CharacterSweepSample& s) {
+        return p.center + glm::normalize(p.rotation) * s.position;
+    };
+    const auto marginRolls = [&](const std::vector<CharacterPrimitive>& list) {
+        std::vector<const CharacterPrimitive*> rolls;
+        for (const CharacterPrimitive& p : list) {
+            if (p.layer == AnatomicalLayer::SkinEpidermis &&
+                p.style == CharacterMaterialStyle::SkinEpidermis &&
+                p.kind == CharacterPrimitiveKind::SweptTube &&
+                p.region == CharacterRegion::LeftEye &&
+                p.sweep.size() == 19) {
+                rolls.push_back(&p);
+            }
+        }
+        return rolls;
+    };
+    const auto rollsOpen = marginRolls(eyeOpen);
+    const auto rollsClosed = marginRolls(eyeClosed);
+    check(rollsOpen.size() == 2 && rollsClosed.size() == 2,
+          "upper and lower curved eyelid margin rolls generated");
+    auto classifyMargin = [&](const std::vector<const CharacterPrimitive*>& rolls,
+                              const CharacterPrimitive*& upper,
+                              const CharacterPrimitive*& lower) {
+        upper = nullptr;
+        lower = nullptr;
+        for (const CharacterPrimitive* p : rolls) {
+            double sy = 0.0;
+            for (const CharacterSweepSample& s : p->sweep)
+                sy += sweepWorldPoint(*p, s).y;
+            sy /= static_cast<double>(p->sweep.size());
+            if (sy > eyeCenter.y) upper = p;
+            else lower = p;
+        }
+    };
+    const CharacterPrimitive *openUpper = nullptr, *openLower = nullptr;
+    const CharacterPrimitive *closedUpper = nullptr, *closedLower = nullptr;
+    classifyMargin(rollsOpen, openUpper, openLower);
+    classifyMargin(rollsClosed, closedUpper, closedLower);
+    check(openUpper && openLower && closedUpper && closedLower,
+          "margin rolls split into upper and lower lids");
+    if (openUpper && openLower && closedUpper && closedLower) {
+        bool globeContact = true;
+        bool continuous = true;
+        bool upperThicker = true;
+        float maxUpperWidth = 0.0f, maxLowerWidth = 0.0f;
+        for (const CharacterPrimitive* p : {openUpper, openLower}) {
+            glm::vec3 previous(0.0f);
+            bool havePrevious = false;
+            for (const CharacterSweepSample& s : p->sweep) {
+                const glm::vec3 q = sweepWorldPoint(*p, s);
+                const float d = glm::length(q - eyeCenter);
+                if (d < eyeR * 0.90f || d > eyeR * 1.55f) globeContact = false;
+                if (havePrevious && glm::length(q - previous) > 0.0040f)
+                    continuous = false;
+                previous = q;
+                havePrevious = true;
+            }
+            float maxW = 0.0f;
+            for (const CharacterSweepSample& s : p->sweep)
+                maxW = std::max(maxW, s.radii.x);
+            if (p == openUpper) maxUpperWidth = maxW;
+            else maxLowerWidth = maxW;
+        }
+        upperThicker = maxUpperWidth > maxLowerWidth * 1.10f;
+        check(globeContact,
+              "eyelid margins remain in continuous contact with the globe");
+        check(continuous, "eyelid margin curves are spatially continuous");
+        check(upperThicker,
+              "upper margin has a distinct thicker profile than lower");
+        auto centerSeparation = [&](const CharacterPrimitive* u,
+                                    const CharacterPrimitive* l) {
+            const glm::vec3 qu = sweepWorldPoint(
+                *u, u->sweep[u->sweep.size() / 2]);
+            const glm::vec3 ql = sweepWorldPoint(
+                *l, l->sweep[l->sweep.size() / 2]);
+            return qu.y - ql.y;
+        };
+        const float openSep = centerSeparation(openUpper, openLower);
+        const float closedSep = centerSeparation(closedUpper, closedLower);
+        check(openSep > 0.010f, "open eyelids leave a clear sclera aperture");
+        check(closedSep < 0.0015f,
+              "closed eyelids converge naturally over the globe");
+        const auto rollsPartial = marginRolls(eyePartial);
+        const CharacterPrimitive *partialUpper = nullptr, *partialLower = nullptr;
+        classifyMargin(rollsPartial, partialUpper, partialLower);
+        const float partialSep = partialUpper && partialLower
+            ? centerSeparation(partialUpper, partialLower) : openSep;
+        check(partialSep < openSep - 0.001f &&
+                  partialSep > closedSep + 0.001f,
+              "partial blink produces intermediate lid convergence");
+        const auto rollsSquint = marginRolls(eyeSquint);
+        const CharacterPrimitive *squintUpper = nullptr, *squintLower = nullptr;
+        classifyMargin(rollsSquint, squintUpper, squintLower);
+        const float squintSep = squintUpper && squintLower
+            ? centerSeparation(squintUpper, squintLower) : openSep;
+        check(squintSep < openSep, "squint narrows the palpebral aperture");
+        (void)eyeWide;
+        check(primitivesEqual(eyeRightIndependent, eyeRightOpen),
+              "left blink leaves the right eye geometry unchanged");
+        check(!primitivesEqual(eyeOpen, eyeClosed) &&
+                  !primitivesEqual(eyeOpen, eyeSquint),
+              "blink and squint deform eyelid geometry");
+        int eyeSkinSweeps = 0;
+        int eyeMucosaSweeps = 0;
+        for (const CharacterPrimitive& p : eyeOpen) {
+            if (p.kind == CharacterPrimitiveKind::SweptTube &&
+                p.layer == AnatomicalLayer::SkinEpidermis &&
+                p.region == CharacterRegion::LeftEye) {
+                if (p.style == CharacterMaterialStyle::SkinEpidermis)
+                    ++eyeSkinSweeps;
+                if (p.style == CharacterMaterialStyle::Mucosa)
+                    ++eyeMucosaSweeps;
+            }
+        }
+        check(eyeSkinSweeps >= 5,
+              "eyelid crease/fold/transition sweeps follow the lids");
+        check(eyeMucosaSweeps >= 2,
+              "upper and lower tearline/waterline mucosa geometry present");
+    }
+
+    // Procedural eyelash generation, deterministic controls and blink rig.
+    const auto lashList = [&](const std::vector<CharacterPrimitive>& list) {
+        std::vector<const CharacterPrimitive*> out;
+        for (const CharacterPrimitive& p : list) {
+            if (p.layer == AnatomicalLayer::HairClothing &&
+                p.style == CharacterMaterialStyle::Eyelash &&
+                p.region == CharacterRegion::LeftEye)
+                out.push_back(&p);
+        }
+        return out;
+    };
+    const auto lashesOpen = lashList(eyeOpen);
+    const auto lashesClosed = lashList(eyeClosed);
+    const int expectedUpper = static_cast<int>(
+        std::lround(base.face.upperEyelashDensity * 46.0f));
+    const int expectedLower = static_cast<int>(
+        std::lround(base.face.lowerEyelashDensity * 24.0f));
+    check(static_cast<int>(lashesOpen.size()) == expectedUpper + expectedLower &&
+              lashesOpen.size() >= 20,
+          "procedural eyelash count follows upper/lower density controls");
+    check(lashesClosed.size() == lashesOpen.size(),
+          "eyelash count stays stable through blink");
+    int upperLashes = 0, lowerLashes = 0;
+    bool lashShapeOk = true;
+    bool lashClearanceOk = true;
+    bool lashRootsAttached = true;
+    bool lashTaperOk = true;
+    float upperLengthSum = 0.0f, lowerLengthSum = 0.0f;
+    float minLashLength = 1.0e9f, maxLashLength = 0.0f;
+    float minOpenRootY = 0.0f, maxOpenRootY = 0.0f;
+    bool haveRootY = false;
+    for (const CharacterPrimitive* p : lashesOpen) {
+        if (p->kind != CharacterPrimitiveKind::SweptTube ||
+            p->sweep.size() != 3) {
+            lashShapeOk = false;
+            continue;
+        }
+        const glm::vec3 root = sweepWorldPoint(*p, p->sweep[0]);
+        const glm::vec3 mid = sweepWorldPoint(*p, p->sweep[1]);
+        const glm::vec3 tip = sweepWorldPoint(*p, p->sweep[2]);
+        const float length = glm::length(tip - root);
+        const bool upper = tip.y > root.y;
+        if (upper) {
+            ++upperLashes;
+            upperLengthSum += length;
+        } else {
+            ++lowerLashes;
+            lowerLengthSum += length;
+        }
+        minLashLength = std::min(minLashLength, length);
+        maxLashLength = std::max(maxLashLength, length);
+        if (p->sweep[0].radii.x <= p->sweep[1].radii.x ||
+            p->sweep[1].radii.x <= p->sweep[2].radii.x)
+            lashTaperOk = false;
+        if (lashesOpen.size() > 3 &&
+            p->sweep[2].radii.x / p->sweep[0].radii.x > 0.35f)
+            lashTaperOk = false;
+        for (const CharacterSweepSample& s : p->sweep) {
+            const float clear =
+                glm::length(sweepWorldPoint(*p, s) - eyeCenter) - eyeR;
+            if (clear < -0.00015f) lashClearanceOk = false;
+        }
+        const float rootDist = glm::length(root - eyeCenter);
+        if (rootDist < eyeR * 0.94f || rootDist > eyeR * 1.45f ||
+            root.z < eyeCenter.z - eyeR * 0.10f ||
+            std::abs(root.x - eyeCenter.x) > eyeR * 1.10f)
+            lashRootsAttached = false;
+        if (!haveRootY) {
+            minOpenRootY = maxOpenRootY = root.y;
+            haveRootY = true;
+        } else {
+            minOpenRootY = std::min(minOpenRootY, root.y);
+            maxOpenRootY = std::max(maxOpenRootY, root.y);
+        }
+        if (glm::length(mid - root) < 0.0003f ||
+            glm::length(tip - mid) < 0.0003f)
+            lashShapeOk = false;
+    }
+    check(upperLashes == expectedUpper && lowerLashes == expectedLower,
+          "lashes split into distinct upper and lower sets");
+    check(lashShapeOk,
+          "each eyelash is a curved three-sample swept fibre");
+    check(lashTaperOk, "eyelash fibres taper from root to tip");
+    check(lashRootsAttached,
+          "eyelash roots sit on the eyelid margin surface");
+    check(lashClearanceOk,
+          "eyelash trajectories clear the globe without penetration");
+    if (upperLashes > 0 && lowerLashes > 0) {
+        check(upperLengthSum / static_cast<float>(upperLashes) >
+                  (lowerLengthSum / static_cast<float>(lowerLashes)) * 1.35f,
+              "upper eyelashes are longer and more prominent than lower");
+    }
+    check(maxLashLength > minLashLength * 1.4f,
+          "eyelashes have controlled individual length variation");
+
+    // Density, length, thickness, curvature and variation controls.
+    const auto eyeNoLash = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.upperEyelashDensity = 0.0f;
+        p.face.lowerEyelashDensity = 0.0f;
+    });
+    const auto eyeMaxLash = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.upperEyelashDensity = 1.0f;
+        p.face.lowerEyelashDensity = 1.0f;
+    });
+    check(lashList(eyeNoLash).empty() &&
+              static_cast<int>(lashList(eyeMaxLash).size()) == 70,
+          "eyelash density controls span zero to full deterministic count");
+    auto averageLashLength = [&](const std::vector<CharacterPrimitive>& list) {
+        float sum = 0.0f;
+        int count = 0;
+        for (const CharacterPrimitive* p : lashList(list)) {
+            if (p->sweep.size() < 3) continue;
+            sum += glm::length(sweepWorldPoint(*p, p->sweep[2]) -
+                               sweepWorldPoint(*p, p->sweep[0]));
+            ++count;
+        }
+        return count > 0 ? sum / static_cast<float>(count) : 0.0f;
+    };
+    const auto eyeShort = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelashLength = 0.1f;
+    });
+    const auto eyeLong = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelashLength = 0.95f;
+    });
+    check(averageLashLength(eyeLong) > averageLashLength(eyeShort) * 1.6f,
+          "eyelash length control changes actual lash geometry");
+    const auto eyeThin = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelashThickness = 0.0f;
+    });
+    const auto eyeThick = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelashThickness = 1.0f;
+    });
+    const auto thinLashes = lashList(eyeThin);
+    const auto thickLashes = lashList(eyeThick);
+    check(thinLashes.size() == thickLashes.size() && !thinLashes.empty() &&
+              thickLashes[0]->sweep[0].radii.x >
+                  thinLashes[0]->sweep[0].radii.x * 1.4f,
+          "eyelash thickness control changes root thickness");
+    const auto eyeCurved = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelashCurvature = 0.05f;
+    });
+    const auto eyeCurled = buildEye([](CharacterAnatomyProfile& p) {
+        p.face.eyelashCurvature = 0.95f;
+    });
+    check(!primitivesEqual(eyeCurved, eyeCurled),
+          "eyelash curvature control changes trajectories");
+    check(!primitivesEqual(eyeOpen, eyeThick),
+          "eyelash geometry updates deterministically from controls");
+
+    // Blink deformation of lashes: roots converge with the lid margins and
+    // remain clear of the globe.
+    const auto lashesOpenStats = lashRootStats(lashesOpen, sweepWorldPoint);
+    const auto lashesClosedStats = lashRootStats(lashesClosed, sweepWorldPoint);
+    check(lashesClosedStats.first < lashesOpenStats.first - 0.002f ||
+              lashesClosedStats.second > lashesOpenStats.second + 0.002f,
+          "eyelash roots follow upper/lower margin blink convergence");
+    bool closedLashClearance = true;
+    for (const CharacterPrimitive* p : lashesClosed) {
+        for (const CharacterSweepSample& s : p->sweep) {
+            if (glm::length(sweepWorldPoint(*p, s) - eyeCenter) <
+                eyeR * 0.96f)
+                closedLashClearance = false;
+        }
+    }
+    check(closedLashClearance,
+          "closed eyelids keep lash fibres clear of the eye globe");
+
+    // Nails: curved plates + beds/folds/cuticles/hyponychium per digit.
+    const auto all = CharacterAnatomyBuilder::buildAll(skeleton, base);
+    int nailPlates = 0, cuticles = 0, dermisNailParts = 0, foldSweeps = 0;
+    bool plateShapeOk = true;
+    bool nailCurvatureOk = true;
+    for (const CharacterPrimitive& p : all) {
+        if (p.layer == AnatomicalLayer::Nails) {
+            check(p.style == CharacterMaterialStyle::Nail,
+                  "nail plate keeps stable Nail material style");
+            ++nailPlates;
+            if (p.kind != CharacterPrimitiveKind::SweptTube ||
+                p.sweep.size() < 5u || p.profilePower <= 2.0f) {
+                plateShapeOk = false;
+            } else {
+                float minLen = 1.0e9f, maxLen = 0.0f;
+                float minWidth = 1.0e9f, maxWidth = 0.0f;
+                for (const CharacterSweepSample& s : p.sweep) {
+                    minLen = std::min(minLen, s.radii.y);
+                    maxLen = std::max(maxLen, s.radii.y);
+                    minWidth = std::min(minWidth, s.radii.x);
+                    maxWidth = std::max(maxWidth, s.radii.x);
+                }
+                // Convex transverse profile is wide in the middle, thinner at
+                // the free edge; rounded lateral edges taper toward the end.
+                if (!(maxWidth > minWidth * 1.08f) ||
+                    !(maxLen > minLen * 1.25f))
+                    nailCurvatureOk = false;
+            }
+        }
+        if (p.layer == AnatomicalLayer::SkinEpidermis &&
+            p.style == CharacterMaterialStyle::Nail)
+            ++cuticles;
+        if (p.layer == AnatomicalLayer::SkinDermis &&
+            p.kind == CharacterPrimitiveKind::SweptTube &&
+            (characterRegionIsHandDigit(p.region) ||
+             characterRegionIsFootToes(p.region)))
+            ++dermisNailParts;
+        if (p.layer == AnatomicalLayer::SkinEpidermis &&
+            p.style == CharacterMaterialStyle::SkinEpidermis &&
+            p.kind == CharacterPrimitiveKind::SweptTube &&
+            p.sweep.size() == 7u &&
+            (characterRegionIsHandDigit(p.region) ||
+             characterRegionIsFootToes(p.region)))
+            ++foldSweeps;
+    }
+    check(nailPlates == 20, "ten fingernails and ten toenails built separately");
+    check(plateShapeOk && nailCurvatureOk,
+          "nail plates are curved tapered swept SDF structures");
+    check(cuticles == 20 && dermisNailParts >= 40 && foldSweeps >= 20,
+          "nail beds, folds, cuticles and hyponychiumence exist per digit");
+
+    const auto frames = CharacterAnatomyBuilder::extractNailFrames(all);
+    bool framesValid = true;
+    bool framesOrthonormal = true;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const CharacterNailFrame& f = frames[i];
+        if (!std::isfinite(f.halfLength) || f.halfLength <= 0.001f ||
+            !std::isfinite(f.halfWidth) || f.halfWidth <= 0.0005f ||
+            !std::isfinite(f.halfThickness) || f.halfThickness <= 0.0001f)
+            framesValid = false;
+        if (std::abs(glm::dot(f.along, f.along) - 1.0f) > 1.0e-3f ||
+            std::abs(glm::dot(f.dorsal, f.dorsal) - 1.0f) > 1.0e-3f ||
+            std::abs(glm::dot(f.along, f.dorsal)) > 1.0e-3f)
+            framesOrthonormal = false;
+        if (f.toe != (i >= 5u && i < 10u) && f.toe != (i >= 15u))
+            framesValid = false;
+    }
+    check(framesValid && framesOrthonormal,
+          "all 20 nail digit frames are valid and orthonormal");
+    check(frames[5].halfWidth > frames[6].halfWidth * 1.4f &&
+              frames[5].halfThickness > frames[6].halfThickness * 1.2f &&
+              frames[0].halfWidth > frames[4].halfWidth * 1.15f,
+          "thumb and big-toenail dimensions differ naturally from other digits");
+
+    const auto nailCurl = [&](const std::function<void(CharacterAnatomyProfile&)>& edit) {
+        CharacterAnatomyProfile p = base;
+        edit(p);
+        return CharacterAnatomyBuilder::buildAll(skeleton, p);
+    };
+    const auto fist = nailCurl([](CharacterAnatomyProfile& p) {
+        p.leftHand.setGesture(HandGesture::Fist);
+    });
+    const auto toeCurl = nailCurl([](CharacterAnatomyProfile& p) {
+        p.leftFoot.toeCurl.fill(0.7f);
+    });
+    const auto fistFrames = CharacterAnatomyBuilder::extractNailFrames(fist);
+    const auto toeCurlFrames = CharacterAnatomyBuilder::extractNailFrames(toeCurl);
+    int fistPlateCount = 0, toeCurlPlateCount = 0;
+    for (const CharacterPrimitive& p : fist)
+        if (p.layer == AnatomicalLayer::Nails) ++fistPlateCount;
+    for (const CharacterPrimitive& p : toeCurl)
+        if (p.layer == AnatomicalLayer::Nails) ++toeCurlPlateCount;
+    check(fistPlateCount == 20 && toeCurlPlateCount == 20 &&
+              glm::length(fistFrames[1].center - frames[1].center) > 0.004f &&
+              glm::length(toeCurlFrames[5].center - frames[5].center) > 0.001f,
+          "nails remain attached and frames articulate with finger/toe curl");
+
+    // Nail plate material style key compatibility.
+    check(static_cast<uint32_t>(CharacterMaterialStyle::Nail) == 14 &&
+              std::string(characterMaterialStyleKey(
+                  CharacterMaterialStyle::Nail)) == "style.nail" &&
+              static_cast<uint32_t>(CharacterMaterialStyle::Eyelash) == 25 &&
+              std::string(characterMaterialStyleKey(
+                  CharacterMaterialStyle::Eyelash)) == "style.eyelash",
+          "Nail style id unchanged; Eyelash style appended");
+
+    // Skin GPU sidecar layout, CPU parity and parameter data path.
+    SkinParameters skin = base.skin;
+    std::array<float, kCharacterRegionCount> drivers{};
+    for (size_t i = 0; i < kCharacterRegionCount; ++i) {
+        const CharacterRegion r = static_cast<CharacterRegion>(i);
+        drivers[i] = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+            skin, r, (r == CharacterRegion::LeftForearm) ? 1.2f : 0.0f,
+            (characterRegionIsFacial(r) || r == CharacterRegion::Head)
+                ? 0.8f : 0.0f,
+            (r == CharacterRegion::Abdomen) ? 0.03f : 0.0f, 0.25f);
+    }
+    std::vector<glm::vec4> words(17u, glm::vec4(0.125f));
+    const uint32_t sidecarOffset = CharacterSkinGpuSidecar::append(
+        words, skin, drivers, frames);
+    check(sidecarOffset == 17u &&
+              words.size() == 17u + CharacterSkinGpuSidecar::kTotalWords &&
+              CharacterSkinGpuSidecar::kTotalWords == 140u &&
+              words[0u] == glm::vec4(0.125f),
+          "skin sidecar appends compact 140-word block without touching field words");
+    check(words[sidecarOffset].x == 1.0f &&
+              words[sidecarOffset].y ==
+                  static_cast<float>(kCharacterRegionCount) &&
+              words[sidecarOffset].z == 20.0f,
+          "skin sidecar header carries version/region/nail counts");
+    bool parity = true;
+    for (CharacterRegion r : {CharacterRegion::Face, CharacterRegion::Nose,
+                              CharacterRegion::LeftEye,
+                              CharacterRegion::LeftHand,
+                              CharacterRegion::LeftFootToes,
+                              CharacterRegion::Thorax}) {
+        float rough = 0.0f, pore = 0.0f, wrinkle = 0.0f, sss = 0.0f;
+        float oil = 0.0f, melanin = 0.0f, thickness = 0.0f, driver = 0.0f;
+        if (!CharacterSkinGpuSidecar::decodeRegion(
+                words, sidecarOffset, r, rough, pore, wrinkle, sss, oil,
+                melanin, thickness, driver) ||
+            !closef(rough, skin.regionRoughness(r), 1.0e-5f) ||
+            !closef(pore, skin.regionPore(r), 1.0e-5f) ||
+            !closef(wrinkle, skin.regionWrinkle(r), 1.0e-5f) ||
+            !closef(sss, skin.regionSss(r), 1.0e-5f) ||
+            !closef(oil, skin.regionOiliness(r), 1.0e-5f) ||
+            !closef(melanin, skin.regionMelanin(r), 1.0e-5f) ||
+            !closef(thickness, skin.totalThicknessMm(r), 1.0e-4f) ||
+            !closef(driver, drivers[static_cast<size_t>(r)], 1.0e-5f))
+            parity = false;
+    }
+    check(parity,
+          "skin sidecar CPU/GPU layout round-trips effective region parameters");
+    check(skin.regionPore(CharacterRegion::Nose) >
+              skin.regionPore(CharacterRegion::LeftForearm) &&
+              skin.regionRoughness(CharacterRegion::LeftFootToes) >
+                  skin.regionRoughness(CharacterRegion::Face) &&
+              skin.regionSss(CharacterRegion::Mouth) >
+                  skin.regionSss(CharacterRegion::LeftFoot),
+          "regional skin modifiers produce distinct sidecar parameter sets");
+    const float faceNoExpr = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+        skin, CharacterRegion::Face, 0.0f, 0.0f, 0.0f, 0.0f);
+    const float faceExpr = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+        skin, CharacterRegion::Face, 0.0f, 0.9f, 0.0f, 0.0f);
+    const float foreBend = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+        skin, CharacterRegion::LeftForearm, 1.4f, 0.0f, 0.0f, 0.0f);
+    const float abdFat = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+        skin, CharacterRegion::Abdomen, 0.0f, 0.0f, 0.035f, 0.0f);
+    const float thoraxPosture = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+        skin, CharacterRegion::Thorax, 0.0f, 0.0f, 0.0f, 0.8f);
+    check(faceNoExpr == 0.0f && faceExpr > 0.05f && foreBend > 0.05f &&
+              abdFat > 0.05f && thoraxPosture > 0.05f,
+          "wrinkle drivers respond to expression, bend, fat and posture");
+    check(std::abs(skin.wrinkleField(CharacterRegion::Face,
+                                     {0.02f, 1.72f, 0.09f}, 0.8f, 0.0f,
+                                     0.0f, 0.0f) -
+                   skin.wrinkleField(CharacterRegion::LeftForearm,
+                                     {0.02f, 1.72f, 0.09f}, 0.8f, 0.0f,
+                                     0.0f, 0.0f)) > 1.0e-4f,
+          "wrinkle field is region-oriented rather than one global pattern");
+    SkinParameters changedSkin = skin;
+    changedSkin.melanin = 0.85f;
+    changedSkin.roughness = 0.9f;
+    changedSkin.sssStrength = 0.8f;
+    changedSkin.oiliness = 0.1f;
+    changedSkin.poreSize = 0.9f;
+    std::vector<glm::vec4> changedWords(17u, glm::vec4(0.125f));
+    CharacterSkinGpuSidecar::append(changedWords, changedSkin, drivers, frames);
+    float rough2 = 0.0f, pore2 = 0.0f, wrinkle2 = 0.0f, sss2 = 0.0f;
+    float oil2 = 0.0f, melanin2 = 0.0f, thickness2 = 0.0f, driver2 = 0.0f;
+    CharacterSkinGpuSidecar::decodeRegion(
+        changedWords, sidecarOffset, CharacterRegion::Face, rough2, pore2,
+        wrinkle2, sss2, oil2, melanin2, thickness2, driver2);
+    check(rough2 > skin.regionRoughness(CharacterRegion::Face) * 1.5f &&
+              melanin2 > skin.regionMelanin(CharacterRegion::Face) * 1.5f &&
+              sss2 > skin.regionSss(CharacterRegion::Face) * 1.4f &&
+              oil2 < skin.regionOiliness(CharacterRegion::Face) * 0.5f &&
+              pore2 > skin.regionPore(CharacterRegion::Face) * 1.4f,
+          "skin sidecar reflects edited melanin/roughness/SSS/oiliness/pore");
+    bool nailFrameParity = true;
+    for (uint32_t i = 0; i < 20u; ++i) {
+        CharacterNailFrame decoded;
+        if (!CharacterSkinGpuSidecar::decodeNailFrame(
+                words, sidecarOffset, i, decoded) ||
+            glm::length(decoded.center - frames[i].center) > 1.0e-5f ||
+            glm::length(decoded.along - frames[i].along) > 1.0e-5f ||
+            glm::length(decoded.dorsal - frames[i].dorsal) > 1.0e-5f ||
+            !closef(decoded.halfLength, frames[i].halfLength, 1.0e-5f) ||
+            !closef(decoded.halfWidth, frames[i].halfWidth, 1.0e-5f))
+            nailFrameParity = false;
+    }
+    check(nailFrameParity,
+          "20 posed nail frames pack/decode with CPU say parity");
+
+    // Shader source contract for the GPU sidecar and multiscale skin model.
+    {
+        std::ifstream shader(
+            "shaders/includes/octree/RaymarchDynamicShade.glsl");
+        std::stringstream buffer;
+        buffer << shader.rdbuf();
+        const std::string code = buffer.str();
+        check(code.find("RM_CHAR_SKIN_HEADER_WORDS = 8") != std::string::npos &&
+                  code.find("RM_CHAR_SKIN_REGION_OFFSET = 8") !=
+                      std::string::npos &&
+                  code.find("RM_CHAR_SKIN_NAIL_OFFSET = 80") !=
+                      std::string::npos &&
+                  code.find("RM_CHAR_SKIN_TOTAL_WORDS = 140") !=
+                      std::string::npos &&
+                  code.find("rmCharSkinRead(") != std::string::npos &&
+                  code.find("rmCharSkinNailFrame(") != std::string::npos &&
+                  code.find("rmCharSkinNoiseGrad(") != std::string::npos &&
+                  code.find("RM_CHAR_STYLE_EYELASH") != std::string::npos &&
+                  code.find("melanin") != std::string::npos &&
+                  code.find("wrinkleDriver") != std::string::npos,
+              "shader consumes skin sidecar, multiscale noise, lashes and nails");
+        check(code.find("sin(local.x * 1350.0") == std::string::npos &&
+                  code.find("sin(local.y * 310.0") == std::string::npos,
+              "old static mucosa/nail sinusoidal stripe shading removed");
+    }
+
+    // Profile serialization: eyelash fields default for older docs and hash.
+    {
+        CharacterAnatomyProfile prof = base;
+        prof.face.upperEyelashDensity = 0.75f;
+        prof.face.lowerEyelashDensity = 0.40f;
+        prof.face.eyelashLength = 0.65f;
+        prof.face.eyelashThickness = 0.50f;
+        prof.face.eyelashCurvature = 0.70f;
+        prof.face.eyelashVariation = 0.30f;
+        prof.skin.poreSize = 0.70f;
+        prof.skin.sssStrength = 0.62f;
+        prof.sanitize();
+        geojson::Value json = prof.toJson();
+        CharacterAnatomyProfile roundtrip;
+        std::string jsonErr;
+        check(roundtrip.fromJson(json, &jsonErr) &&
+                  closef(roundtrip.face.upperEyelashDensity, 0.75f) &&
+                  closef(roundtrip.face.lowerEyelashDensity, 0.40f) &&
+                  closef(roundtrip.face.eyelashLength, 0.65f) &&
+                  closef(roundtrip.face.eyelashThickness, 0.50f) &&
+                  closef(roundtrip.face.eyelashCurvature, 0.70f) &&
+                  closef(roundtrip.face.eyelashVariation, 0.30f) &&
+                  closef(roundtrip.skin.poreSize, 0.70f) &&
+                  closef(roundtrip.skin.sssStrength, 0.62f),
+              "eyelash and skin fields serialize/deserialize: " + jsonErr);
+        check(roundtrip.contentHash() == prof.contentHash() &&
+                  prof.contentHash() != base.contentHash(),
+              "eyelash/skin edits participate in profile content hash");
+        geojson::Value stripped = prof.toJson();
+        if (geojson::Value* faceNode = documentJsonMutableMember(
+                stripped, "face")) {
+            if (faceNode->isObject()) {
+                for (const char* key : {
+                         "upperEyelashDensity", "lowerEyelashDensity",
+                         "eyelashLength", "eyelashThickness",
+                         "eyelashCurvature", "eyelashVariation"}) {
+                    auto& entries = faceNode->object;
+                    entries.erase(std::remove_if(
+                        entries.begin(), entries.end(),
+                        [key](const auto& entry) { return entry.first == key; }),
+                        entries.end());
+                }
+            }
+        }
+        CharacterAnatomyProfile older;
+        check(older.fromJson(stripped, &jsonErr) &&
+                  closef(older.face.upperEyelashDensity, 0.44f) &&
+                  closef(older.face.lowerEyelashDensity, 0.22f) &&
+                  closef(older.face.eyelashLength, 0.55f) &&
+                  older.validate(&jsonErr),
+              "older anatomy documents receive eyelash defaults");
+        FacialParameters badFace = base.face;
+        badFace.upperEyelashDensity = 4.0f;
+        check(!badFace.valid(), "out-of-range eyelash density invalid");
+        badFace.sanitize();
+        check(badFace.valid() && badFace.upperEyelashDensity == 1.0f,
+              "eyelash sanitize clamps to valid controls");
+    }
+
+    // Muscle-specific anatomical trajectories and localized skin influence.
+    {
+        const auto muscles = MuscleCatalogue::createDefaultHuman();
+        check(muscles.size() == 191,
+              "muscle catalogue count remains stable at 191");
+        const char* complexFamilies[] = {
+            "pectoralis_major", "pectoralis_major_clavicular",
+            "pectoralis_major_sternocostal", "deltoid_anterior",
+            "deltoid_lateral", "deltoid_posterior", "triceps_long_head",
+            "triceps_lateral_head", "biceps_long_head", "biceps_short_head",
+            "infraspinatus", "supraspinatus", "latissimus_dorsi",
+            "rhomboids", "erector_spinae", "rectus_abdominis",
+            "obliques_external", "sartorius", "adductor_longus",
+            "rectus_femoris", "vastus_medialis", "biceps_femoris",
+            "gastrocnemius_medialis", "gastrocnemius_lateralis", "soleus",
+            "forearm_flexor_carpi_radialis", "forearm_extensor_digitorum"};
+        bool multiControl = true;
+        bool mirroredPaths = true;
+        bool complexCurved = true;
+        for (const char* baseName : complexFamilies) {
+            const std::string leftId =
+                std::string("muscle.") + baseName + ".left";
+            const std::string rightId =
+                std::string("muscle.") + baseName + ".right";
+            const MuscleDefinition* l =
+                MuscleCatalogue::find(muscles, leftId.c_str());
+            const MuscleDefinition* r =
+                MuscleCatalogue::find(muscles, rightId.c_str());
+            if (!l || !r) {
+                multiControl = false;
+                continue;
+            }
+            if (l->restPath.size() < 6 || r->restPath.size() < 6)
+                multiControl = false;
+            if (l->restPath.size() != r->restPath.size()) {
+                mirroredPaths = false;
+            } else {
+                for (size_t i = 0; i < l->restPath.size(); ++i) {
+                    const glm::vec3 expected(
+                        -l->restPath[i].x, l->restPath[i].y,
+                        l->restPath[i].z);
+                    if (glm::length(expected - r->restPath[i]) > 1.0e-4f)
+                        mirroredPaths = false;
+                }
+            }
+            const glm::vec3 chord = l->restPath.back() -
+                                    l->restPath.front();
+            float maxDeviation = 0.0f;
+            for (const glm::vec3& pt : l->restPath) {
+                const float t = glm::length(chord) > 1.0e-5f
+                    ? glm::clamp(glm::dot(pt - l->restPath.front(), chord) /
+                                     (glm::length(chord) * glm::length(chord)),
+                                 0.0f, 1.0f)
+                    : 0.0f;
+                const glm::vec3 onChord = l->restPath.front() + chord * t;
+                maxDeviation = std::max(maxDeviation,
+                                         glm::length(pt - onChord));
+            }
+            if (maxDeviation < 0.0025f) complexCurved = false;
+            const glm::vec3 originWorld =
+                glm::vec3(skeleton.restWorld()[static_cast<size_t>(
+                              l->originBone)] *
+                          glm::vec4(l->originLocal, 1.0f));
+            const glm::vec3 insertionWorld =
+                glm::vec3(skeleton.restWorld()[static_cast<size_t>(
+                              l->insertionBone)] *
+                          glm::vec4(l->insertionLocal, 1.0f));
+            if (glm::length(l->restPath.front() - originWorld) > 1.0e-4f ||
+                glm::length(l->restPath.back() - insertionWorld) > 1.0e-4f)
+                multiControl = false;
+        }
+        check(multiControl,
+              "complex muscles retain exact attachments with multi-control paths");
+        check(mirroredPaths,
+              "muscle-specific control trajectories mirror left/right");
+        check(complexCurved,
+              "complex muscle trajectories curve off the straight chord");
+        const MuscleDefinition* pect = MuscleCatalogue::find(
+            muscles, "muscle.pectoralis_major.left");
+        const MuscleDefinition* clav = MuscleCatalogue::find(
+            muscles, "muscle.pectoralis_major_clavicular.left");
+        const MuscleDefinition* gastroM = MuscleCatalogue::find(
+            muscles, "muscle.gastrocnemius_medialis.left");
+        const MuscleDefinition* gastroL = MuscleCatalogue::find(
+            muscles, "muscle.gastrocnemius_lateralis.left");
+        const auto pathAtFraction = [](const std::vector<glm::vec3>& path,
+                                       float t) {
+            if (path.empty()) return glm::vec3(0.0f);
+            if (path.size() == 1u) return path.front();
+            float total = 0.0f;
+            for (size_t i = 1u; i < path.size(); ++i)
+                total += glm::length(path[i] - path[i - 1u]);
+            const float target = glm::clamp(t, 0.0f, 1.0f) * total;
+            float acc = 0.0f;
+            for (size_t i = 1u; i < path.size(); ++i) {
+                const float seg = glm::length(path[i] - path[i - 1u]);
+                if (acc + seg >= target && seg > 1.0e-7f)
+                    return glm::mix(path[i - 1u], path[i],
+                                    (target - acc) / seg);
+                acc += seg;
+            }
+            return path.back();
+        };
+        float pectDiff = 0.0f, gastroDiff = 0.0f;
+        if (pect && clav) {
+            for (int i = 1; i < 8; ++i) {
+                const float t = static_cast<float>(i) / 8.0f;
+                pectDiff = std::max(pectDiff,
+                    glm::length(pathAtFraction(pect->restPath, t) -
+                                pathAtFraction(clav->restPath, t)));
+            }
+        }
+        if (gastroM && gastroL) {
+            for (int i = 1; i < 8; ++i) {
+                const float t = static_cast<float>(i) / 8.0f;
+                gastroDiff = std::max(gastroDiff,
+                    glm::length(pathAtFraction(gastroM->restPath, t) -
+                                pathAtFraction(gastroL->restPath, t)));
+            }
+        }
+        check(pectDiff > 0.004f && gastroDiff > 0.004f,
+              "pectoralis and gastrocnemius heads have distinct trajectories");
+
+        MuscleActivationState quiet;
+        MuscleActivationState bicepsActive;
+        bicepsActive.setActivation("muscle.biceps_brachii.left", 1.0f);
+        const auto skinQuiet = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, &quiet, 0.0f, 0.0f);
+        const auto skinActive = CharacterAnatomyBuilder::buildAll(
+            skeleton, base, SkeletonPose{}, &bicepsActive, 0.0f, 0.0f);
+        check(skinQuiet.size() == skinActive.size(),
+              "muscle-to-skin contour modulation adds no skin primitives");
+        float leftSkinShift = 0.0f, rightSkinShift = 0.0f;
+        const auto countSkin = [](const std::vector<CharacterPrimitive>& list) {
+            int c = 0;
+            for (const CharacterPrimitive& p : list)
+                if (p.layer == AnatomicalLayer::SkinEpidermis &&
+                    p.style == CharacterMaterialStyle::SkinEpidermis)
+                    ++c;
+            return c;
+        };
+        check(countSkin(skinQuiet) == countSkin(skinActive) &&
+                  countSkin(skinQuiet) > 50,
+              "skin primitive count stays deterministic under activation");
+        const size_t skinPairs = std::min(skinQuiet.size(), skinActive.size());
+        for (size_t i = 0; i < skinPairs; ++i) {
+            const CharacterPrimitive& a = skinQuiet[i];
+            const CharacterPrimitive& b = skinActive[i];
+            if (a.layer != AnatomicalLayer::SkinEpidermis ||
+                a.style != CharacterMaterialStyle::SkinEpidermis ||
+                a.region != b.region)
+                continue;
+            const float shift = glm::length(b.center - a.center);
+            if (a.region == CharacterRegion::LeftUpperArm)
+                leftSkinShift = std::max(leftSkinShift, shift);
+            if (a.region == CharacterRegion::RightUpperArm)
+                rightSkinShift = std::max(rightSkinShift, shift);
+        }
+        check(leftSkinShift > 0.0004f && leftSkinShift < 0.010f &&
+                  rightSkinShift < 1.0e-5f,
+              "left biceps activation locally deforms only its skin contour");
+    }
+}
+
+static std::pair<float, float> lashRootStats(
+    const std::vector<const CharacterPrimitive*>& lashes,
+    const std::function<glm::vec3(const CharacterPrimitive&,
+                                  const CharacterSweepSample&)>& worldPoint) {
+    float upperY = 0.0f, lowerY = 0.0f;
+    int upperCount = 0, lowerCount = 0;
+    for (const CharacterPrimitive* p : lashes) {
+        if (p->sweep.empty()) continue;
+        const glm::vec3 root = worldPoint(*p, p->sweep.front());
+        const glm::vec3 tip = worldPoint(*p, p->sweep.back());
+        if (tip.y > root.y) {
+            upperY += root.y;
+            ++upperCount;
+        } else {
+            lowerY += root.y;
+            ++lowerCount;
+        }
+    }
+    return {upperCount > 0 ? upperY / static_cast<float>(upperCount) : 0.0f,
+            lowerCount > 0 ? lowerY / static_cast<float>(lowerCount) : 0.0f};
+}
+
 int main() {
     testStableIdsAndSkeleton();
     testCatalogues();
@@ -3128,6 +3946,7 @@ int main() {
     testMorphologyAndAnatomicalContinuity();
     testExtendedGait();
     testAnthropometricQualityUpgrade();
+    testFacialSkinNailsAndMuscleUpgrade();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
     return gFailures == 0 ? 0 : 1;

@@ -163,8 +163,8 @@ void testValidationScenes() {
         HumanAnatomyValidationProject::viewsFromDocument(validation);
     const std::vector<CharacterValidationCamera> catalogue =
         CharacterAnatomyValidation::cameraViews();
-    check(views.size() == catalogue.size() && views.size() == 17,
-          "validation scene authors all 17 catalogue camera views");
+    check(views.size() == catalogue.size() && views.size() >= 17,
+          "validation scene authors all catalogue camera views (17 legacy + microanatomy close-ups)");
     for (size_t i = 0; i < std::min(views.size(), catalogue.size()); ++i) {
         check(views[i].key == catalogue[i].key &&
                   views[i].focusRegion == catalogue[i].focusRegion &&
@@ -298,11 +298,13 @@ void testValidationProject() {
           "validation project recipe requires character-anatomy");
     AnimationClock clock;
     project.configureClock(clock);
-    check(clock.frameCount() == 17,
-          "all-views validation clock has 17 frames (one per view)");
+    const std::vector<CharacterValidationCamera> allViews =
+        CharacterAnatomyValidation::cameraViews();
+    check(clock.frameCount() == static_cast<int>(allViews.size()),
+          "all-views validation clock has one frame per catalogue view");
     check(nearf(static_cast<float>(project.durationSeconds),
-                17.0f / 30.0f, 1.0e-5f),
-          "all-views validation project duration is 17/30 s");
+                static_cast<float>(allViews.size()) / 30.0f, 1.0e-5f),
+          "all-views validation project duration is N/30 s");
     check(clock.frameDurationSeconds() > 1.0 / 30.0 - 1.0e-6 &&
               clock.frameDurationSeconds() < 1.0 / 30.0 + 1.0e-6,
           "validation project frame rate 30 FPS");
@@ -322,7 +324,20 @@ void testValidationProject() {
           "validation sequence renders PNG image sequence");
     const std::vector<CharacterValidationCamera> views =
         CharacterAnatomyValidation::cameraViews();
-    check(views.size() == 17, "catalogue has 17 validation views");
+    check(views.size() >= 17,
+          "catalogue retains the original 17 views and appends close-ups");
+    const char* legacyKeys[17] = {
+        "front", "back", "left", "right", "three-quarter", "top",
+        "closeup-face", "closeup-hand-left", "closeup-hand-right",
+        "closeup-foot-left", "closeup-foot-right", "closeup-eye",
+        "closeup-mouth", "closeup-finger-left", "closeup-shoulder-left",
+        "closeup-torso", "closeup-leg-left"};
+    for (int i = 0; i < 17; ++i) {
+        check(i < static_cast<int>(views.size()) &&
+                  views[static_cast<size_t>(i)].key == legacyKeys[i],
+              std::string("legacy validation view order preserved: ") +
+                  legacyKeys[i]);
+    }
     for (size_t i = 0; i < views.size(); ++i) {
         const double t = static_cast<double>(i) / 30.0;
         AnimationValue posValue, targetValue, fovValue;
@@ -336,11 +351,14 @@ void testValidationProject() {
               "validation frame camera matches catalogue view: " +
                   views[i].key);
         // View bounds: finite, valid distances/FOV and inside the 16 m scene.
+        // Overview/legacy views stay >=0.35 m, while macro eye/nail/skin
+        // close-ups use a narrow FOV and stay just outside the 0.1 m near
+        // plane (>=0.12 m to target) to keep the subject unclipped.
         const glm::vec3 delta = views[i].target - views[i].position;
         const float distance = glm::length(delta);
         check(finiteVec3(views[i].position) && finiteVec3(views[i].target) &&
-                  views[i].fovDeg >= 20.0f && views[i].fovDeg <= 45.0f &&
-                  distance >= 0.35f && distance <= 4.0f,
+                  views[i].fovDeg >= 8.0f && views[i].fovDeg <= 45.0f &&
+                  distance >= 0.12f && distance <= 4.0f,
               "validation view camera finite and in framing bounds: " +
                   views[i].key);
         check(std::abs(views[i].position.x) <= 8.0f &&
