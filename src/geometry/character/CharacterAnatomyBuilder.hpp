@@ -7,6 +7,9 @@
 #include "src/core/character/CharacterNailFrame.hpp"
 #include "src/core/character/CharacterRegion.hpp"
 #include "src/core/character/CharacterSkeleton.hpp"
+#include "src/core/character/MuscleDefinition.hpp"
+#include "src/core/character/TendonDefinition.hpp"
+#include "src/core/character/FasciaDefinition.hpp"
 #include "src/core/character/MuscleActivationState.hpp"
 #include "src/core/character/SkeletonPose.hpp"
 #include "src/geometry/character/CharacterPrimitive.hpp"
@@ -25,7 +28,11 @@ public:
         const SkeletonPose& basePose = SkeletonPose{},
         const MuscleActivationState* activation = nullptr,
         float timeSeconds = 0.0f,
-        float breathing = -1.0f);
+        float breathing = -1.0f,
+        bool activationResolved = false,
+        const std::vector<MuscleDefinition>* muscleCatalogue = nullptr,
+        const std::vector<TendonDefinition>* tendonCatalogue = nullptr,
+        const std::vector<FasciaDefinition>* fasciaCatalogue = nullptr);
 
     static std::vector<CharacterPrimitive> buildRegion(
         const CharacterSkeleton& skeleton,
@@ -34,7 +41,11 @@ public:
         const SkeletonPose& basePose = SkeletonPose{},
         const MuscleActivationState* activation = nullptr,
         float timeSeconds = 0.0f,
-        float breathing = -1.0f);
+        float breathing = -1.0f,
+        bool activationResolved = false,
+        const std::vector<MuscleDefinition>* muscleCatalogue = nullptr,
+        const std::vector<TendonDefinition>* tendonCatalogue = nullptr,
+        const std::vector<FasciaDefinition>* fasciaCatalogue = nullptr);
 
     // Applies only profile-driven skeletal adjustments (posture, proportions,
     // digit curls/opposition, toe curls, jaw open, subtle sway) to a pose.

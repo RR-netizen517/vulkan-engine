@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -12,6 +13,9 @@
 #include "src/core/character/CharacterRegion.hpp"
 #include "src/core/character/CharacterSkeleton.hpp"
 #include "src/core/character/MuscleActivationState.hpp"
+#include "src/core/character/MuscleDefinition.hpp"
+#include "src/core/character/TendonDefinition.hpp"
+#include "src/core/character/FasciaDefinition.hpp"
 #include "src/core/character/SkeletonPose.hpp"
 #include "src/geometry/character/CharacterAnatomyDeformerDiagnostics.hpp"
 #include "src/geometry/character/CharacterPrimitive.hpp"
@@ -54,6 +58,9 @@ public:
     const CharacterAnatomyDeformerDiagnostics& diagnostics() const {
         return diagnostics_;
     }
+    const MuscleActivationState& effectiveActivation() const {
+        return resolvedActivation_;
+    }
     const CharacterSdfModel& sdfModel() const { return model_; }
     uint32_t surfaceGroupCount() const { return model_.surfaceGroupCount(); }
     uint32_t domainCount() const { return model_.domainCount(); }
@@ -87,6 +94,18 @@ private:
     uint64_t dirtyMask_ = kAllCharacterRegionsMask;
     std::array<std::vector<CharacterPrimitive>, kCharacterRegionCount>
         regionPrimitives_;
+    std::array<std::bitset<kCharacterBoneCount>, kCharacterRegionCount>
+        regionDependencies_;
+    std::array<glm::mat4, kCharacterBoneCount> lastPoseWorld_{};
+    bool havePoseWorld_ = false;
+    MuscleActivationState resolvedActivation_;
+    SkeletonPose lastEffectivePose_{};
+    bool haveResolvedPose_ = false;
+    std::vector<MuscleDefinition> muscles_;
+    std::vector<TendonDefinition> tendons_;
+    std::vector<FasciaDefinition> fascia_;
+    std::map<std::string, CharacterRegion> muscleRegions_;
+    std::map<std::string, float> lastResolvedActivation_;
     std::vector<CharacterPrimitive> allPrimitives_;
     CharacterSdfModel model_;
     CharacterAnatomyDeformerDiagnostics diagnostics_;
