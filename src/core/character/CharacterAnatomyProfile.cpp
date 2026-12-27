@@ -423,6 +423,13 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(s, "sssStrength", skin.sssStrength);
     setN(s, "oiliness", skin.oiliness);
     setN(s, "melanin", skin.melanin);
+    setN(s, "poreFrequency", skin.poreFrequency);
+    setN(s, "poreIntensity", skin.poreIntensity);
+    setN(s, "microNormalStrength", skin.microNormalStrength);
+    setN(s, "fineDetailScale", skin.fineDetailScale);
+    setN(s, "macroColourVariation", skin.macroColourVariation);
+    setN(s, "follicleIntensity", skin.follicleIntensity);
+    setN(s, "freckleIntensity", skin.freckleIntensity);
     geojson::Value sregions = array();
     for (const SkinRegionModifiers& m : skin.region) {
         geojson::Value ro = object();
@@ -434,6 +441,14 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
         setN(ro, "sss", m.sss);
         setN(ro, "oiliness", m.oiliness);
         setN(ro, "melanin", m.melanin);
+        setN(ro, "thickness", m.thickness);
+        setN(ro, "poreFrequency", m.poreFrequency);
+        setN(ro, "poreIntensity", m.poreIntensity);
+        setN(ro, "microNormal", m.microNormal);
+        setN(ro, "fineDetail", m.fineDetail);
+        setN(ro, "macroColour", m.macroColour);
+        setN(ro, "follicle", m.follicle);
+        setN(ro, "freckle", m.freckle);
         sregions.array.push_back(std::move(ro));
     }
     documentJsonSetMember(s, "regions", std::move(sregions));
@@ -634,6 +649,13 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*s, "sssStrength", q.sssStrength);
         readN(*s, "oiliness", q.oiliness);
         readN(*s, "melanin", q.melanin);
+        readN(*s, "poreFrequency", q.poreFrequency);
+        readN(*s, "poreIntensity", q.poreIntensity);
+        readN(*s, "microNormalStrength", q.microNormalStrength);
+        readN(*s, "fineDetailScale", q.fineDetailScale);
+        readN(*s, "macroColourVariation", q.macroColourVariation);
+        readN(*s, "follicleIntensity", q.follicleIntensity);
+        readN(*s, "freckleIntensity", q.freckleIntensity);
         if (const geojson::Value* regions = documentJsonMember(*s, "regions");
             regions && regions->isArray()) {
             for (size_t i = 0; i < kCharacterRegionCount &&
@@ -650,6 +672,14 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
                 readN(ro, "sss", m.sss);
                 readN(ro, "oiliness", m.oiliness);
                 readN(ro, "melanin", m.melanin);
+                readN(ro, "thickness", m.thickness);
+                readN(ro, "poreFrequency", m.poreFrequency);
+                readN(ro, "poreIntensity", m.poreIntensity);
+                readN(ro, "microNormal", m.microNormal);
+                readN(ro, "fineDetail", m.fineDetail);
+                readN(ro, "macroColour", m.macroColour);
+                readN(ro, "follicle", m.follicle);
+                readN(ro, "freckle", m.freckle);
             }
         }
     }

@@ -10,7 +10,7 @@
 // Global skin properties plus per-region modifiers and deformation-driven
 // wrinkle mask functions. Wrinkles depend on deterministic rest-space crease
 // coordinates and physical drivers (joint bend, expression, fat fold,
-// postural strain), never uniform random noise.
+// postural strain, skin tension), never uniform random noise.
 class SkinParameters {
 public:
     float epidermisThicknessMm = 0.08f;
@@ -23,6 +23,16 @@ public:
     float sssStrength = 0.45f;
     float oiliness = 0.35f;
     float melanin = 0.35f;
+
+    // Procedural detail controls. All are normalised [0,1] and combine with
+    // per-region modifiers through the region*() getters below.
+    float poreFrequency = 0.50f;
+    float poreIntensity = 0.55f;
+    float microNormalStrength = 0.55f;
+    float fineDetailScale = 0.50f;
+    float macroColourVariation = 0.45f;
+    float follicleIntensity = 0.40f;
+    float freckleIntensity = 0.25f;
     std::array<SkinRegionModifiers, kCharacterRegionCount> region;
 
     SkinParameters();
@@ -38,6 +48,14 @@ public:
     float regionSss(CharacterRegion r) const;
     float regionOiliness(CharacterRegion r) const;
     float regionMelanin(CharacterRegion r) const;
+    float regionPoreFrequency(CharacterRegion r) const;
+    float regionPoreIntensity(CharacterRegion r) const;
+    float regionMicroNormal(CharacterRegion r) const;
+    float regionFineDetail(CharacterRegion r) const;
+    float regionMacroColour(CharacterRegion r) const;
+    float regionFollicle(CharacterRegion r) const;
+    float regionFreckle(CharacterRegion r) const;
+    float regionThicknessScale(CharacterRegion r) const;
 
     // Normalised [0,1] deformation-driven wrinkle mask.
     float wrinkleField(CharacterRegion region, const glm::vec3& restLocal,

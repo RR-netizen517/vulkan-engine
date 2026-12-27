@@ -11,7 +11,17 @@ float clamp01(float v) {
     return std::clamp(v, 0.0f, 1.0f);
 }
 
-uint32_t hashRegion(uint32_t x) {
+float smooth01(float t) {
+    t = clamp01(t);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float smoothStep(float edge0, float edge1, float x) {
+    if (std::abs(edge1 - edge0) < 1.0e-8f) return x < edge0 ? 0.0f : 1.0f;
+    return smooth01((x - edge0) / (edge1 - edge0));
+}
+
+uint32_t hashInt(uint32_t x) {
     x ^= x >> 16u;
     x *= 0x7feb352du;
     x ^= x >> 15u;
@@ -20,13 +30,40 @@ uint32_t hashRegion(uint32_t x) {
     return x;
 }
 
-float unitHash(uint32_t h) {
-    return static_cast<float>(h & 0x00FFFFFFu) / 16777215.0f;
+float hashCell(int x, int y, int z, uint32_t seed) {
+    uint32_t h = seed ^ (static_cast<uint32_t>(x) * 0x8da6b343u) ^
+                 (static_cast<uint32_t>(y) * 0xd8163841u) ^
+                 (static_cast<uint32_t>(z) * 0xcb1ab31fu);
+    return static_cast<float>(hashInt(h) & 0x00FFFFFFu) / 16777215.0f;
+}
+
+// Smooth deterministic value noise used only for crease patch modulation and
+// domain warping. No frame time, global state or platform randomness enters.
+float valueNoise3(const glm::vec3& p, uint32_t seed) {
+    const glm::vec3 fl = glm::floor(p);
+    const int ix = static_cast<int>(fl.x);
+    const int iy = static_cast<int>(fl.y);
+    const int iz = static_cast<int>(fl.z);
+    const glm::vec3 f = p - fl;
+    const float ux = smooth01(f.x);
+    const float uy = smooth01(f.y);
+    const float uz = smooth01(f.z);
+    const auto at = [&](int dx, int dy, int dz) {
+        return hashCell(ix + dx, iy + dy, iz + dz, seed);
+    };
+    const float x00 = glm::mix(at(0, 0, 0), at(1, 0, 0), ux);
+    const float x10 = glm::mix(at(0, 1, 0), at(1, 1, 0), ux);
+    const float x01 = glm::mix(at(0, 0, 1), at(1, 0, 1), ux);
+    const float x11 = glm::mix(at(0, 1, 1), at(1, 1, 1), ux);
+    return glm::mix(glm::mix(x00, x10, uy), glm::mix(x01, x11, uy), uz);
 }
 
 void configureRegion(SkinRegionModifiers& m, float elasticity, float tension,
                      float roughness, float pore, float wrinkle, float sss,
-                     float oiliness, float melanin) {
+                     float oiliness, float melanin, float thickness,
+                     float poreFrequency, float poreIntensity,
+                     float microNormal, float fineDetail, float macroColour,
+                     float follicle, float freckle) {
     m.elasticity = elasticity;
     m.tension = tension;
     m.roughness = roughness;
@@ -35,32 +72,180 @@ void configureRegion(SkinRegionModifiers& m, float elasticity, float tension,
     m.sss = sss;
     m.oiliness = oiliness;
     m.melanin = melanin;
+    m.thickness = thickness;
+    m.poreFrequency = poreFrequency;
+    m.poreIntensity = poreIntensity;
+    m.microNormal = microNormal;
+    m.fineDetail = fineDetail;
+    m.macroColour = macroColour;
+    m.follicle = follicle;
+    m.freckle = freckle;
+}
+
+// Explicit anatomical crease families. Each region uses a rest-space
+// coordinate, direction and spacing tied to the folds that actually form
+// there (forehead lines, periorbital arcs, perioral vertical folds, neck
+// rings, flexure creases, abdominal folds) instead of one global band field.
+struct CreaseSpec {
+    glm::vec3 direction;
+    glm::vec3 centre;
+    float frequency;
+    float weight;
+};
+
+CreaseSpec creaseSpecForRegion(CharacterRegion regionId) {
+    switch (regionId) {
+        case CharacterRegion::Head:
+            return {glm::vec3(0.0f, 1.0f, 0.05f), {0.0f, 1.68f, 0.05f},
+                    185.0f, 0.90f};
+        case CharacterRegion::Face:
+            return {glm::vec3(0.06f, 1.0f, 0.04f), {0.0f, 1.65f, 0.08f},
+                    205.0f, 0.95f};
+        case CharacterRegion::LeftEye:
+        case CharacterRegion::RightEye: {
+            const bool left = regionId == CharacterRegion::LeftEye;
+            return {glm::vec3(0.62f, 0.78f, 0.05f),
+                    {left ? 0.0315f : -0.0315f, 1.634f, 0.085f}, 360.0f,
+                    1.0f};
+        }
+        case CharacterRegion::Mouth:
+            return {glm::vec3(1.0f, 0.08f, 0.0f), {0.0f, 1.568f, 0.09f},
+                    390.0f, 1.0f};
+        case CharacterRegion::Nose:
+            return {glm::vec3(0.08f, 1.0f, 0.10f), {0.0f, 1.605f, 0.10f},
+                    310.0f, 0.95f};
+        case CharacterRegion::LeftEar:
+        case CharacterRegion::RightEar: {
+            const bool left = regionId == CharacterRegion::LeftEar;
+            return {glm::vec3(0.30f, 0.95f, 0.08f),
+                    {left ? 0.072f : -0.072f, 1.61f, 0.0f}, 295.0f, 0.85f};
+        }
+        case CharacterRegion::Neck:
+            return {glm::vec3(0.0f, 1.0f, 0.06f), {0.0f, 1.50f, 0.03f},
+                    145.0f, 1.0f};
+        case CharacterRegion::Thorax:
+            return {glm::vec3(0.16f, 0.98f, 0.05f), {0.0f, 1.33f, 0.05f},
+                    170.0f, 0.75f};
+        case CharacterRegion::Abdomen:
+            return {glm::vec3(0.08f, 0.99f, 0.08f), {0.0f, 1.12f, 0.06f},
+                    128.0f, 1.0f};
+        case CharacterRegion::Pelvis:
+            return {glm::vec3(0.36f, 0.92f, 0.06f), {0.0f, 0.94f, 0.04f},
+                    160.0f, 0.70f};
+        case CharacterRegion::LeftUpperArm:
+        case CharacterRegion::RightUpperArm:
+            return {glm::vec3(0.24f, 0.96f, 0.06f),
+                    {regionId == CharacterRegion::LeftUpperArm ? 0.18f
+                                                               : -0.18f,
+                     1.28f, 0.02f},
+                    180.0f, 0.60f};
+        case CharacterRegion::LeftForearm:
+        case CharacterRegion::RightForearm:
+            return {glm::vec3(0.12f, 0.99f, 0.06f),
+                    {regionId == CharacterRegion::LeftForearm ? 0.18f
+                                                              : -0.18f,
+                     1.02f, 0.02f},
+                    230.0f, 1.0f};
+        case CharacterRegion::LeftHand:
+        case CharacterRegion::RightHand:
+            return {glm::vec3(0.30f, 0.92f, 0.20f), {0.0f, 0.79f, 0.01f},
+                    285.0f, 1.0f};
+        case CharacterRegion::LeftThigh:
+        case CharacterRegion::RightThigh:
+            return {glm::vec3(0.20f, 0.97f, 0.05f),
+                    {regionId == CharacterRegion::LeftThigh ? 0.10f
+                                                            : -0.10f,
+                     0.70f, 0.04f},
+                    165.0f, 0.60f};
+        case CharacterRegion::LeftLowerLeg:
+        case CharacterRegion::RightLowerLeg:
+            return {glm::vec3(0.10f, 0.99f, 0.04f),
+                    {regionId == CharacterRegion::LeftLowerLeg ? 0.09f
+                                                               : -0.09f,
+                     0.34f, -0.02f},
+                    225.0f, 0.95f};
+        case CharacterRegion::LeftFoot:
+        case CharacterRegion::RightFoot:
+            return {glm::vec3(0.16f, 0.98f, 0.08f), {0.0f, 0.04f, 0.04f},
+                    260.0f, 1.0f};
+        case CharacterRegion::LeftFootToes:
+        case CharacterRegion::RightFootToes:
+            return {glm::vec3(0.25f, 0.94f, 0.12f), {0.0f, 0.035f, 0.11f},
+                    330.0f, 0.95f};
+        default:
+            break;
+    }
+    if (characterRegionIsHandDigit(regionId)) {
+        const bool left = characterRegionIsLeft(regionId);
+        return {glm::vec3(0.14f, 0.98f, 0.10f),
+                {left ? 0.21f : -0.21f, 0.70f, 0.01f}, 390.0f, 1.0f};
+    }
+    return {glm::vec3(0.0f, 1.0f, 0.0f), {0.0f, 1.1f, 0.05f}, 175.0f, 0.65f};
 }
 
 }  // namespace
 
 SkinParameters::SkinParameters() {
-    for (SkinRegionModifiers& m : region) configureRegion(m, 1.0f, 1.0f, 1.0f,
-                                                         1.0f, 1.0f, 1.0f,
-                                                         1.0f, 1.0f);
+    for (SkinRegionModifiers& m : region)
+        configureRegion(m, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                        1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
     auto set = [&](CharacterRegion r, float e, float t, float ro, float p,
-                   float w, float s, float o, float me) {
-        configureRegion(region[static_cast<size_t>(r)], e, t, ro, p, w, s, o, me);
+                   float w, float s, float o, float me, float th,
+                   float pf, float pi, float mn, float fd, float mc,
+                   float fo, float fr) {
+        configureRegion(region[static_cast<size_t>(r)], e, t, ro, p, w, s, o,
+                        me, th, pf, pi, mn, fd, mc, fo, fr);
     };
-    set(CharacterRegion::Head, 1.0f, 1.0f, 0.95f, 0.95f, 0.90f, 1.05f, 1.0f, 1.0f);
-    set(CharacterRegion::Face, 1.12f, 0.95f, 0.72f, 0.75f, 0.80f, 1.25f, 1.28f, 1.0f);
-    set(CharacterRegion::LeftEye, 0.92f, 0.85f, 0.55f, 0.45f, 0.90f, 1.30f, 1.35f, 0.92f);
-    set(CharacterRegion::RightEye, 0.92f, 0.85f, 0.55f, 0.45f, 0.90f, 1.30f, 1.35f, 0.92f);
-    set(CharacterRegion::LeftEar, 1.05f, 0.9f, 0.85f, 0.7f, 0.65f, 1.25f, 0.85f, 1.0f);
-    set(CharacterRegion::RightEar, 1.05f, 0.9f, 0.85f, 0.7f, 0.65f, 1.25f, 0.85f, 1.0f);
-    set(CharacterRegion::Mouth, 1.25f, 0.90f, 0.55f, 0.45f, 0.95f, 1.38f, 1.32f, 0.90f);
-    set(CharacterRegion::Nose, 1.05f, 1.0f, 0.80f, 1.15f, 0.78f, 1.32f, 1.42f, 1.0f);
-    set(CharacterRegion::LeftHand, 1.20f, 1.08f, 1.32f, 1.28f, 1.18f, 0.82f, 0.72f, 1.10f);
-    set(CharacterRegion::RightHand, 1.20f, 1.08f, 1.32f, 1.28f, 1.18f, 0.82f, 0.72f, 1.10f);
-    set(CharacterRegion::LeftFoot, 1.08f, 1.10f, 1.50f, 1.38f, 1.40f, 0.74f, 0.55f, 1.05f);
-    set(CharacterRegion::RightFoot, 1.08f, 1.10f, 1.50f, 1.38f, 1.40f, 0.74f, 0.55f, 1.05f);
-    set(CharacterRegion::LeftFootToes, 1.12f, 1.08f, 1.45f, 1.30f, 1.35f, 0.75f, 0.58f, 1.05f);
-    set(CharacterRegion::RightFootToes, 1.12f, 1.08f, 1.45f, 1.30f, 1.35f, 0.75f, 0.58f, 1.05f);
+    // Existing controls and defaults preserved; appended details encode
+    // anatomical variation (thin eyelids/ears/lips/digits, thicker torso and
+    // soles, sebaceous facial T-zone/nose, freckled sun-exposed face/arms,
+    // fewer vellus follicles on palms/lips/eyelids).
+    set(CharacterRegion::Head, 1.0f, 1.0f, 0.95f, 0.95f, 0.90f, 1.05f, 1.0f,
+        1.0f, 1.15f, 1.00f, 0.95f, 1.05f, 1.05f, 1.00f, 1.15f, 0.90f);
+    set(CharacterRegion::Face, 1.12f, 0.95f, 0.72f, 0.75f, 0.80f, 1.25f,
+        1.28f, 1.0f, 0.80f, 1.05f, 0.95f, 1.10f, 1.10f, 1.15f, 0.90f, 1.20f);
+    set(CharacterRegion::LeftEye, 0.92f, 0.85f, 0.55f, 0.45f, 0.90f, 1.30f,
+        1.35f, 0.92f, 0.55f, 0.90f, 0.35f, 0.65f, 0.75f, 0.80f, 0.20f, 0.50f);
+    set(CharacterRegion::RightEye, 0.92f, 0.85f, 0.55f, 0.45f, 0.90f, 1.30f,
+        1.35f, 0.92f, 0.55f, 0.90f, 0.35f, 0.65f, 0.75f, 0.80f, 0.20f, 0.50f);
+    set(CharacterRegion::LeftEar, 1.05f, 0.9f, 0.85f, 0.7f, 0.65f, 1.25f,
+        0.85f, 1.0f, 0.60f, 1.00f, 0.85f, 1.00f, 1.00f, 1.05f, 0.30f, 0.70f);
+    set(CharacterRegion::RightEar, 1.05f, 0.9f, 0.85f, 0.7f, 0.65f, 1.25f,
+        0.85f, 1.0f, 0.60f, 1.00f, 0.85f, 1.00f, 1.00f, 1.05f, 0.30f, 0.70f);
+    set(CharacterRegion::Mouth, 1.25f, 0.90f, 0.55f, 0.45f, 0.95f, 1.38f,
+        1.32f, 0.90f, 0.55f, 0.80f, 0.25f, 0.55f, 0.65f, 0.90f, 0.20f, 0.40f);
+    set(CharacterRegion::Nose, 1.05f, 1.0f, 0.80f, 1.15f, 0.78f, 1.32f,
+        1.42f, 1.0f, 0.75f, 1.15f, 1.35f, 1.15f, 1.10f, 1.10f, 0.75f, 1.25f);
+    set(CharacterRegion::LeftHand, 1.20f, 1.08f, 1.32f, 1.28f, 1.18f, 0.82f,
+        0.72f, 1.10f, 0.85f, 1.15f, 1.20f, 1.35f, 1.30f, 0.95f, 0.50f, 1.00f);
+    set(CharacterRegion::RightHand, 1.20f, 1.08f, 1.32f, 1.28f, 1.18f, 0.82f,
+        0.72f, 1.10f, 0.85f, 1.15f, 1.20f, 1.35f, 1.30f, 0.95f, 0.50f, 1.00f);
+    set(CharacterRegion::LeftFoot, 1.08f, 1.10f, 1.50f, 1.38f, 1.40f, 0.74f,
+        0.55f, 1.05f, 1.10f, 1.10f, 1.20f, 1.40f, 1.35f, 0.95f, 0.35f, 0.60f);
+    set(CharacterRegion::RightFoot, 1.08f, 1.10f, 1.50f, 1.38f, 1.40f, 0.74f,
+        0.55f, 1.05f, 1.10f, 1.10f, 1.20f, 1.40f, 1.35f, 0.95f, 0.35f, 0.60f);
+    set(CharacterRegion::LeftFootToes, 1.12f, 1.08f, 1.45f, 1.30f, 1.35f,
+        0.75f, 0.58f, 1.05f, 1.00f, 1.10f, 1.25f, 1.40f, 1.35f, 0.95f, 0.20f,
+        0.50f);
+    set(CharacterRegion::RightFootToes, 1.12f, 1.08f, 1.45f, 1.30f, 1.35f,
+        0.75f, 0.58f, 1.05f, 1.00f, 1.10f, 1.25f, 1.40f, 1.35f, 0.95f, 0.20f,
+        0.50f);
+
+    const auto adjust = [&](CharacterRegion r, float e, float t, float th,
+                            float pf, float pi, float mn, float fd, float mc,
+                            float fo, float fr) {
+        SkinRegionModifiers& m = region[static_cast<size_t>(r)];
+        m.elasticity = e;
+        m.tension = t;
+        m.thickness = th;
+        m.poreFrequency = pf;
+        m.poreIntensity = pi;
+        m.microNormal = mn;
+        m.fineDetail = fd;
+        m.macroColour = mc;
+        m.follicle = fo;
+        m.freckle = fr;
+    };
     const CharacterRegion jointHeavy[] = {
         CharacterRegion::LeftForearm, CharacterRegion::RightForearm,
         CharacterRegion::LeftLowerLeg, CharacterRegion::RightLowerLeg,
@@ -68,9 +253,35 @@ SkinParameters::SkinParameters() {
         CharacterRegion::Thorax,
     };
     for (CharacterRegion r : jointHeavy) {
-        region[static_cast<size_t>(r)].wrinkle = 1.22f;
-        region[static_cast<size_t>(r)].elasticity = 1.05f;
+        SkinRegionModifiers& m = region[static_cast<size_t>(r)];
+        m.wrinkle = 1.22f;
+        m.elasticity = 1.05f;
     }
+    adjust(CharacterRegion::LeftForearm, 1.05f, 1.0f, 0.90f, 1.05f, 1.00f,
+           1.05f, 1.05f, 1.05f, 0.80f, 0.95f);
+    adjust(CharacterRegion::RightForearm, 1.05f, 1.0f, 0.90f, 1.05f, 1.00f,
+           1.05f, 1.05f, 1.05f, 0.80f, 0.95f);
+    adjust(CharacterRegion::LeftLowerLeg, 1.05f, 1.0f, 0.95f, 1.00f, 1.00f,
+           1.05f, 1.00f, 1.00f, 0.65f, 0.80f);
+    adjust(CharacterRegion::RightLowerLeg, 1.05f, 1.0f, 0.95f, 1.00f, 1.00f,
+           1.05f, 1.00f, 1.00f, 0.65f, 0.80f);
+    adjust(CharacterRegion::Abdomen, 1.05f, 1.0f, 1.25f, 0.95f, 0.95f, 0.95f,
+           0.95f, 1.05f, 0.80f, 0.90f);
+    adjust(CharacterRegion::Neck, 1.05f, 1.0f, 0.85f, 1.00f, 0.90f, 1.00f,
+           1.05f, 1.00f, 0.85f, 0.80f);
+    adjust(CharacterRegion::Thorax, 1.05f, 1.0f, 1.15f, 0.95f, 0.90f, 1.00f,
+           1.05f, 1.10f, 0.75f, 0.80f);
+    set(CharacterRegion::Pelvis, 1.0f, 1.0f, 1.05f, 1.15f, 1.0f, 0.80f, 1.15f,
+        1.05f, 1.20f, 0.95f, 0.95f, 0.95f, 0.95f, 1.05f, 0.80f, 0.85f);
+    set(CharacterRegion::LeftUpperArm, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+        1.0f, 1.00f, 1.00f, 0.90f, 0.95f, 1.00f, 1.05f, 0.80f, 0.85f);
+    set(CharacterRegion::RightUpperArm, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+        1.0f, 1.0f, 1.00f, 1.00f, 0.90f, 0.95f, 1.00f, 1.05f, 0.80f, 0.85f);
+    set(CharacterRegion::LeftThigh, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+        1.0f, 1.10f, 1.00f, 0.90f, 0.95f, 1.00f, 1.00f, 0.70f, 0.80f);
+    set(CharacterRegion::RightThigh, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+        1.0f, 1.10f, 1.00f, 0.90f, 0.95f, 1.00f, 1.00f, 0.70f, 0.80f);
+
     const CharacterRegion digits[] = {
         CharacterRegion::LeftThumb, CharacterRegion::LeftIndexFinger,
         CharacterRegion::LeftMiddleFinger, CharacterRegion::LeftRingFinger,
@@ -79,7 +290,8 @@ SkinParameters::SkinParameters() {
         CharacterRegion::RightRingFinger, CharacterRegion::RightLittleFinger,
     };
     for (CharacterRegion r : digits) {
-        set(r, 1.18f, 1.05f, 1.28f, 1.20f, 1.30f, 0.82f, 0.70f, 1.10f);
+        set(r, 1.18f, 1.05f, 1.28f, 1.20f, 1.30f, 0.82f, 0.70f, 1.10f, 0.65f,
+            1.05f, 1.05f, 1.35f, 1.35f, 0.95f, 0.25f, 0.80f);
     }
 }
 
@@ -97,6 +309,13 @@ void SkinParameters::sanitize() {
     sssStrength = clampFinite(sssStrength, 0.0f, 1.0f, 0.45f);
     oiliness = clampFinite(oiliness, 0.0f, 1.0f, 0.35f);
     melanin = clampFinite(melanin, 0.0f, 1.0f, 0.35f);
+    poreFrequency = clampFinite(poreFrequency, 0.0f, 1.0f, 0.50f);
+    poreIntensity = clampFinite(poreIntensity, 0.0f, 1.0f, 0.55f);
+    microNormalStrength = clampFinite(microNormalStrength, 0.0f, 1.0f, 0.55f);
+    fineDetailScale = clampFinite(fineDetailScale, 0.0f, 1.0f, 0.50f);
+    macroColourVariation = clampFinite(macroColourVariation, 0.0f, 1.0f, 0.45f);
+    follicleIntensity = clampFinite(follicleIntensity, 0.0f, 1.0f, 0.40f);
+    freckleIntensity = clampFinite(freckleIntensity, 0.0f, 1.0f, 0.25f);
     for (SkinRegionModifiers& m : region) m.sanitize();
 }
 
@@ -110,7 +329,14 @@ bool SkinParameters::valid() const {
         !eq(copy.roughness, roughness) || !eq(copy.poreSize, poreSize) ||
         !eq(copy.wrinkleDepth, wrinkleDepth) ||
         !eq(copy.sssStrength, sssStrength) ||
-        !eq(copy.oiliness, oiliness) || !eq(copy.melanin, melanin))
+        !eq(copy.oiliness, oiliness) || !eq(copy.melanin, melanin) ||
+        !eq(copy.poreFrequency, poreFrequency) ||
+        !eq(copy.poreIntensity, poreIntensity) ||
+        !eq(copy.microNormalStrength, microNormalStrength) ||
+        !eq(copy.fineDetailScale, fineDetailScale) ||
+        !eq(copy.macroColourVariation, macroColourVariation) ||
+        !eq(copy.follicleIntensity, follicleIntensity) ||
+        !eq(copy.freckleIntensity, freckleIntensity))
         return false;
     for (size_t i = 0; i < region.size(); ++i) {
         const SkinRegionModifiers& a = region[i];
@@ -118,7 +344,14 @@ bool SkinParameters::valid() const {
         if (!eq(a.elasticity, b.elasticity) || !eq(a.tension, b.tension) ||
             !eq(a.roughness, b.roughness) || !eq(a.pore, b.pore) ||
             !eq(a.wrinkle, b.wrinkle) || !eq(a.sss, b.sss) ||
-            !eq(a.oiliness, b.oiliness) || !eq(a.melanin, b.melanin))
+            !eq(a.oiliness, b.oiliness) || !eq(a.melanin, b.melanin) ||
+            !eq(a.thickness, b.thickness) ||
+            !eq(a.poreFrequency, b.poreFrequency) ||
+            !eq(a.poreIntensity, b.poreIntensity) ||
+            !eq(a.microNormal, b.microNormal) ||
+            !eq(a.fineDetail, b.fineDetail) ||
+            !eq(a.macroColour, b.macroColour) ||
+            !eq(a.follicle, b.follicle) || !eq(a.freckle, b.freckle))
             return false;
     }
     return true;
@@ -164,6 +397,52 @@ float SkinParameters::regionMelanin(CharacterRegion r) const {
                       0.0f, 1.5f);
 }
 
+float SkinParameters::regionPoreFrequency(CharacterRegion r) const {
+    return std::clamp(
+        poreFrequency * region[static_cast<size_t>(r)].poreFrequency, 0.0f,
+        1.5f);
+}
+
+float SkinParameters::regionPoreIntensity(CharacterRegion r) const {
+    return std::clamp(
+        poreIntensity * region[static_cast<size_t>(r)].poreIntensity, 0.0f,
+        1.5f);
+}
+
+float SkinParameters::regionMicroNormal(CharacterRegion r) const {
+    return std::clamp(
+        microNormalStrength * region[static_cast<size_t>(r)].microNormal,
+        0.0f, 1.5f);
+}
+
+float SkinParameters::regionFineDetail(CharacterRegion r) const {
+    return std::clamp(
+        fineDetailScale * region[static_cast<size_t>(r)].fineDetail, 0.0f,
+        1.5f);
+}
+
+float SkinParameters::regionMacroColour(CharacterRegion r) const {
+    return std::clamp(
+        macroColourVariation * region[static_cast<size_t>(r)].macroColour,
+        0.0f, 1.5f);
+}
+
+float SkinParameters::regionFollicle(CharacterRegion r) const {
+    return std::clamp(
+        follicleIntensity * region[static_cast<size_t>(r)].follicle, 0.0f,
+        1.5f);
+}
+
+float SkinParameters::regionFreckle(CharacterRegion r) const {
+    return std::clamp(
+        freckleIntensity * region[static_cast<size_t>(r)].freckle, 0.0f, 1.5f);
+}
+
+float SkinParameters::regionThicknessScale(CharacterRegion r) const {
+    const float modifier = region[static_cast<size_t>(r)].thickness;
+    return std::clamp(modifier, 0.2f, 2.5f);
+}
+
 float SkinParameters::wrinkleField(CharacterRegion regionId,
                                    const glm::vec3& restLocal,
                                    float jointBendRad, float expressionWeight,
@@ -174,40 +453,73 @@ float SkinParameters::wrinkleField(CharacterRegion regionId,
     const float expression = clamp01(expressionWeight);
     const float fat = clamp01((std::isfinite(fatThicknessM) ? fatThicknessM : 0.0f) / 0.04f);
     const float posture = clamp01(std::isfinite(postureStrain) ? postureStrain : 0.0f);
-    const float driver = clamp01(0.55f * compression + 0.55f * expression +
-                                 0.35f * fat + 0.30f * posture);
+    const float skinTension = 0.75f + 0.25f * clamp01(tension);
+    const float driver = clamp01((0.55f * compression + 0.55f * expression +
+                                  0.35f * fat + 0.30f * posture) * skinTension);
     if (driver <= 1.0e-4f) return 0.0f;
+
     const float facial = characterRegionIsFacial(regionId) ||
-                         regionId == CharacterRegion::Head ? 1.0f : 0.45f;
-    // Deterministic region-specific crease orientation rather than one
-    // uniform sinusoidal band pattern over the entire character. Two
-    // anisotropic smooth ridge trains combine with a fainter cross-fold; the
-    // 0.30 base keeps the mask continuous across fold intersections.
-    const uint32_t reg = hashRegion(
-        static_cast<uint32_t>(regionId) + 0x9e3779b9u);
-    const float angleA = unitHash(reg) * 6.2831853f;
-    const float angleB = angleA + 0.9f + 1.1f * unitHash(reg ^ 0x51ed270bu);
-    const float phaseA = unitHash(reg ^ 0x27d4eb2fu) * 6.2831853f;
-    const float phaseB = unitHash(reg ^ 0x165667b1u) * 6.2831853f;
-    const float freqA = (150.0f + 170.0f * unitHash(reg ^ 0x7f4a7c15u)) *
-                        facial;
-    const float freqB = (190.0f + 210.0f * unitHash(reg ^ 0x94d049bbu)) *
-                        facial;
-    const glm::vec3 dirA(std::cos(angleA), std::sin(angleA),
-                         0.35f * std::cos(angleA * 1.7f));
-    const glm::vec3 dirB(std::cos(angleB), std::sin(angleB),
-                         -0.30f * std::sin(angleB * 1.3f));
-    const float ridgeA = 0.5f + 0.5f * std::cos(glm::dot(restLocal, dirA) *
-                                                freqA + phaseA);
-    const float ridgeB = 0.5f + 0.5f * std::cos(glm::dot(restLocal, dirB) *
-                                                freqB + phaseB);
-    const float fold = std::pow(0.5f + 0.5f * std::cos(
-                                   glm::dot(restLocal, dirA + dirB * 0.4f) *
-                                   (freqA * 0.65f) + phaseB * 1.4f),
-                                2.0f);
-    const float shaped = 0.55f * ridgeA * ridgeA +
-                         0.30f * ridgeB * ridgeB + 0.15f * fold;
-    const float pattern = clamp01(0.30f + 0.70f * shaped);
+                         regionId == CharacterRegion::Head ||
+                         characterRegionIsHandDigit(regionId) ? 1.0f : 0.75f;
+    const CreaseSpec spec = creaseSpecForRegion(regionId);
+    const uint32_t seed = 0x9e3779b9u ^
+        (static_cast<uint32_t>(regionId) * 0x45d9f3bu);
+    // Smooth rest-space warp and patch masks break up the fold trains while
+    // keeping them deterministic and continuous across surface coordinates.
+    const float warpA = valueNoise3(restLocal * 73.0f + glm::vec3(3.1f, 1.7f, 5.3f),
+                                    seed) - 0.5f;
+    const float warpB = valueNoise3(restLocal * 118.0f + glm::vec3(7.2f, 2.8f, 4.4f),
+                                    seed ^ 0x51ed270bu) - 0.5f;
+    const float patchNoise =
+        valueNoise3(restLocal * 96.0f + glm::vec3(0.7f, 6.3f, 2.1f),
+                    seed ^ 0x27d4eb2fu);
+    const float patchMask = 0.42f + 0.58f * smoothStep(0.20f, 0.78f, patchNoise);
+
+    // Localised anatomical envelope: forehead/cheek broad, periorbital/
+    // perioral/ear creases concentrated around their feature centres with a
+    // non-zero floor so the region never drops to zero abruptly.
+    float centreMask = 1.0f;
+    const CharacterRegion localRegion = regionId;
+    if (localRegion == CharacterRegion::LeftEye ||
+        localRegion == CharacterRegion::RightEye ||
+        localRegion == CharacterRegion::Mouth ||
+        localRegion == CharacterRegion::LeftEar ||
+        localRegion == CharacterRegion::RightEar ||
+        localRegion == CharacterRegion::Nose) {
+        const float radius = glm::length(restLocal - spec.centre);
+        const float limit = (localRegion == CharacterRegion::LeftEar ||
+                             localRegion == CharacterRegion::RightEar)
+                                ? 0.075f
+                                : 0.085f;
+        centreMask = 0.30f + 0.70f * (1.0f - smoothStep(limit * 0.55f,
+                                                         limit, radius));
+    } else if (localRegion == CharacterRegion::Face ||
+               localRegion == CharacterRegion::Head) {
+        // Forehead/cheek front surface; keep a broad floor for scalp/back.
+        const float front = smoothStep(-0.02f, 0.045f, restLocal.z);
+        centreMask = 0.45f + 0.55f * front;
+    } else if (localRegion == CharacterRegion::Abdomen ||
+               localRegion == CharacterRegion::Thorax ||
+               localRegion == CharacterRegion::Pelvis) {
+        const float front = smoothStep(-0.06f, 0.03f, restLocal.z);
+        centreMask = 0.55f + 0.45f * front;
+    }
+
+    // Primary anatomical fold direction plus a weaker cross-fold modulated by
+    // the second warp; wrinkles remain absent unless `driver` > 0 above.
+    const float coordA = glm::dot(restLocal - spec.centre, spec.direction) *
+                             spec.frequency +
+                         warpA * 2.4f + float(regionId) * 0.61f;
+    const glm::vec3 crossDir = glm::normalize(
+        spec.direction + glm::vec3(0.35f, -0.18f, 0.22f));
+    const float coordB = glm::dot(restLocal - spec.centre, crossDir) *
+                             (spec.frequency * 0.63f) +
+                         warpB * 2.0f + float(regionId) * 1.07f;
+    const float ridgeA = std::pow(0.5f + 0.5f * std::cos(coordA), 2.3f);
+    const float ridgeB = std::pow(0.5f + 0.5f * std::cos(coordB), 3.2f);
+    const float shaped = (0.76f * ridgeA + 0.24f * ridgeB) * patchMask *
+                         centreMask * facial;
+    const float pattern = clamp01(0.28f + 0.72f * shaped);
     return clamp01(driver * pattern * (0.55f + 0.45f * driver));
 }
 
@@ -227,5 +539,6 @@ float SkinParameters::totalThicknessMm(CharacterRegion r) const {
     const SkinRegionModifiers& m = region[static_cast<size_t>(r)];
     const float thicknessScale = 0.5f * (m.elasticity + m.tension);
     return (epidermisThicknessMm + dermisThicknessMm) *
-           (0.85f + 0.15f * thicknessScale);
+           (0.85f + 0.15f * thicknessScale) *
+           regionThicknessScale(r);
 }

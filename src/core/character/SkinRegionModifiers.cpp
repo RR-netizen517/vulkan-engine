@@ -21,4 +21,12 @@ void SkinRegionModifiers::sanitize() {
     sss = clampModifier(sss);
     oiliness = clampModifier(oiliness);
     melanin = clampModifier(melanin);
+    thickness = clampModifier(thickness);
+    poreFrequency = clampModifier(poreFrequency);
+    poreIntensity = clampModifier(poreIntensity);
+    microNormal = clampModifier(microNormal);
+    fineDetail = clampModifier(fineDetail);
+    macroColour = clampModifier(macroColour);
+    follicle = clampModifier(follicle);
+    freckle = clampModifier(freckle);
 }
