@@ -46,8 +46,11 @@ struct DynamicSdfBodyGpu {
     // boundsMin/boundsMax; shape = (primitiveCount, sweptSegmentCount,
     // primitiveNodeCount, groupCount); cutMin = (primitiveWordOffset,
     // segmentWordOffset, primitiveNodeWordOffset, groupWordOffset); cutMax =
-    // (groupNodeWordOffset, groupBvhRootNode, maxBlendRadius, groupNodeCount)
-    // in set=2 binding=7 vec4 words (see CharacterSdfPackedField). meta.x seed,
+    // (groupNodeWordOffset, groupBvhRootNode, skinSidecarWordOffset,
+    // groupNodeCount) in set=2 binding=7 vec4 words (see
+    // CharacterSdfPackedField/CharacterSkinGpuSidecar; cutMax.z replaces the
+    // unused max-blend metadata with the compact skin/material sidecar word
+    // offset, 0 when absent). meta.x seed,
     // meta.y/z reserved (0), meta.w = 12. wall0/wall1/home/carveCenter carry
     // benign far-away brick-wall parameters so the water-only legacy dynamic
     // SDF module (frozen for RADV pipeline-cache stability) misses character
