@@ -1135,8 +1135,9 @@ bellies locally displace existing skin primitives rather than adding skin
 per muscle. Continuous validation coverage expands to 36 camera views
 (original 17 preserved); the v2 skin material adds seven appended inspection
 modes (25 visualization modes total) and expands \code{VULKAN_HUMAN_ANATOMY_SWEEP}
-to 70 frames (49 original unchanged, 14 detail low/high pairs at
-\code{closeup-skin-cheek}, 7 inspection frames); earlier wet-labelled Maximum
+to 72 frames (49 original unchanged, 14 detail low/high pairs at
+\code{closeup-skin-cheek}, 7 inspection frames, and 2 appended lighting frames
+\code{keydir_grazing_cheek} / \code{keydir_backlight_eyelid}); earlier wet-labelled Maximum
 captures live under \fpath{logs/human-facial-skin-detail-upgrade/}, and v2
 evidence/captures live under \fpath{logs/human-procedural-skin-material/}.
 \textbf{Evidence:} \fpath{src/core/character/FacialParameters.*},
@@ -1182,8 +1183,11 @@ palm/sole dermatoglyphic ridges with outward-normal side detection, three-stop
 melanin, coherent macro colour, filtered freckles, regional perfusion,
 melanin/oiliness-aware roughness/specular, wrapped diffuse + thin-region
 backlit transmission SSS, and anatomical creases; broadening the validation
-sweep to 70 frames (49 unchanged + 14 detail low/high pairs +
-7 inspection frames) while the 36 camera views stay unchanged. \textbf{Consequences:}
+sweep to 72 frames (49 unchanged + 14 detail low/high pairs +
+7 inspection frames + 2 appended lighting frames: \code{keydir_grazing_cheek}
+at \code{closeup-skin-cheek} with key direction 0.95,-0.12,-0.02 and
+\code{keydir_backlight_eyelid} at \code{closeup-skin-eyelid} with key
+direction 0.10,-0.25,0.92) while the 36 camera views stay unchanged. \textbf{Consequences:}
 all new controls are serializable with older-profile defaults and rebuild the
 sidecar through the existing dirty-region commit path; no new pipeline or
 geometry is added; GPU measurements and the validation campaign are reported

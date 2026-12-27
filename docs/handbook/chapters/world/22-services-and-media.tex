@@ -802,15 +802,18 @@ for a selected view) and constant camera tracks; the
 (\code{human-anatomy-validation}, \code{human_anatomy}) request the scene,
 save \code{human_anatomy_validation.vkanim} + \code{manifest.json} +
 \code{frame_000000.png}..\code{frame_000035.png} into \code{VULKAN_ANIMATION_OUTPUT}
-and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds a 70-frame batched
+and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds a 72-frame batched
 validation sweep project: the original 49 frames unchanged first
 (skin/lash/blink/toe/mode/pose/key-light variants), then 14 detail low/high
 pairs at \code{closeup-skin-cheek} (pore frequency, pore intensity,
 micro-normal, fine detail, macro colour, follicle and freckle at 0.05/0.95),
 then seven inspection frames (skin-albedo/pores/normals/roughness/pigmentation/
-SSS at \code{closeup-skin-cheek} and \code{skin-regions} at \code{front})
-through an optional per-frame view sequence and per-frame profile commits; the
-36 validation camera views are unchanged. Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
+SSS at \code{closeup-skin-cheek} and \code{skin-regions} at \code{front}), and
+finally two appended lighting frames: \code{keydir_grazing_cheek}
+(\code{closeup-skin-cheek}, key direction 0.95,-0.12,-0.02) and
+\code{keydir_backlight_eyelid} (\code{closeup-skin-eyelid}, key direction
+0.10,-0.25,0.92) through an optional per-frame view sequence and per-frame
+profile commits; the 36 validation camera views are unchanged. Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
 \code{VULKAN_HUMAN_ANATOMY_VALIDATION_SCENE=1}),
 \code{VULKAN_HUMAN_ANATOMY_VIEW}, \code{VULKAN_HUMAN_ANATOMY_POSE},
 \code{VULKAN_HUMAN_ANATOMY_MODE}, skin/eyelash/blink config overrides
