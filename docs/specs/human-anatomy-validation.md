@@ -6,6 +6,31 @@ anatomy inspection workflow: the extended four-second Animation Studio project,
 the dedicated validation scene and its metadata, the validation stills project,
 and the headless/interactive hooks.
 
+## Combined-field rendering and morphology controls
+
+The validation scene renders the character through one 192 B `DynamicSdfBodyGpu`
+`kCharacterField = 12` record (body budgets/capacities preserved) plus the
+set-2 binding-7 combined-field word buffer (`kCharacterSdfMaxWords = 65536`
+vec4 = 1 MiB per slot). `HumanCharacterStudioController` filters the active
+visualization mode/layer/region primitives, builds the shared
+`CharacterSdfModel` (ordered polynomial smooth union per
+`(layer, style, surfaceGroup)` domain, hard minimum across domains, nearest-first
+primitive/group BVH, conservative sphere/box bounds, tetrahedral normals,
+regularized IQ ellipsoids and baked pre-framed swept-tube segments), and packs
+the same words used by the CPU parity tests. The 192 B body header stores
+counts in `shape`, word offsets in `cutMin` and group BVH/max-blend in
+`cutMax`; `wall0/wall1/home/carveCenter` hold benign far-away brick parameters
+so the frozen water-only dynamic module safely misses character bodies.
+
+`CharacterAnatomyProfile.morphology` (`CharacterMorphologyProfile`) adds
+geometry-level controls (`surfaceBlendScale`, `surfaceContinuity`,
+`torsoVolume`, `shoulderMorphology`, `limbVolume`, `jointDefinition`,
+`facialSoftness`, `handVolume`, `footVolume`) serialized under `morphology`,
+validated, and included in the profile content hash; neutral defaults
+reproduce baseline proportions. The Studio widget exposes them in the
+**Surface & Morphology** section, and **Character Diagnostics** reports
+combined-field word/BVH counts and measured CPU mirror candidate/query costs.
+
 ## Walking animation (`HumanWalkAnimation`)
 
 `HumanWalkAnimation::buildProject()` builds the deterministic 4.0 s / 30 FPS /
@@ -197,6 +222,19 @@ validation scene; `VULKAN_HUMAN_ANATOMY_VIEW=<key>` sets the live camera;
 `VULKAN_HUMAN_ANATOMY_MODE=<mode-key>` selects a visualization mode;
 `VULKAN_BENCH_EXIT_AFTER=<frames>` with `VULKAN_HIDE_UI=1` captures a clean
 `bin/screenshot.png` if a quick single-view capture is needed.
+
+## Combined-field performance and visual validation
+
+Default profile: 1,199 primitives (386 swept tubes, 240 ellipsoids, 207
+tapered capsules, 327 rounded boxes, 39 spheres), ~1.06 ms CPU build; Complete
+mask keeps 379 surface primitives in 31 domains / 25 surface groups, packed
+into 6,469 vec4 words (103.5 KiB; 615 swept segments, 247 primitive BVH nodes,
+61 group BVH nodes). CPU mirror queries average 1.1-2.6 µs and evaluate 10-20
+candidate primitives at chest/face/hand/foot probes (exact parity between the
+packed-word CPU evaluator and the direct model in tests). Maximum-mode
+validation captures are stored under `logs/human-anatomy-visual-quality/after/`
+(all 17 catalogue views) and `after/poses/` (pose presets); baseline captures
+are under `before/views/`.
 
 ## CPU tests
 

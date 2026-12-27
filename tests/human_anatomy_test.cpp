@@ -45,6 +45,10 @@
 #include "src/geometry/character/CharacterAnatomyDeformer.hpp"
 #include "src/geometry/character/CharacterGeometryLibrary.hpp"
 #include "src/geometry/character/CharacterGeometryTemplate.hpp"
+#include "src/geometry/character/CharacterSdfModel.hpp"
+#include "src/geometry/character/CharacterSdfPackedField.hpp"
+#include "src/geometry/character/CharacterSdfQueryStats.hpp"
+#include "src/geometry/character/CharacterSurfaceGroup.hpp"
 #include "src/geometry/character/CharacterMaterialStyle.hpp"
 #include "src/world/characters/CharacterGait.hpp"
 #include "src/world/characters/CharacterInstance.hpp"
@@ -131,6 +135,7 @@ static bool primitivesEqual(const std::vector<CharacterPrimitive>& a,
         if (glm::length(a[i].radii - b[i].radii) > 1.0e-6f) return false;
         if (std::abs(a[i].blendRadius - b[i].blendRadius) > 1.0e-6f)
             return false;
+        if (a[i].surfaceGroup != b[i].surfaceGroup) return false;
     }
     return true;
 }
@@ -2360,6 +2365,435 @@ static void testSweptAnatomySdf() {
     }
 }
 
+
+static void testGroupedCompositionAndGpuModel() {
+    // Explicit connectivity group isolation: same layer and style but
+    // different surface groups must hard-min, not blend.
+    CharacterPrimitive a = makeTestSphere(
+        {0.0f, 0.0f, 0.0f}, 0.10f, CharacterMaterialStyle::Bone,
+        AnatomicalLayer::Bone, CharacterRegion::Head, CharacterBoneId::Head);
+    CharacterPrimitive b = makeTestSphere(
+        {0.14f, 0.0f, 0.0f}, 0.10f, CharacterMaterialStyle::Bone,
+        AnatomicalLayer::Bone, CharacterRegion::Head, CharacterBoneId::Head);
+    a.blendRadius = 0.05f;
+    b.blendRadius = 0.05f;
+    const glm::vec3 probe(0.07f, 0.0f, 0.0f);
+    const float hardMin = std::min(
+        CharacterGeometryTemplate::evaluatePrimitive(a, probe),
+        CharacterGeometryTemplate::evaluatePrimitive(b, probe));
+    a.surfaceGroup = 1u;
+    b.surfaceGroup = 2u;
+    CharacterGeometryTemplate isolated({a, b});
+    check(closef(isolated.evaluateLocal(probe), hardMin, 1.0e-5f),
+          "distinct surface groups do not smooth-blend in one layer");
+    b.surfaceGroup = 1u;
+    CharacterGeometryTemplate connected({a, b});
+    check(connected.evaluateLocal(probe) < hardMin - 1.0e-4f,
+          "same surface group smooth-blends within a layer");
+
+    // Material style separation and winning style attribution.
+    CharacterPrimitive c = a;
+    c.center = {0.14f, 0.0f, 0.0f};
+    c.style = CharacterMaterialStyle::SkinEpidermis;
+    c.layer = AnatomicalLayer::SkinEpidermis;
+    CharacterGeometryTemplate mixedStyle({a, c});
+    const glm::vec3 nearSkin(0.17f, 0.0f, 0.0f);
+    AnatomicalLayer outLayer = AnatomicalLayer::Bone;
+    CharacterMaterialStyle outStyle = CharacterMaterialStyle::Bone;
+    uint32_t outGroup = 0u;
+    (void)mixedStyle.evaluateLocalWithStyle(nearSkin, outLayer, outStyle,
+                                            &outGroup);
+    check(outStyle == CharacterMaterialStyle::SkinEpidermis &&
+              outLayer == AnatomicalLayer::SkinEpidermis && outGroup == 1u,
+          "combined field attributes nearest primitive material style");
+    const float skinPrim = CharacterGeometryTemplate::evaluatePrimitive(c, nearSkin);
+    const float bonePrim = CharacterGeometryTemplate::evaluatePrimitive(a, nearSkin);
+    check(closef(mixedStyle.evaluateLocal(nearSkin),
+                 std::min(skinPrim, bonePrim), 1.0e-5f),
+          "different material styles keep a hard boundary");
+
+    // Builder assigns explicit surface groups across regions/layers.
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile profile = CharacterAnatomyProfile::defaultHuman();
+    const auto prims = CharacterAnatomyBuilder::buildAll(skeleton, profile);
+    std::set<uint32_t> groups;
+    int skinBody = 0, legacyGrouped = 0, leftEye = 0, rightEye = 0;
+    std::set<uint32_t> muscleGroups;
+    for (const CharacterPrimitive& p : prims) {
+        groups.insert(p.surfaceGroup);
+        if (p.surfaceGroup == CharacterSurfaceGroupId::kLegacyLayer)
+            ++legacyGrouped;
+        if (p.layer == AnatomicalLayer::SkinEpidermis &&
+            p.style == CharacterMaterialStyle::SkinEpidermis) {
+            if (p.surfaceGroup == CharacterSurfaceGroupId::kSkinBody)
+                ++skinBody;
+        }
+        if (p.layer == AnatomicalLayer::Muscle)
+            muscleGroups.insert(p.surfaceGroup);
+        if (p.style == CharacterMaterialStyle::EyeSclera) {
+            if (p.region == CharacterRegion::LeftEye) ++leftEye;
+            if (p.region == CharacterRegion::RightEye) ++rightEye;
+        }
+        if (p.style == CharacterMaterialStyle::SkinEpidermis &&
+            (p.region == CharacterRegion::Thorax ||
+             p.region == CharacterRegion::Abdomen ||
+             p.region == CharacterRegion::Pelvis ||
+             p.region == CharacterRegion::LeftUpperArm ||
+             p.region == CharacterRegion::Neck)) {
+            check(p.surfaceGroup == CharacterSurfaceGroupId::kSkinBody,
+                  "adjacent skin regions share one connectivity group");
+        }
+    }
+    check(legacyGrouped == 0, "builder assigns explicit surface groups");
+    check(skinBody > 100 && groups.size() > 100,
+          "surface groups span connected skin and distinct structures");
+    check(muscleGroups.size() >= 50,
+          "individual muscles remain separate surface groups");
+    check(leftEye > 0 && rightEye > 0,
+          "left/right eyes are separate surface groups");
+    int skinGroupCount = 0;
+    for (uint32_t g : groups) {
+        if (g == CharacterSurfaceGroupId::kSkinBody) ++skinGroupCount;
+    }
+    check(skinGroupCount == 1, "skin body connectivity group unique");
+
+    // Shared CPU/GPU model: packed word layout parity + conservative bounds.
+    CharacterSdfModel model;
+    model.build(prims, 1.0f);
+    check(model.valid() && model.primitiveCount() == prims.size() &&
+              model.domainCount() > 50 && model.surfaceGroupCount() > 50,
+          "character SDF model builds domains/groups from primitives");
+    std::vector<glm::vec4> words;
+    CharacterSdfPackedField field;
+    model.packGpuWords(words, field);
+    check(field.valid && !words.empty() &&
+              field.primitiveCount == prims.size() &&
+              words.size() == field.groupNodeOffset +
+                  field.groupNodeCount * 4u,
+          "GPU word packing produces complete aligned layout");
+    check(field.boundsMin.x <= model.boundsMin().x &&
+              field.boundsMax.x >= model.boundsMax().x,
+          "packed field carries conservative world bounds");
+    glm::vec3 unionMin(1.0e30f), unionMax(-1.0e30f);
+    computeBounds(prims, &unionMin, &unionMax);
+    check(model.boundsMin().x <= unionMin.x - model.maxBlendRadius() * 0.9f &&
+              model.boundsMax().x >= unionMax.x + model.maxBlendRadius() * 0.9f,
+          "model bounds expand for smooth-union reach");
+
+    float maxPackedError = 0.0f;
+    float maxTemplateError = 0.0f;
+    int styleMatches = 0;
+    CharacterGeometryTemplate tpl(prims);
+    for (int i = 0; i < 40; ++i) {
+        const float u = static_cast<float>((i * 17) % 40) / 39.0f;
+        const float v = static_cast<float>((i * 29) % 40) / 39.0f;
+        const float w = static_cast<float>((i * 13) % 40) / 39.0f;
+        const glm::vec3 p = glm::mix(unionMin - glm::vec3(0.02f),
+                                     unionMax + glm::vec3(0.02f),
+                                     glm::vec3(u, v, w));
+        const float direct = model.evaluate(p);
+        AnatomicalLayer ml = AnatomicalLayer::Bone;
+        CharacterMaterialStyle ms = CharacterMaterialStyle::Bone;
+        uint32_t mg = 0u;
+        model.evaluateWithLayerAndStyle(p, kAllAnatomicalLayersMask, ml, ms, mg);
+        CharacterMaterialStyle packedStyle = CharacterMaterialStyle::Bone;
+        AnatomicalLayer packedLayer = AnatomicalLayer::Bone;
+        uint32_t packedGroup = 0u;
+        const float packed = CharacterSdfModel::evaluatePackedWords(
+            words, field, p, kAllAnatomicalLayersMask, &packedStyle,
+            &packedLayer, &packedGroup);
+        maxPackedError = std::max(maxPackedError, std::abs(direct - packed));
+        if (direct < 10.0f && ms == packedStyle && ml == packedLayer &&
+            mg == packedGroup)
+            ++styleMatches;
+        maxTemplateError = std::max(
+            maxTemplateError, std::abs(direct - tpl.evaluateLocal(p)));
+    }
+    check(maxPackedError < 1.0e-4f,
+          "packed GPU word evaluation matches direct CPU model");
+    check(maxTemplateError < 1.0e-4f,
+          "template and deformer model evaluate the same combined field");
+    check(styleMatches > 0,
+          "packed layout preserves layer/style/surface-group attribution");
+
+    // Layer mask and per-layer distances stay consistent with grouped model.
+    const glm::vec3 chest(0.0f, 1.38f, 0.16f);
+    std::array<float, kAnatomicalLayerCount> layerDistances;
+    model.evaluateLayerDistances(chest, layerDistances);
+    float minLayer = 1.0e30f;
+    for (float d : layerDistances) minLayer = std::min(minLayer, d);
+    check(closef(model.evaluate(chest), minLayer, 1.0e-4f),
+          "grouped field equals minimum across layer subfields");
+    check(closef(model.evaluate(chest,
+                  anatomicalLayerBit(AnatomicalLayer::SkinEpidermis)),
+                 model.evaluateLayer(chest, AnatomicalLayer::SkinEpidermis),
+                 1.0e-4f),
+          "grouped layer mask equals explicit layer evaluation");
+
+    // Conservative Lipschitz field and BVH pruning exactness/stats.
+    CharacterSdfQueryStats stats;
+    const float nearChest = model.evaluate(chest, kAllAnatomicalLayersMask,
+                                           &stats);
+    check(std::isfinite(nearChest) && stats.primitivesEvaluated > 0 &&
+              stats.primitivesEvaluated < prims.size() &&
+              stats.groupNodesVisited > 0,
+          "BVH prunes candidate primitives while evaluating the field");
+    bool lipschitzOk = true;
+    const glm::vec3 dir = glm::normalize(glm::vec3(0.4f, 0.7f, 0.5f));
+    const float step = 0.0015f;
+    for (int i = 0; i < 120; ++i) {
+        const float u = static_cast<float>((i * 31) % 100) / 100.0f;
+        const float v = static_cast<float>((i * 47) % 100) / 100.0f;
+        const float w = static_cast<float>((i * 59) % 100) / 100.0f;
+        const glm::vec3 p(-0.28f + 0.56f * u, 0.05f + 1.72f * v,
+                          -0.16f + 0.32f * w);
+        const float f0 = model.evaluate(p);
+        const float f1 = model.evaluate(p + dir * step);
+        if (!std::isfinite(f0) || !std::isfinite(f1) ||
+            std::abs(f1 - f0) > step * 1.15f + 1.0e-5f)
+            lipschitzOk = false;
+    }
+    check(lipschitzOk, "combined grouped field respects 1-Lipschitz bound");
+    glm::vec3 n(0.0f);
+    check(model.evaluateNormal(chest, n) && finiteVec3(n) &&
+              closef(glm::length(n), 1.0f, 1.0e-3f),
+          "combined field normal finite and unit length");
+
+    // Point outside conservative bounds stays outside the surface.
+    const glm::vec3 farPoint = model.boundsMax() + glm::vec3(0.2f);
+    check(model.evaluate(farPoint) > 0.0f,
+          "conservative character bounds enclose the zero level set");
+}
+
+
+static void testMorphologyAndAnatomicalContinuity() {
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile base = CharacterAnatomyProfile::defaultHuman();
+    check(base.morphology.valid() &&
+              closef(base.morphology.effectiveSurfaceBlendScale(), 1.0f),
+          "default morphology is neutral and validates");
+    CharacterAnatomyProfile badMorph = base;
+    badMorph.morphology.surfaceBlendScale = 5.0f;
+    check(!badMorph.validate(), "out-of-range morphology rejected");
+    CharacterAnatomyProfile morphRound = base;
+    morphRound.morphology.surfaceBlendScale = 1.6f;
+    morphRound.morphology.surfaceContinuity = 0.8f;
+    morphRound.morphology.torsoVolume = 1.15f;
+    morphRound.morphology.limbVolume = 1.10f;
+    morphRound.morphology.shoulderMorphology = 0.75f;
+    morphRound.morphology.jointDefinition = 0.7f;
+    morphRound.morphology.facialSoftness = 0.7f;
+    morphRound.morphology.handVolume = 1.1f;
+    morphRound.morphology.footVolume = 1.1f;
+    std::string error;
+    check(morphRound.validate(&error), "edited morphology validates: " + error);
+    CharacterAnatomyProfile morphLoaded;
+    check(morphLoaded.fromJson(morphRound.toJson(), &error) &&
+              closef(morphLoaded.morphology.torsoVolume, 1.15f) &&
+              closef(morphLoaded.morphology.shoulderMorphology, 0.75f) &&
+              closef(morphLoaded.morphology.footVolume, 1.1f) &&
+              morphLoaded.contentHash() == morphRound.contentHash(),
+          "morphology JSON round-trip and content hash");
+    const auto basePrims = CharacterAnatomyBuilder::buildAll(skeleton, base);
+    const auto morphPrims =
+        CharacterAnatomyBuilder::buildAll(skeleton, morphRound);
+    auto skinBoundsFor = [](const std::vector<CharacterPrimitive>& list,
+                            CharacterRegion region) {
+        glm::vec3 mn(1.0e30f), mx(-1.0e30f);
+        bool any = false;
+        for (const CharacterPrimitive& p : list) {
+            if (p.region != region ||
+                p.layer != AnatomicalLayer::SkinEpidermis ||
+                p.style != CharacterMaterialStyle::SkinEpidermis)
+                continue;
+            glm::vec3 a, b;
+            CharacterGeometryTemplate::computePrimitiveBounds(p, a, b);
+            mn = glm::min(mn, a);
+            mx = glm::max(mx, b);
+            any = true;
+        }
+        return std::pair<glm::vec3, glm::vec3>(
+            any ? mn : glm::vec3(0.0f), any ? mx : glm::vec3(0.0f));
+    };
+    const auto baseTorso = skinBoundsFor(basePrims, CharacterRegion::Thorax);
+    const auto morphTorso = skinBoundsFor(morphPrims, CharacterRegion::Thorax);
+    check(morphTorso.second.x > baseTorso.second.x + 0.005f &&
+              morphTorso.second.z > baseTorso.second.z + 0.003f,
+          "torso morphology control changes torso skin silhouette");
+    const auto baseThigh = skinBoundsFor(basePrims, CharacterRegion::LeftThigh);
+    const auto morphThigh = skinBoundsFor(morphPrims, CharacterRegion::LeftThigh);
+    check(morphThigh.second.x > baseThigh.second.x + 0.002f,
+          "limb morphology changes thigh volume");
+    const auto baseHand = skinBoundsFor(basePrims, CharacterRegion::LeftHand);
+    const auto morphHand = skinBoundsFor(morphPrims, CharacterRegion::LeftHand);
+    check(morphHand.second.x > baseHand.second.x + 0.002f ||
+              morphHand.second.y > baseHand.second.y + 0.002f ||
+              morphHand.second.z > baseHand.second.z + 0.001f,
+          "hand morphology changes palm volume");
+    const auto baseFoot = skinBoundsFor(basePrims, CharacterRegion::LeftFoot);
+    const auto morphFoot = skinBoundsFor(morphPrims, CharacterRegion::LeftFoot);
+    check(morphFoot.second.x > baseFoot.second.x + 0.001f,
+          "foot morphology changes foot volume");
+
+    // Surface blend scale/continuity changes the composed field directly.
+    CharacterPrimitive a = makeTestSphere(
+        {0.0f, 0.0f, 0.0f}, 0.10f, CharacterMaterialStyle::SkinEpidermis,
+        AnatomicalLayer::SkinEpidermis, CharacterRegion::Head,
+        CharacterBoneId::Head);
+    CharacterPrimitive b = makeTestSphere(
+        {0.14f, 0.0f, 0.0f}, 0.10f, CharacterMaterialStyle::SkinEpidermis,
+        AnatomicalLayer::SkinEpidermis, CharacterRegion::Head,
+        CharacterBoneId::Head);
+    a.surfaceGroup = b.surfaceGroup = 1u;
+    a.blendRadius = b.blendRadius = 0.04f;
+    CharacterSdfModel blendBase;
+    CharacterSdfModel blendStrong;
+    blendBase.build({a, b}, 1.0f);
+    blendStrong.build({a, b}, morphRound.morphology.effectiveSurfaceBlendScale());
+    const glm::vec3 seam(0.07f, 0.0f, 0.0f);
+    check(blendStrong.evaluate(seam) < blendBase.evaluate(seam) - 1.0e-4f,
+          "surface blend scale strengthens smooth-union composition");
+
+    // Shoulder / neck / hip / wrist / ankle / face / hands / feet continuity:
+    // joint and transition probe points are inside the continuous skin field.
+    CharacterSdfModel model;
+    model.build(basePrims, 1.0f);
+    const uint32_t skinMask = anatomicalLayerBit(AnatomicalLayer::SkinEpidermis);
+    struct Probe { glm::vec3 p; const char* what; };
+    const Probe probes[] = {
+        {{0.172f, 1.475f, 0.0f}, "shoulder-to-torso skin overlap"},
+        {{0.205f, 1.470f, 0.0f}, "shoulder skin cap"},
+        {{0.205f, 1.225f, 0.0f}, "elbow skin overlap"},
+        {{0.205f, 0.975f, 0.0f}, "wrist skin overlap"},
+        {{0.0f, 1.535f, 0.0f}, "neck-to-torso skin overlap"},
+        {{0.0f, 1.640f, 0.0f}, "neck-to-head skin overlap"},
+        {{0.090f, 0.965f, 0.0f}, "hip-to-pelvis skin overlap"},
+        {{0.090f, 0.520f, 0.0f}, "knee skin overlap"},
+        {{0.090f, 0.085f, 0.0f}, "ankle skin overlap"},
+        {{0.0f, 1.050f, 0.100f}, "abdomen-to-hip front skin"},
+        {{0.0f, 1.300f, 0.110f}, "abdomen-to-thorax front skin"},
+        {{0.0f, 1.720f, 0.085f}, "nose-to-face skin root"},
+        {{0.229f, 0.897f, 0.006f}, "palm-to-index-finger skin"},
+        {{0.068f, 0.030f, 0.052f}, "forefoot-to-hallux skin"},
+    };
+    for (const Probe& probe : probes) {
+        const float d = model.evaluate(probe.p, skinMask);
+        check(d < 0.0f && std::isfinite(d),
+              std::string("continuous skin at ") + probe.what);
+    }
+
+    // Torso front silhouette sampled vertically must be continuous (no
+    // thorax/abdomen/pelvis ledge). Find first skin crossing along -Z.
+    float maxStep = 0.0f;
+    float previousZ = 0.0f;
+    bool havePrevious = false;
+    for (int i = 0; i <= 55; ++i) {
+        const float y = 0.90f + 0.012f * static_cast<float>(i);
+        float lo = 0.0f, hi = 0.24f;
+        if (model.evaluate({0.0f, y, hi}, skinMask) <= 0.0f) continue;
+        for (int it = 0; it < 28; ++it) {
+            const float mid = 0.5f * (lo + hi);
+            if (model.evaluate({0.0f, y, mid}, skinMask) <= 0.0f) lo = mid;
+            else hi = mid;
+        }
+        const float surfaceZ = 0.5f * (lo + hi);
+        if (havePrevious) maxStep = std::max(maxStep, std::abs(surfaceZ - previousZ));
+        previousZ = surfaceZ;
+        havePrevious = true;
+    }
+    check(havePrevious && maxStep < 0.016f,
+          "torso front silhouette transitions continuously (max step " +
+              std::to_string(maxStep) + ")");
+
+    // Breathing/posture remain continuous on the new model and performance
+    // acceleration prunes candidates.
+    CharacterSdfQueryStats stats;
+    const glm::vec3 chestProbe(0.0f, 1.38f, 0.16f);
+    std::vector<CharacterPrimitive> completePrims;
+    const uint32_t completeMask = characterVisualizationLayerMask(
+        CharacterVisualizationMode::Complete);
+    for (const CharacterPrimitive& p : basePrims) {
+        if ((completeMask & anatomicalLayerBit(p.layer)) != 0u)
+            completePrims.push_back(p);
+    }
+    CharacterSdfModel completeModel;
+    completeModel.build(completePrims, 1.0f);
+    completeModel.evaluate(chestProbe, kAllAnatomicalLayersMask, &stats);
+    check(stats.primitivesEvaluated > 0 &&
+              stats.primitivesEvaluated < 150u &&
+              stats.primitivesEvaluated < completePrims.size(),
+          "combined-field acceleration keeps candidate count bounded");
+    std::vector<glm::vec4> words;
+    CharacterSdfPackedField field;
+    model.packGpuWords(words, field);
+    check(field.valid && words.size() * sizeof(glm::vec4) < 1024u * 1024u,
+          "character word buffer fits the 1 MiB GPU budget");
+
+    CharacterAnatomyDeformer deformer;
+    deformer.configure(skeleton, base);
+    SkeletonPose rest;
+    deformer.update(rest, nullptr, 0.0f, 0.0f, true);
+    bool poseFinite = true;
+    bool poseNormals = true;
+    for (size_t pi = 0; pi < kPosePresetCount; ++pi) {
+        SkeletonPose pose;
+        HandParameters lh, rh;
+        FacialParameters face;
+        PosePresetCatalogue::apply(static_cast<PosePreset>(pi), pose, &lh, &rh,
+                                   &face);
+        deformer.update(pose, nullptr, 0.0f, 0.0f, false);
+        for (int i = 0; i < 24; ++i) {
+            const float u = static_cast<float>((i * 19) % 40) / 39.0f;
+            const float v = static_cast<float>((i * 31) % 40) / 39.0f;
+            const glm::vec3 p(-0.24f + 0.48f * u, 0.10f + 1.62f * v,
+                              0.10f);
+            const float d = deformer.evaluateSdf(p);
+            if (!std::isfinite(d)) poseFinite = false;
+            glm::vec3 n(0.0f);
+            if (deformer.evaluateNormal(p, n)) {
+                if (!finiteVec3(n) || !closef(glm::length(n), 1.0f, 2.0e-3f))
+                    poseNormals = false;
+            }
+        }
+    }
+    check(poseFinite, "all pose presets produce finite combined anatomy field");
+    check(poseNormals, "all pose presets produce stable unit normals");
+
+    // Small pose-step continuity at shoulder and knee.
+    auto sampleField = [&](const SkeletonPose& pose, CharacterRegion region,
+                           const glm::vec3& origin) {
+        deformer.update(pose, nullptr, 0.0f, 0.0f, false);
+        std::vector<float> values;
+        for (int i = 0; i < 36; ++i) {
+            const float u = static_cast<float>((i * 13) % 36) / 35.0f;
+            const float v = static_cast<float>((i * 23) % 36) / 35.0f;
+            values.push_back(deformer.evaluateSdf(
+                origin + glm::vec3(0.10f * u, 0.10f * v, 0.06f * u)));
+        }
+        (void)region;
+        return values;
+    };
+    auto checkSmallStep = [&](CharacterBoneId bone, const glm::vec3& origin,
+                              float a0, float a1, const char* label) {
+        SkeletonPose p0 = rest, p1 = rest;
+        p0.localRotations[static_cast<size_t>(bone)] =
+            glm::angleAxis(glm::radians(a0), glm::vec3(1.0f, 0.0f, 0.0f));
+        p1.localRotations[static_cast<size_t>(bone)] =
+            glm::angleAxis(glm::radians(a1), glm::vec3(1.0f, 0.0f, 0.0f));
+        // Blend around rest by comparing two nearby angles.
+        const auto f0 = sampleField(p0, CharacterRegion::Thorax, origin);
+        const auto f1 = sampleField(p1, CharacterRegion::Thorax, origin);
+        float maxDelta = 0.0f;
+        for (size_t i = 0; i < f0.size(); ++i)
+            maxDelta = std::max(maxDelta, std::abs(f1[i] - f0[i]));
+        check(maxDelta < 0.02f, std::string("continuous deformation at ") + label);
+    };
+    checkSmallStep(CharacterBoneId::LeftElbow, {0.13f, 1.13f, -0.08f}, -20.0f,
+                   -21.0f, "elbow");
+    checkSmallStep(CharacterBoneId::LeftKnee, {0.05f, 0.42f, -0.06f}, 15.0f,
+                   16.0f, "knee");
+}
+
 int main() {
     testStableIdsAndSkeleton();
     testCatalogues();
@@ -2367,6 +2801,8 @@ int main() {
     testProfileVisualizationAndPresets();
     testMultilayerSdfAndDeformation();
     testSweptAnatomySdf();
+    testGroupedCompositionAndGpuModel();
+    testMorphologyAndAnatomicalContinuity();
     testExtendedGait();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
