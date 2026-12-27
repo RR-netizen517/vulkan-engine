@@ -52,6 +52,20 @@ const char* characterVisualizationModeKey(CharacterVisualizationMode mode) {
             return "superficial-muscles";
         case CharacterVisualizationMode::Regions:
             return "regions";
+        case CharacterVisualizationMode::SkinAlbedo:
+            return "skin-albedo";
+        case CharacterVisualizationMode::SkinPores:
+            return "skin-pores";
+        case CharacterVisualizationMode::SkinNormals:
+            return "skin-normals";
+        case CharacterVisualizationMode::SkinRoughness:
+            return "skin-roughness";
+        case CharacterVisualizationMode::SkinPigmentation:
+            return "skin-pigmentation";
+        case CharacterVisualizationMode::SkinSss:
+            return "skin-sss";
+        case CharacterVisualizationMode::SkinRegions:
+            return "skin-regions";
         case CharacterVisualizationMode::Count: break;
     }
     return "unknown";
@@ -82,6 +96,20 @@ const char* characterVisualizationModeDisplayName(
             return "Superficial Muscles";
         case CharacterVisualizationMode::Regions:
             return "Anatomical Regions";
+        case CharacterVisualizationMode::SkinAlbedo:
+            return "Skin Albedo";
+        case CharacterVisualizationMode::SkinPores:
+            return "Skin Pores";
+        case CharacterVisualizationMode::SkinNormals:
+            return "Skin Normals";
+        case CharacterVisualizationMode::SkinRoughness:
+            return "Skin Roughness";
+        case CharacterVisualizationMode::SkinPigmentation:
+            return "Skin Pigmentation";
+        case CharacterVisualizationMode::SkinSss:
+            return "Skin SSS";
+        case CharacterVisualizationMode::SkinRegions:
+            return "Skin Regional Parameters";
         case CharacterVisualizationMode::Count: break;
     }
     return "Unknown";
@@ -143,7 +171,30 @@ uint32_t characterVisualizationLayerMask(CharacterVisualizationMode mode) {
                    anatomicalLayerBit(AnatomicalLayer::Muscle) |
                    anatomicalLayerBit(AnatomicalLayer::Tendon) |
                    anatomicalLayerBit(AnatomicalLayer::Bone);
+        case CharacterVisualizationMode::SkinAlbedo:
+        case CharacterVisualizationMode::SkinPores:
+        case CharacterVisualizationMode::SkinNormals:
+        case CharacterVisualizationMode::SkinRoughness:
+        case CharacterVisualizationMode::SkinPigmentation:
+        case CharacterVisualizationMode::SkinSss:
+        case CharacterVisualizationMode::SkinRegions:
+            return anatomicalLayerBit(AnatomicalLayer::SkinEpidermis) |
+                   anatomicalLayerBit(AnatomicalLayer::SkinDermis);
         case CharacterVisualizationMode::Count: break;
     }
     return kSurfaceMask;
+}
+
+uint32_t characterVisualizationSkinInspectionMode(
+    CharacterVisualizationMode mode) {
+    switch (mode) {
+        case CharacterVisualizationMode::SkinAlbedo: return 1u;
+        case CharacterVisualizationMode::SkinPores: return 2u;
+        case CharacterVisualizationMode::SkinNormals: return 3u;
+        case CharacterVisualizationMode::SkinRoughness: return 4u;
+        case CharacterVisualizationMode::SkinPigmentation: return 5u;
+        case CharacterVisualizationMode::SkinSss: return 6u;
+        case CharacterVisualizationMode::SkinRegions: return 7u;
+        default: return 0u;
+    }
 }

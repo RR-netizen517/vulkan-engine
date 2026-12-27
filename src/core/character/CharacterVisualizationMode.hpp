@@ -25,6 +25,13 @@ enum class CharacterVisualizationMode : uint32_t {
     DeepMuscles,
     SuperficialMuscles,
     Regions,
+    SkinAlbedo,
+    SkinPores,
+    SkinNormals,
+    SkinRoughness,
+    SkinPigmentation,
+    SkinSss,
+    SkinRegions,
     Count
 };
 
@@ -37,6 +44,10 @@ const char* characterVisualizationModeDisplayName(
 bool characterVisualizationModeFromKey(const char* key,
                                        CharacterVisualizationMode& out);
 uint32_t characterVisualizationLayerMask(CharacterVisualizationMode mode);
+// Compact shader inspection id: 0 = normal shaded skin, 1..7 = the appended
+// SkinAlbedo..SkinRegions diagnostic modes.
+uint32_t characterVisualizationSkinInspectionMode(
+    CharacterVisualizationMode mode);
 inline bool characterVisualizationShowsLayer(CharacterVisualizationMode mode,
                                              AnatomicalLayer layer) {
     return (characterVisualizationLayerMask(mode) & anatomicalLayerBit(layer)) != 0u;

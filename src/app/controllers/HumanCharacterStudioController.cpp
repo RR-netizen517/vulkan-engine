@@ -1262,7 +1262,8 @@ void HumanCharacterStudioController::rebuildBodies() {
     const std::array<CharacterNailFrame, 20> nailFrames =
         CharacterAnatomyBuilder::extractNailFrames(primitives);
     const uint32_t skinWordOffset = CharacterSkinGpuSidecar::append(
-        characterWords_, profile.skin, wrinkleDrivers, nailFrames);
+        characterWords_, profile.skin, wrinkleDrivers, nailFrames,
+        characterVisualizationSkinInspectionMode(mode));
     uint32_t surfaceGroupCount = model.surfaceGroupCount();
     uint32_t domainCount = model.domainCount();
     uint32_t primitiveNodeCount = model.primitiveNodeCount();

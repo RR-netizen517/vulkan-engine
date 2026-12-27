@@ -746,17 +746,62 @@ void HumanCharacterStudioWidget::renderSkinEditor() {
             dirty |= kAllCharacterRegionsMask;
         }
     };
+    ImGui::TextDisabled("Skin inspection");
+    const uint32_t activeInspection =
+        characterVisualizationSkinInspectionMode(profile.visualizationMode);
+    const char* inspectionLabels[] = {
+        "Shaded Skin", "Skin Albedo", "Skin Pores", "Skin Normals",
+        "Skin Roughness", "Skin Pigmentation", "Skin SSS",
+        "Skin Regional Parameters"};
+    bool inspectionChanged = false;
+    if (ImGui::BeginCombo(
+            "Inspection Mode",
+            inspectionLabels[std::min(activeInspection, 7u)])) {
+        for (uint32_t i = 0u; i <= 7u; ++i) {
+            if (ImGui::Selectable(inspectionLabels[i], activeInspection == i)) {
+                if (i == 0u) {
+                    profile.visualizationMode = CharacterVisualizationMode::Skin;
+                } else {
+                    profile.visualizationMode =
+                        static_cast<CharacterVisualizationMode>(
+                            static_cast<uint32_t>(
+                                CharacterVisualizationMode::SkinAlbedo) +
+                            (i - 1u));
+                }
+                inspectionChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (activeInspection != 0u) {
+        ImGui::TextDisabled(
+            "Albedo: unlit palette. Pores: R pores / G follicles / B ridges. "
+            "Normals: perturbed micro-normal. Roughness: grayscale effective "
+            "roughness. Pigmentation: R melanin / G freckles / B perfusion. "
+            "SSS: R strength / G thickness / B transmittance. Regional: "
+            "region hue x texture strength.");
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("Global skin material");
     global("Epidermis Thickness (mm)", &skin.epidermisThicknessMm, 0.02f, 0.30f);
     global("Dermis Thickness (mm)", &skin.dermisThicknessMm, 0.4f, 4.0f);
     global("Elasticity", &skin.elasticity, 0.0f, 1.0f);
     global("Tension", &skin.tension, 0.0f, 1.0f);
     global("Roughness", &skin.roughness, 0.0f, 1.0f);
     global("Pore Size", &skin.poreSize, 0.0f, 1.0f);
+    global("Pore Frequency", &skin.poreFrequency, 0.0f, 1.0f);
+    global("Pore Intensity", &skin.poreIntensity, 0.0f, 1.0f);
+    global("Micro-Normal Strength", &skin.microNormalStrength, 0.0f, 1.0f);
+    global("Fine Detail Scale", &skin.fineDetailScale, 0.0f, 1.0f);
+    global("Macro Colour Variation", &skin.macroColourVariation, 0.0f, 1.0f);
+    global("Follicle Intensity", &skin.follicleIntensity, 0.0f, 1.0f);
+    global("Freckle Intensity", &skin.freckleIntensity, 0.0f, 1.0f);
     global("Wrinkle Depth", &skin.wrinkleDepth, 0.0f, 1.0f);
     global("Subsurface Scattering", &skin.sssStrength, 0.0f, 1.0f);
     global("Oiliness", &skin.oiliness, 0.0f, 1.0f);
     global("Melanin", &skin.melanin, 0.0f, 1.0f);
     ImGui::Separator();
+    ImGui::TextDisabled("Regional controls");
     selectedRegion_ = std::clamp(selectedRegion_, 0,
                                  static_cast<int>(kCharacterRegionCount) - 1);
     if (ImGui::BeginCombo("Region Modifiers",
@@ -772,10 +817,18 @@ void HumanCharacterStudioWidget::renderSkinEditor() {
     }
     SkinRegionModifiers& m = skin.region[static_cast<size_t>(selectedRegion_)];
     bool regionChanged = false;
+    regionChanged |= ImGui::SliderFloat("Region Thickness", &m.thickness, 0.2f, 2.5f);
     regionChanged |= ImGui::SliderFloat("Region Elasticity", &m.elasticity, 0.2f, 2.5f);
     regionChanged |= ImGui::SliderFloat("Region Tension", &m.tension, 0.2f, 2.5f);
     regionChanged |= ImGui::SliderFloat("Region Roughness", &m.roughness, 0.2f, 2.5f);
-    regionChanged |= ImGui::SliderFloat("Region Pore", &m.pore, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Pore Size", &m.pore, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Pore Frequency", &m.poreFrequency, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Pore Intensity", &m.poreIntensity, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Micro-Normal", &m.microNormal, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Fine Detail", &m.fineDetail, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Macro Colour", &m.macroColour, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Follicle", &m.follicle, 0.2f, 2.5f);
+    regionChanged |= ImGui::SliderFloat("Region Freckle", &m.freckle, 0.2f, 2.5f);
     regionChanged |= ImGui::SliderFloat("Region Wrinkle", &m.wrinkle, 0.2f, 2.5f);
     regionChanged |= ImGui::SliderFloat("Region SSS", &m.sss, 0.2f, 2.5f);
     regionChanged |= ImGui::SliderFloat("Region Oiliness", &m.oiliness, 0.2f, 2.5f);
@@ -784,8 +837,16 @@ void HumanCharacterStudioWidget::renderSkinEditor() {
         changed = true;
         dirty |= characterRegionBit(static_cast<CharacterRegion>(selectedRegion_));
     }
-    if (changed) controller_->commitAnatomyEdit(dirty);
+    if (changed || inspectionChanged)
+        controller_->commitAnatomyEdit(changed ? dirty : 0u);
     const auto region = static_cast<CharacterRegion>(selectedRegion_);
+    ImGui::TextDisabled(
+        "Effective: %.2f mm thick, pore freq %.2f / int %.2f, micro-normal "
+        "%.2f, fine %.2f, macro %.2f, follicle %.2f, freckle %.2f",
+        skin.totalThicknessMm(region), skin.regionPoreFrequency(region),
+        skin.regionPoreIntensity(region), skin.regionMicroNormal(region),
+        skin.regionFineDetail(region), skin.regionMacroColour(region),
+        skin.regionFollicle(region), skin.regionFreckle(region));
     const float sampleWrinkle = skin.wrinkleField(region, {0.05f, 0.2f, 0.02f},
                                                   1.0f, 0.0f, 0.02f, 0.2f);
     ImGui::TextDisabled("Sample deformation wrinkle mask: %.3f  depth %.4f mm",
