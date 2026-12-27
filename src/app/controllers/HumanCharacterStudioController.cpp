@@ -267,6 +267,11 @@ void HumanCharacterStudioController::clear() {
     diagnostics_ = CharacterDiagnostics{};
     intersectionReport_.clear();
     lastPoseCorrectionCount_ = 0u;
+    locomotionRuntime_ = CharacterLocomotionRuntime{};
+    locomotionIntent_ = CharacterLocomotionIntent{};
+    locomotionGround_ = CharacterGroundSurface{};
+    locomotionSample_ = CharacterLocomotionSample{};
+    locomotionEnabled_ = false;
 }
 
 bool HumanCharacterStudioController::configure(const SceneDocument* document) {
@@ -328,6 +333,7 @@ bool HumanCharacterStudioController::configure(const SceneDocument* document) {
     profileDirty_ = true;
     bodiesDirty_ = true;
     refreshAfterEdit();
+    initializeLocomotion();
     std::cout << "[HumanCharacter] configured id=\"" << definition.id
               << "\" name=\"" << definition.name
               << "\" templates=" << library_.uniqueTemplateCount()
@@ -381,6 +387,25 @@ bool HumanCharacterStudioController::setJointConstraint(
     return true;
 }
 
+bool HumanCharacterStudioController::commitMovementEdit() {
+    if (!configured_) return false;
+    editProfile_.sanitize();
+    std::string error;
+    if (!editProfile_.validate(&error)) {
+        std::cerr << "[HumanCharacter] invalid movement profile: " << error
+                  << std::endl;
+        return false;
+    }
+    if (!character_.setAnatomyProfile(editProfile_, &error, 0)) {
+        std::cerr << "[HumanCharacter] failed to apply movement profile: "
+                  << error << std::endl;
+        return false;
+    }
+    locomotionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
+                                          locomotionGround_);
+    return true;
+}
+
 bool HumanCharacterStudioController::commitAnatomyEdit(
     uint64_t dirtyRegionMask) {
     if (!configured_) return false;
@@ -420,6 +445,150 @@ void HumanCharacterStudioController::refreshAfterEdit() {
     lastUpdateTime_ = sceneTimeSeconds_;
 }
 
+bool HumanCharacterStudioController::initializeLocomotion() {
+    if (!configured_) return false;
+    locomotionRuntime_.configure(1.0 / 120.0);
+    locomotionIntent_.sanitize();
+    locomotionGround_.sanitize();
+    if (!locomotionRuntime_.reset(character_.skeleton(), editProfile_,
+                                  locomotionGround_, locomotionIntent_))
+        return false;
+    SkeletonPose pose;
+    CharacterLocomotionSample sample;
+    if (!locomotionRuntime_.currentPose(pose, sample)) return false;
+    locomotionSample_ = sample;
+    return true;
+}
+
+void HumanCharacterStudioController::applyLocomotionActivation(
+    const CharacterLocomotionSample& sample) {
+    auto setAlias = [&](const char* alias, float value) {
+        std::string ids[6];
+        const size_t count = MuscleActivationState::muscleIdsForChannelAlias(
+            alias, ids, 6);
+        if (count == 0) return;
+        const float v = clamp01(value);
+        activationChannelValues_[alias] = v;
+        for (size_t i = 0; i < count; ++i) activation_.setActivation(ids[i], v);
+    };
+    setAlias("QuadricepsLeft", sample.leftQuadriceps);
+    setAlias("QuadricepsRight", sample.rightQuadriceps);
+    setAlias("HamstringsLeft", sample.leftHamstring);
+    setAlias("HamstringsRight", sample.rightHamstring);
+    setAlias("GastrocnemiusLeft", sample.leftCalf);
+    setAlias("GastrocnemiusRight", sample.rightCalf);
+    setAlias("SoleusLeft", sample.leftSoleus);
+    setAlias("SoleusRight", sample.rightSoleus);
+    setAlias("GluteusLeft", sample.leftGlute);
+    setAlias("GluteusRight", sample.rightGlute);
+    setAlias("DeltoidLeft", sample.leftDeltoid);
+    setAlias("DeltoidRight", sample.rightDeltoid);
+    setAlias("BicepsLeft", sample.leftBiceps);
+    setAlias("BicepsRight", sample.rightBiceps);
+    setAlias("TricepsLeft", sample.leftTriceps);
+    setAlias("TricepsRight", sample.rightTriceps);
+    setAlias("RectusAbdominis", sample.core);
+    setAlias("ErectorSpinae", sample.erectorSpinae);
+    setAlias("Trapezius", sample.trapezius);
+    setAlias("LatissimusDorsi", sample.latissimus);
+    setAlias("PectoralisMajor", sample.pectoralis);
+    setAlias("Diaphragm", sample.diaphragm);
+    setAlias("ThenarLeft", sample.leftThenar);
+    setAlias("ThenarRight", sample.rightThenar);
+    activationDirty_ = true;
+}
+
+void HumanCharacterStudioController::applyLocomotionSampleToPose() {
+    SkeletonPose pose;
+    CharacterLocomotionSample sample;
+    if (!locomotionRuntime_.samplePose(pose, sample)) return;
+    character_.pose() = pose;
+    locomotionSample_ = sample;
+    applyLocomotionActivation(sample);
+    poseDirty_ = true;
+    bodiesDirty_ = true;
+}
+
+void HumanCharacterStudioController::setLocomotionIntent(
+    const CharacterLocomotionIntent& intent) {
+    CharacterLocomotionIntent safe = intent;
+    safe.sanitize();
+    locomotionIntent_ = safe;
+    if (configured_) locomotionRuntime_.setInput(locomotionIntent_);
+}
+
+void HumanCharacterStudioController::setLocomotionGround(
+    const CharacterGroundSurface& ground) {
+    CharacterGroundSurface safe = ground;
+    safe.sanitize();
+    locomotionGround_ = safe;
+    if (locomotionEnabled_ && configured_) resetLocomotion();
+}
+
+bool HumanCharacterStudioController::setLocomotionEnabled(bool enabled) {
+    if (!configured_) {
+        locomotionEnabled_ = false;
+        return false;
+    }
+    if (enabled == locomotionEnabled_) return true;
+    locomotionEnabled_ = enabled;
+    if (enabled) {
+        return resetLocomotion();
+    }
+    locomotionRuntime_.setPaused(false);
+    return true;
+}
+
+bool HumanCharacterStudioController::resetLocomotion() {
+    if (!configured_ || !locomotionEnabled_) return false;
+    if (!initializeLocomotion()) return false;
+    applyLocomotionSampleToPose();
+    refreshAfterEdit();
+    return true;
+}
+
+void HumanCharacterStudioController::setLocomotionPaused(bool paused) {
+    if (!configured_) return;
+    locomotionRuntime_.setPaused(paused);
+}
+
+bool HumanCharacterStudioController::seekLocomotion(
+    double animationTimeSeconds) {
+    if (!configured_ || !locomotionEnabled_) return false;
+    const CharacterLocomotionIntent held = locomotionIntent_;
+    const CharacterLocomotionRuntime::InputProvider provider =
+        [held](double) { return held; };
+    if (!locomotionRuntime_.seekTo(animationTimeSeconds, character_.skeleton(),
+                                   editProfile_, locomotionGround_, provider))
+        return false;
+    applyLocomotionSampleToPose();
+    refreshAfterEdit();
+    return true;
+}
+
+void HumanCharacterStudioController::applyLocomotionBalanceImpulse(
+    const glm::vec2& impulse) {
+    if (!configured_) return;
+    locomotionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
+                                          locomotionGround_);
+    locomotionRuntime_.applyBalanceImpulse(impulse);
+    if (locomotionEnabled_) {
+        applyLocomotionSampleToPose();
+        refreshAfterEdit();
+    }
+}
+
+void HumanCharacterStudioController::clearLocomotionBalancePerturbation() {
+    if (!configured_) return;
+    locomotionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
+                                          locomotionGround_);
+    locomotionRuntime_.clearBalancePerturbation();
+    if (locomotionEnabled_) {
+        applyLocomotionSampleToPose();
+        refreshAfterEdit();
+    }
+}
+
 void HumanCharacterStudioController::applyAnimationValues(
     const std::unordered_map<std::string, AnimationValue>& values) {
     if (!configured_) return;
@@ -442,6 +611,12 @@ void HumanCharacterStudioController::applyAnimationValues(
     float explicitJaw = 0.0f;
     float explicitBlinkLeft = 0.0f;
     float explicitBlinkRight = 0.0f;
+    bool locEnabledSet = false;
+    bool locEnabled = locomotionEnabled_;
+    bool locPausedSet = false;
+    bool locPaused = locomotionRuntime_.paused();
+    bool locIntentSet = false;
+    CharacterLocomotionIntent locIntent = locomotionIntent_;
     for (const auto& [id, value] : values) {
         if (id.rfind("Character.", 0) != 0) continue;
         const std::string suffix = id.substr(10);
@@ -657,6 +832,62 @@ void HumanCharacterStudioController::applyAnimationValues(
             } else {
                 ++diagnostics_.ignoredPropertyCount;
             }
+        } else if (suffix.rfind("Locomotion.", 0) == 0) {
+            const std::string key = suffix.substr(11);
+            if (key == "Enabled") {
+                locEnabledSet = true;
+                locEnabled = value.component(0) > 0.5f;
+            } else if (key == "Paused") {
+                locPausedSet = true;
+                locPaused = value.component(0) > 0.5f;
+            } else if (key == "ForwardSpeed") {
+                locIntent.forwardSpeed = value.component(0);
+                locIntentSet = true;
+            } else if (key == "StrafeSpeed") {
+                locIntent.strafeSpeed = value.component(0);
+                locIntentSet = true;
+            } else if (key == "TurnRate") {
+                locIntent.turnRateDeg = value.component(0);
+                locIntentSet = true;
+            } else if (key == "Run") {
+                locIntent.runRequested = value.component(0) > 0.5f;
+                locIntentSet = true;
+            } else if (key == "Sit") {
+                locIntent.sitAmount = value.component(0);
+                locIntentSet = true;
+            } else if (key == "Squat") {
+                locIntent.squatAmount = value.component(0);
+                locIntentSet = true;
+            } else if (key == "Kneel") {
+                locIntent.kneelAmount = value.component(0);
+                locIntentSet = true;
+            } else if (key == "WeightShift") {
+                locIntent.weightShift = value.component(0);
+                locIntentSet = true;
+            } else if (key == "SingleLeg") {
+                locIntent.singleLegAmount = value.component(0);
+                locIntentSet = true;
+            } else if (key == "SingleLegSupportLeft") {
+                locIntent.singleLegSupportLeft = value.component(0) > 0.5f;
+                locIntentSet = true;
+            } else if (key == "Gesture") {
+                const int raw = static_cast<int>(std::lround(value.component(0)));
+                if (raw >= 0 &&
+                    raw < static_cast<int>(CharacterUpperBodyGesture::Count))
+                    locIntent.gesture = static_cast<CharacterUpperBodyGesture>(raw);
+                locIntentSet = true;
+            } else if (key == "GestureWeight") {
+                locIntent.gestureWeight = value.component(0);
+                locIntentSet = true;
+            } else if (key == "HasReachTarget") {
+                locIntent.hasReachTarget = value.component(0) > 0.5f;
+                locIntentSet = true;
+            } else if (key == "ReachTarget") {
+                locIntent.reachTargetWorld = value.vec3();
+                locIntentSet = true;
+            } else {
+                ++diagnostics_.ignoredPropertyCount;
+            }
         } else {
             CharacterBoneId bone = CharacterBoneId::Root;
             if (boneForPropertySuffix(suffix, bone)) {
@@ -727,6 +958,20 @@ void HumanCharacterStudioController::applyAnimationValues(
         profileChanged = true;
         dirtyMask |= handRegionMask(side == 0);
     }
+    if (locIntentSet) {
+        locIntent.sanitize();
+        locomotionIntent_ = locIntent;
+    }
+    if (locEnabledSet) {
+        if (locEnabled != locomotionEnabled_) {
+            setLocomotionEnabled(locEnabled);
+        } else if (locomotionEnabled_) {
+            locomotionRuntime_.setInput(locomotionIntent_);
+        }
+    } else if (locIntentSet && locomotionEnabled_) {
+        locomotionRuntime_.setInput(locomotionIntent_);
+    }
+    if (locPausedSet) setLocomotionPaused(locPaused);
     if (changedPose) {
         character_.skeleton().clampPose(pose);
         poseDirty_ = true;
@@ -792,6 +1037,19 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
         return;
     }
     diagnostics_.configured = true;
+    if (locomotionEnabled_ && !locomotionRuntime_.paused()) {
+        float delta = 0.0f;
+        if (lastUpdateTime_ > -1.0e8f && sceneTimeSeconds > lastUpdateTime_)
+            delta = std::min(sceneTimeSeconds - lastUpdateTime_, 0.25f);
+        if (delta > 1.0e-7f) {
+            const CharacterLocomotionIntent intent = locomotionIntent_;
+            locomotionRuntime_.setInput(intent);
+            if (locomotionRuntime_.advance(delta, character_.skeleton(),
+                                           editProfile_, locomotionGround_)) {
+                applyLocomotionSampleToPose();
+            }
+        }
+    }
     const bool timeChanged =
         std::abs(sceneTimeSeconds - lastUpdateTime_) > 1.0e-6f;
     if (poseDirty_ || profileDirty_ || activationDirty_ || bodiesDirty_ ||
@@ -824,6 +1082,76 @@ bool HumanCharacterStudioController::currentPropertyValue(
     const std::string suffix = id.substr(10);
     const SkeletonPose& pose = character_.pose();
     const CharacterAnatomyProfile& profile = character_.anatomyProfile();
+    if (suffix.rfind("Locomotion.", 0) == 0) {
+        const std::string key = suffix.substr(11);
+        if (key == "Enabled") {
+            out = AnimationValue::fromBool(locomotionEnabled_);
+            return true;
+        }
+        if (key == "Paused") {
+            out = AnimationValue::fromBool(locomotionRuntime_.paused());
+            return true;
+        }
+        if (key == "ForwardSpeed") {
+            out = AnimationValue::fromFloat(locomotionIntent_.forwardSpeed);
+            return true;
+        }
+        if (key == "StrafeSpeed") {
+            out = AnimationValue::fromFloat(locomotionIntent_.strafeSpeed);
+            return true;
+        }
+        if (key == "TurnRate") {
+            out = AnimationValue::fromFloat(locomotionIntent_.turnRateDeg);
+            return true;
+        }
+        if (key == "Run") {
+            out = AnimationValue::fromBool(locomotionIntent_.runRequested);
+            return true;
+        }
+        if (key == "Sit") {
+            out = AnimationValue::fromFloat(locomotionIntent_.sitAmount);
+            return true;
+        }
+        if (key == "Squat") {
+            out = AnimationValue::fromFloat(locomotionIntent_.squatAmount);
+            return true;
+        }
+        if (key == "Kneel") {
+            out = AnimationValue::fromFloat(locomotionIntent_.kneelAmount);
+            return true;
+        }
+        if (key == "WeightShift") {
+            out = AnimationValue::fromFloat(locomotionIntent_.weightShift);
+            return true;
+        }
+        if (key == "SingleLeg") {
+            out = AnimationValue::fromFloat(locomotionIntent_.singleLegAmount);
+            return true;
+        }
+        if (key == "SingleLegSupportLeft") {
+            out = AnimationValue::fromBool(
+                locomotionIntent_.singleLegSupportLeft);
+            return true;
+        }
+        if (key == "Gesture") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(locomotionIntent_.gesture));
+            return true;
+        }
+        if (key == "GestureWeight") {
+            out = AnimationValue::fromFloat(locomotionIntent_.gestureWeight);
+            return true;
+        }
+        if (key == "HasReachTarget") {
+            out = AnimationValue::fromBool(locomotionIntent_.hasReachTarget);
+            return true;
+        }
+        if (key == "ReachTarget") {
+            out = AnimationValue::fromVec3(locomotionIntent_.reachTargetWorld);
+            return true;
+        }
+        return false;
+    }
     if (suffix == "Root.Position") {
         out = AnimationValue::fromVec3(pose.rootPosition);
         return true;
@@ -1600,5 +1928,22 @@ void HumanCharacterStudioController::updateDiagnostics() {
         diagnostics_.intersectionMaxPenetrationMm = static_cast<uint32_t>(
             std::max(0.0f, intersectionReport_.maxPenetration) * 1000.0f +
             0.5f);
+        diagnostics_.locomotionEnabled = locomotionEnabled_;
+        diagnostics_.locomotionMode =
+            static_cast<uint32_t>(locomotionSample_.mode);
+        diagnostics_.locomotionStepCount =
+            static_cast<uint32_t>(locomotionRuntime_.stepCount());
+        diagnostics_.locomotionSpeed = locomotionSample_.currentSpeed;
+        diagnostics_.locomotionGaitPhase = locomotionSample_.gaitPhase;
+        diagnostics_.locomotionBalanceMargin =
+            locomotionSample_.balanceMargin;
+        diagnostics_.locomotionLeftPenetration =
+            locomotionSample_.leftSolePenetration;
+        diagnostics_.locomotionRightPenetration =
+            locomotionSample_.rightSolePenetration;
+        diagnostics_.locomotionLeftIkResidual =
+            locomotionSample_.leftIkResidual;
+        diagnostics_.locomotionRightIkResidual =
+            locomotionSample_.rightIkResidual;
     }
 }

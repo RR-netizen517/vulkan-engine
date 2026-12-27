@@ -166,6 +166,7 @@
 #include "src/app/controllers/HumanCharacterStudioController.hpp"
 #include "src/core/character/CharacterAnatomyProfile.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
+#include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/app/controllers/ProceduralBiomeTextRuntime.hpp"
 #include "src/app/controllers/SdfVegetationSceneBuilder.hpp"
 #include "src/app/controllers/VegetationSampler.hpp"
@@ -3217,6 +3218,12 @@ public:
                        kind == "human-anatomy" || kind == "human_anatomy") {
                 sceneManager_->requestGenerate(
                     HumanAnatomyValidationProject::kSceneTypeId, {});
+            } else if (kind == "human-locomotion-validation" ||
+                       kind == "human_locomotion_validation" ||
+                       kind == "human-locomotion" ||
+                       kind == "human_locomotion") {
+                sceneManager_->requestGenerate(
+                    HumanLocomotionValidationProject::kSceneTypeId, {});
             } else if (kind == "matrix-sphere" || kind == "matrix_sphere" ||
                        kind == "matrix") {
                 sceneManager_->requestGenerate(scene::kMatrixSphereType, {});
@@ -3987,6 +3994,10 @@ public:
             sceneManager_->requestGenerate(
                 HumanAnatomyValidationProject::kSceneTypeId, {});
             std::cout << "[MyApp::setup] Human Anatomy Validation scene selected\n";
+        } else if (std::getenv("VULKAN_HUMAN_LOCOMOTION_SCENE") != nullptr) {
+            sceneManager_->requestGenerate(
+                HumanLocomotionValidationProject::kSceneTypeId, {});
+            std::cout << "[MyApp::setup] Human Locomotion Validation scene selected\n";
         } else if (std::getenv("VULKAN_HUMAN_CHARACTER_SCENE") != nullptr) {
             sceneManager_->requestGenerate(scene::kHumanCharacterType, {});
             std::cout << "[MyApp::setup] Human Character scene selected\n";

@@ -292,6 +292,49 @@ void AnimationPropertyRegistry::registerBuiltins() {
         AnimationValueType::Float, InterpolationMode::Linear, true, 0.22f, 0.52f);
     add("Character.Body.Asymmetry", "Body Asymmetry", characterCategory,
         AnimationValueType::Float, InterpolationMode::Linear, true, -1.0f, 1.0f);
+    add("Character.Locomotion.Enabled", "Locomotion Enabled",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Locomotion.Paused", "Locomotion Paused",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Locomotion.ForwardSpeed", "Forward Speed (m/s)",
+        characterCategory, AnimationValueType::Float,
+        InterpolationMode::Linear, true, -6.5f, 6.5f);
+    add("Character.Locomotion.StrafeSpeed", "Strafe Speed (m/s)",
+        characterCategory, AnimationValueType::Float,
+        InterpolationMode::Linear, true, -4.0f, 4.0f);
+    add("Character.Locomotion.TurnRate", "Turn Rate (deg/s)",
+        characterCategory, AnimationValueType::Float,
+        InterpolationMode::Linear, true, -360.0f, 360.0f);
+    add("Character.Locomotion.Run", "Run Requested", characterCategory,
+        AnimationValueType::Bool, InterpolationMode::Constant);
+    add("Character.Locomotion.Sit", "Sit Amount", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f, 1.0f);
+    add("Character.Locomotion.Squat", "Squat Amount", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f, 1.0f);
+    add("Character.Locomotion.Kneel", "Kneel Amount", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f, 1.0f);
+    add("Character.Locomotion.WeightShift", "Weight Shift", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, -1.0f, 1.0f);
+    add("Character.Locomotion.SingleLeg", "Single-Leg Balance",
+        characterCategory, AnimationValueType::Float, InterpolationMode::Linear,
+        true, 0.0f, 1.0f);
+    add("Character.Locomotion.SingleLegSupportLeft",
+        "Single-Leg Support Left", characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Locomotion.Gesture", "Locomotion Gesture",
+        characterCategory, AnimationValueType::Int, InterpolationMode::Constant,
+        true, 0.0f, 6.0f);
+    add("Character.Locomotion.GestureWeight", "Gesture Weight",
+        characterCategory, AnimationValueType::Float,
+        InterpolationMode::Linear, true, 0.0f, 1.0f);
+    add("Character.Locomotion.HasReachTarget", "Has Object Reach Target",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Locomotion.ReachTarget", "Object Reach Target (m)",
+        characterCategory, AnimationValueType::Vec3,
+        InterpolationMode::Linear);
     add("Character.Face.Jaw.Open", "Jaw Open", characterCategory,
         AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f, 1.0f);
     add("Character.Face.LeftEye.Blink", "Left Eye Blink", characterCategory,

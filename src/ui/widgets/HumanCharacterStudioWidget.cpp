@@ -20,10 +20,19 @@
 #include "src/core/character/FacialAction.hpp"
 #include "src/core/character/FacialExpression.hpp"
 #include "src/core/character/HandGesture.hpp"
+#include "src/core/character/CharacterMovementProfile.hpp"
 #include "src/core/character/JointType.hpp"
 #include "src/core/character/PosePreset.hpp"
 #include "src/geometry/character/CharacterGeometryTemplate.hpp"
 #include "src/ui/widgets/components/WindowGuard.hpp"
+#include "src/world/characters/CharacterFootContactState.hpp"
+#include "src/world/characters/CharacterGaitPhase.hpp"
+#include "src/world/characters/CharacterGroundSurface.hpp"
+#include "src/world/characters/CharacterLocomotionIntent.hpp"
+#include "src/world/characters/CharacterLocomotionMode.hpp"
+#include "src/world/characters/CharacterLocomotionRuntime.hpp"
+#include "src/world/characters/CharacterLocomotionSample.hpp"
+#include "src/world/characters/CharacterUpperBodyGesture.hpp"
 
 namespace {
 
@@ -44,6 +53,7 @@ const char* kSections[] = {
     "Foot Editor",
     "Pose and Expression Presets",
     "Biomechanics & Movement",
+    "Locomotion",
     "Anatomy Explorer",
     "Validation Cameras",
     "Character Diagnostics",
@@ -171,8 +181,10 @@ void HumanCharacterStudioWidget::render() {
         case 13: renderFootEditor(); break;
         case 14: renderPresetsEditor(); break;
         case 15: renderBiomechanicsEditor(); break;
-        case 16: renderAnatomyExplorer(); break;
-        case 17: renderValidationCameras(); break;
+        case 16: renderLocomotionEditor(); break;
+        case 17: renderAnatomyExplorer(); break;
+        case 18: renderValidationCameras(); break;
+        case 19: renderDiagnostics(); break;
         default: renderDiagnostics(); break;
     }
 }
@@ -1420,6 +1432,247 @@ void HumanCharacterStudioWidget::renderBiomechanicsEditor() {
         ImGui::TextDisabled("No severe surface intersections in the current pose.");
 }
 
+void HumanCharacterStudioWidget::renderLocomotionEditor() {
+    CharacterAnatomyProfile& profile = controller_->editProfile();
+    CharacterMovementProfile& mv = profile.movement;
+    ImGui::TextDisabled("Deterministic procedural locomotion, gait, balance, "
+                        "IK, contact and gesture controls");
+    bool mvChanged = false;
+    if (ImGui::CollapsingHeader("Movement profile", ImGuiTreeNodeFlags_DefaultOpen)) {
+        mvChanged |= ImGui::SliderFloat("Walk speed (m/s)", &mv.walkSpeed,
+                                        0.20f, 2.20f, "%.2f");
+        mvChanged |= ImGui::SliderFloat("Run speed (m/s)", &mv.runSpeed,
+                                        1.00f, 6.50f, "%.2f");
+        if (mv.runSpeed < mv.walkSpeed * 1.05f) mv.runSpeed = mv.walkSpeed * 1.05f;
+        mvChanged |= ImGui::SliderFloat("Cadence scale", &mv.cadenceScale,
+                                        0.60f, 1.80f, "%.2f");
+        mvChanged |= ImGui::SliderFloat("Step length scale",
+                                        &mv.stepLengthScale, 0.60f, 1.45f,
+                                        "%.2f");
+        mvChanged |= ImGui::SliderFloat("Stance half-width (m)",
+                                        &mv.stepWidth, 0.06f, 0.20f, "%.3f");
+        mvChanged |= ImGui::SliderFloat("Arm swing", &mv.armSwingAmplitude,
+                                        0.0f, 2.0f, "%.2f");
+        mvChanged |= ImGui::SliderFloat("Pelvic motion", &mv.pelvicMotion,
+                                        0.0f, 1.8f, "%.2f");
+        mvChanged |= ImGui::SliderFloat("Trunk inclination (deg)",
+                                        &mv.trunkInclinationDeg, -10.0f,
+                                        25.0f, "%.1f");
+        mvChanged |= ImGui::SliderFloat("Head stabilization",
+                                        &mv.headStabilization, 0.0f, 1.0f,
+                                        "%.2f");
+        mvChanged |= ImGui::SliderFloat("Postural correction",
+                                        &mv.posturalCorrection, 0.0f, 1.5f,
+                                        "%.2f");
+        mvChanged |= ImGui::SliderFloat("Movement variation",
+                                        &mv.movementVariation, 0.0f, 1.0f,
+                                        "%.2f");
+        mvChanged |= ImGui::InputScalar("Variation seed",
+                                        ImGuiDataType_U32,
+                                        &mv.variationSeed);
+        mvChanged |= ImGui::SliderFloat("Foot clearance (m)",
+                                        &mv.footClearance, 0.02f, 0.25f,
+                                        "%.3f");
+        mvChanged |= ImGui::SliderFloat("Contact margin (m)",
+                                        &mv.footContactMargin, 0.0f, 0.02f,
+                                        "%.4f");
+        mvChanged |= ImGui::SliderFloat("Ground alignment",
+                                        &mv.groundAlignment, 0.0f, 1.0f,
+                                        "%.2f");
+        if (ImGui::Button("Reset Movement Profile")) {
+            mv = CharacterMovementProfile{};
+            mvChanged = true;
+        }
+    }
+    if (mvChanged) controller_->commitMovementEdit();
+
+    ImGui::Separator();
+    bool enabled = controller_->locomotionEnabled();
+    if (ImGui::Checkbox("Enable Locomotion Runtime", &enabled))
+        controller_->setLocomotionEnabled(enabled);
+    ImGui::SameLine();
+    bool paused = controller_->locomotionPaused();
+    if (ImGui::Checkbox("Pause", &paused)) controller_->setLocomotionPaused(paused);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!enabled);
+    if (ImGui::Button("Reset Locomotion")) {
+        locomotionSeekTime_ = 0.0f;
+        controller_->resetLocomotion();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Seek")) controller_->seekLocomotion(locomotionSeekTime_);
+    ImGui::DragFloat("Seek time (s)", &locomotionSeekTime_, 0.01f, 0.0f,
+                     30.0f, "%.2f");
+    ImGui::EndDisabled();
+
+    ImGui::Separator();
+    CharacterGroundSurface ground = controller_->locomotionGround();
+    bool groundChanged = false;
+    int groundPreset = static_cast<int>(ground.preset);
+    if (ImGui::BeginCombo("Ground Surface",
+                          characterGroundPresetDisplayName(ground.preset))) {
+        for (int i = 0; i < static_cast<int>(CharacterGroundSurface::Preset::Count);
+             ++i) {
+            const auto p = static_cast<CharacterGroundSurface::Preset>(i);
+            if (ImGui::Selectable(characterGroundPresetDisplayName(p),
+                                  i == groundPreset)) {
+                groundPreset = i;
+                groundChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (groundChanged)
+        ground.preset = static_cast<CharacterGroundSurface::Preset>(groundPreset);
+    groundChanged |= ImGui::SliderFloat("Ground base height",
+                                        &ground.baseHeight, -1.0f, 1.0f,
+                                        "%.2f");
+    groundChanged |= ImGui::SliderFloat("Slope (deg)", &ground.slopeDegrees,
+                                        -25.0f, 25.0f, "%.1f");
+    groundChanged |= ImGui::SliderFloat("Uneven amplitude",
+                                        &ground.unevenAmplitude, 0.0f, 0.10f,
+                                        "%.3f");
+    groundChanged |= ImGui::SliderFloat("Step height", &ground.stepHeight,
+                                        0.01f, 0.30f, "%.2f");
+    groundChanged |= ImGui::SliderFloat("Step Z", &ground.stepZ, 0.2f, 5.0f,
+                                        "%.2f");
+    groundChanged |= ImGui::SliderFloat("Uneven wavelength",
+                                        &ground.unevenWavelength, 0.4f, 8.0f,
+                                        "%.2f");
+    if (groundChanged) controller_->setLocomotionGround(ground);
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Movement intent");
+    CharacterLocomotionIntent intent = controller_->locomotionIntent();
+    bool intentChanged = false;
+    intentChanged |= ImGui::SliderFloat("Forward speed (m/s)",
+                                        &intent.forwardSpeed, -2.0f, 6.5f,
+                                        "%.2f");
+    intentChanged |= ImGui::SliderFloat("Strafe speed (m/s)",
+                                        &intent.strafeSpeed, -2.0f, 2.0f,
+                                        "%.2f");
+    intentChanged |= ImGui::SliderFloat("Turn rate (deg/s)",
+                                        &intent.turnRateDeg, -180.0f, 180.0f,
+                                        "%.0f");
+    intentChanged |= ImGui::Checkbox("Run requested", &intent.runRequested);
+    intentChanged |= ImGui::SliderFloat("Sit", &intent.sitAmount, 0.0f, 1.0f,
+                                        "%.2f");
+    ImGui::SameLine();
+    intentChanged |= ImGui::SliderFloat("Squat", &intent.squatAmount, 0.0f,
+                                        1.0f, "%.2f");
+    ImGui::SameLine();
+    intentChanged |= ImGui::SliderFloat("Kneel", &intent.kneelAmount, 0.0f,
+                                        1.0f, "%.2f");
+    intentChanged |= ImGui::SliderFloat("Weight shift",
+                                        &intent.weightShift, -1.0f, 1.0f,
+                                        "%.2f");
+    intentChanged |= ImGui::SliderFloat("Single-leg balance",
+                                        &intent.singleLegAmount, 0.0f, 1.0f,
+                                        "%.2f");
+    ImGui::SameLine();
+    intentChanged |= ImGui::Checkbox("Support left",
+                                     &intent.singleLegSupportLeft);
+    int gesture = static_cast<int>(intent.gesture);
+    if (ImGui::BeginCombo("Gesture",
+                          characterUpperBodyGestureDisplayName(intent.gesture))) {
+        for (int i = 0; i < static_cast<int>(CharacterUpperBodyGesture::Count);
+             ++i) {
+            const auto g = static_cast<CharacterUpperBodyGesture>(i);
+            if (ImGui::Selectable(characterUpperBodyGestureDisplayName(g),
+                                  i == gesture)) {
+                gesture = i;
+                intentChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (intentChanged) intent.gesture = static_cast<CharacterUpperBodyGesture>(gesture);
+    intentChanged |= ImGui::SliderFloat("Gesture weight",
+                                        &intent.gestureWeight, 0.0f, 1.0f,
+                                        "%.2f");
+    intentChanged |= ImGui::Checkbox("Object reach target",
+                                     &intent.hasReachTarget);
+    if (intent.hasReachTarget)
+        intentChanged |= ImGui::DragFloat3("Reach target (world)",
+                                           &intent.reachTargetWorld.x, 0.01f,
+                                           -3.0f, 3.0f);
+    if (intentChanged) controller_->setLocomotionIntent(intent);
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Balance perturbation");
+    float impulse[2] = {locomotionImpulseX_, locomotionImpulseY_};
+    if (ImGui::DragFloat2("Impulse (m/s)", impulse, 0.05f, -2.0f, 2.0f)) {
+        locomotionImpulseX_ = impulse[0];
+        locomotionImpulseY_ = impulse[1];
+    }
+    if (ImGui::Button("Apply Balance Impulse")) {
+        controller_->applyLocomotionBalanceImpulse(
+            glm::vec2(locomotionImpulseX_, locomotionImpulseY_));
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear Perturbation"))
+        controller_->clearLocomotionBalancePerturbation();
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Runtime and contact diagnostics");
+    const CharacterLocomotionRuntime& rt = controller_->locomotionRuntime();
+    const CharacterLocomotionSample& s = controller_->locomotionSample();
+    const CharacterLocomotionState& st = rt.state();
+    ImGui::Text("Enabled: %s  Paused: %s  Mode: %s",
+                controller_->locomotionEnabled() ? "yes" : "no",
+                rt.paused() ? "yes" : "no",
+                characterLocomotionModeDisplayName(s.mode));
+    ImGui::Text("Sim %.3f s  Render %.3f s  Steps %llu  Alpha %.2f",
+                rt.simulationTime(), rt.renderTime(),
+                static_cast<unsigned long long>(rt.stepCount()),
+                rt.interpolationAlpha());
+    ImGui::Text("Gait phase %.3f  Cycle %.2f s  Walk/Run blend %.2f  Moving %.2f",
+                s.gaitPhase, s.cycleSeconds, s.walkRunBlend,
+                s.movingBlend);
+    ImGui::Text("Speed %.2f / target %.2f m/s  Stride %.2f  Step %.2f  Cadence %.0f/min",
+                s.currentSpeed, s.targetSpeed, s.strideLength, s.stepLength,
+                s.cadenceStepsPerMinute);
+    ImGui::Text("Phases L %s / R %s",
+                characterGaitPhaseDisplayName(s.leftGaitPhase),
+                characterGaitPhaseDisplayName(s.rightGaitPhase));
+    ImGui::Text("Contact L %s (%s) / R %s (%s)",
+                characterFootContactStateDisplayName(s.leftContactState),
+                s.leftFootContact ? "planted" : "swing",
+                characterFootContactStateDisplayName(s.rightContactState),
+                s.rightFootContact ? "planted" : "swing");
+    ImGui::Text("COM (%.3f, %.3f)  Support (%.3f, %.3f)  Margin %.3f m",
+                s.centerOfMass.x, s.centerOfMass.z, s.supportCenter.x,
+                s.supportCenter.y, s.balanceMargin);
+    ImGui::Text("Weights L %.2f / R %.2f  Support area %.3f m2",
+                s.leftWeight, s.rightWeight, s.supportArea);
+    ImGui::Text("Sole penetration L %.4f / R %.4f m",
+                s.leftSolePenetration, s.rightSolePenetration);
+    ImGui::Text("IK residual L %.4f / R %.4f m  Ankle pitch L %.1f / R %.1f deg",
+                s.leftIkResidual, s.rightIkResidual, s.leftAnklePitchDeg,
+                s.rightAnklePitchDeg);
+    ImGui::Text("Posture sit %.2f squat %.2f kneel %.2f leg %.2f",
+                s.sitAmount, s.squatAmount, s.kneelAmount, s.singleLegAmount);
+    ImGui::Text("Gesture %s blend %.2f  Arm IK L %s R %s  Reach err %.3f / %.3f",
+                characterUpperBodyGestureDisplayName(s.gesture),
+                s.gestureBlend, s.leftArmIkActive ? "on" : "off",
+                s.rightArmIkActive ? "on" : "off", s.leftHandReachError,
+                s.rightHandReachError);
+    ImGui::Text("Activation Q %.2f/%.2f  Ham %.2f/%.2f  Calf %.2f/%.2f  Glute %.2f/%.2f",
+                s.leftQuadriceps, s.rightQuadriceps, s.leftHamstring,
+                s.rightHamstring, s.leftCalf, s.rightCalf, s.leftGlute,
+                s.rightGlute);
+    ImGui::Text("Root (%.2f, %.2f, %.2f)  Yaw %.1f deg  Turn rate %.1f deg/s  Trunk %.1f deg",
+                s.rootPosition.x, s.rootPosition.y, s.rootPosition.z,
+                s.rootYawDeg, s.yawRateDeg, s.trunkInclineDeg);
+    ImGui::Text("Knees L %.1f / R %.1f deg  Hips L %.1f / R %.1f deg",
+                s.leftKneeAngleDeg, s.rightKneeAngleDeg, s.leftHipAngleDeg,
+                s.rightHipAngleDeg);
+    ImGui::TextDisabled("State velocity (%.2f, %.2f) m/s  yaw %.2f rad/s  "
+                        "balance offset (%.3f, %.3f)",
+                        st.velocity.x, st.velocity.y, st.yawVelocity,
+                        st.balanceOffset.x, st.balanceOffset.y);
+}
+
 void HumanCharacterStudioWidget::renderAnatomyExplorer() {
     const auto& landmarks = controller_->landmarks();
     const auto& muscles = controller_->muscleCatalogue();
@@ -1582,6 +1835,18 @@ void HumanCharacterStudioWidget::renderDiagnostics() {
                 d.automaticActivationCount, d.lastPoseCorrectionCount);
     ImGui::Text("Self intersections: %u (max %u mm)",
                 d.intersectionIssueCount, d.intersectionMaxPenetrationMm);
+    ImGui::Separator();
+    const char* locomotionModeName = characterLocomotionModeDisplayName(
+        static_cast<CharacterLocomotionMode>(d.locomotionMode));
+    ImGui::Text("Locomotion: %s  mode %s  steps %u  speed %.2f m/s  phase %.2f",
+                d.locomotionEnabled ? "enabled" : "disabled",
+                locomotionModeName, d.locomotionStepCount, d.locomotionSpeed,
+                d.locomotionGaitPhase);
+    ImGui::Text("Balance margin %.3f m  sole penetration L %.4f / R %.4f m  "
+                "IK residual L %.4f / R %.4f m",
+                d.locomotionBalanceMargin, d.locomotionLeftPenetration,
+                d.locomotionRightPenetration, d.locomotionLeftIkResidual,
+                d.locomotionRightIkResidual);
     ImGui::Separator();
     ImGui::Text("Scene time: %.3f s", d.sceneTimeSeconds);
     ImGui::Text("Ignored Character.* properties: %u", d.ignoredPropertyCount);

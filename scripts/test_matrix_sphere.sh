@@ -29,6 +29,8 @@ g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. \
     src/core/math/MatrixGlyphs.cpp \
     src/core/animation/MatrixSphereRain.cpp \
     src/core/character/CharacterBoneId.cpp \
+    src/core/character/FacialAction.cpp \
+    src/core/character/FacialExpression.cpp \
     src/core/animation/AnimationPropertyRegistry.cpp \
     src/core/io/JsonWriter.cpp \
     src/core/io/GeoJsonValue.cpp \

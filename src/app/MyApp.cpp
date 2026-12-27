@@ -29,6 +29,7 @@
 #include "src/world/characters/CharacterGait.hpp"
 #include "src/core/character/CharacterGaitParameters.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
+#include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
 #include "src/core/character/FacialAction.hpp"
@@ -3969,7 +3970,8 @@ bool MyApp::activeSceneIsHumanCharacter() const {
     const scene::SceneType* type = sceneManager_->activeType();
     return type != nullptr &&
            (type->id == scene::kHumanCharacterType ||
-            type->id == HumanAnatomyValidationProject::kSceneTypeId);
+            type->id == HumanAnatomyValidationProject::kSceneTypeId ||
+            type->id == HumanLocomotionValidationProject::kSceneTypeId);
 }
 
 bool MyApp::activeSceneHasHumanCharacter() const {
@@ -6526,6 +6528,8 @@ void MyApp::checkAnimationAutoTest() {
             wantedType = scene::kMadeiraRiverCinematicType;
         else if (HumanAnatomyValidationProject::isAutotestMode(mode))
             wantedType = HumanAnatomyValidationProject::kSceneTypeId;
+        else if (HumanLocomotionValidationProject::isAutotestMode(mode))
+            wantedType = HumanLocomotionValidationProject::kSceneTypeId;
         else if (mode == "human_walk" || mode == "human-walk" ||
                  mode == "human_character_walk" ||
                  mode == "human_character_walk_in_place" ||
@@ -6692,6 +6696,7 @@ void MyApp::startPendingAnimationAutoTest() {
          mode == "human_walk_in_place" || mode == "human-walk-in-place" ||
          mode == "human_character_walk_in_place" ||
          HumanAnatomyValidationProject::isAutotestMode(mode) ||
+         HumanLocomotionValidationProject::isAutotestMode(mode) ||
          MadeiraCinematicProject::isAutotestMode(mode) ||
          StadiumHumanWalkProject::isAutotestMode(mode))
             ? SettingsDocument::loadActive().animationOutputDirectory()
@@ -7126,6 +7131,89 @@ void MyApp::startPendingAnimationAutoTest() {
         animationAutoTestPendingStart_ = false;
         if (!animationStudio_->startRender()) {
             std::cout << "[AnimationStudioTest] anatomy validation startRender failed: "
+                      << animationStudio_->lastErrorMessage() << std::endl;
+            animationAutoTestEnabled_ = false;
+            requestClose();
+        }
+        return;
+    }
+    if (HumanLocomotionValidationProject::isAutotestMode(mode)) {
+        const uint32_t locoW = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_WIDTH", 1280)));
+        const uint32_t locoH = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_HEIGHT", 720)));
+        RenderSettings rs = HumanLocomotionValidationProject::defaultRenderSettings(
+            outDir);
+        rs.width = locoW;
+        rs.height = locoH;
+        applyPreviewOverride(rs);
+        const std::string scenePath =
+            SettingsDocument::loadActive().documentPath(
+                SettingsDocumentKind::Scene,
+                HumanLocomotionValidationProject::kSceneFileName);
+        animationStudio_->project() =
+            HumanLocomotionValidationProject::buildProject(scenePath, rs);
+        AnimationProject& project = animationStudio_->project();
+        if (project.sequences.empty()) {
+            std::cout << "[AnimationStudioTest] locomotion validation project build failed\n";
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        int requestedSequence = -1;
+        const std::string sequenceKey =
+            envStr("VULKAN_HUMAN_LOCOMOTION_SEQUENCE", "");
+        if (!sequenceKey.empty()) {
+            const auto& keys = HumanLocomotionValidationProject::sequenceKeys();
+            for (size_t i = 0; i < keys.size(); ++i) {
+                if (keys[i] == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+                if (std::to_string(i) == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (requestedSequence < 0) {
+                std::cout << "[AnimationStudioTest] unknown locomotion validation sequence: "
+                          << sequenceKey << std::endl;
+                animationAutoTestEnabled_ = false;
+                requestClose();
+                return;
+            }
+        }
+        if (requestedSequence >= 0)
+            project.activeSequenceIndex = requestedSequence;
+        else
+            project.activeSequenceIndex = 0;
+        animationStudio_->configureClockForActiveSequence();
+        animationStudio_->clock().setFrame(0);
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+        const std::string projectPath =
+            outDir + "/" + HumanLocomotionValidationProject::kProjectFileName;
+        std::string saveErr;
+        if (!project.saveToFile(projectPath, &saveErr)) {
+            std::cout << "[AnimationStudioTest] locomotion validation save failed: "
+                      << saveErr << std::endl;
+        }
+        std::cout << "[AnimationStudioTest] saved locomotion validation project: "
+                  << projectPath << " sequences=" << project.sequences.size()
+                  << " sequence=\""
+                  << (requestedSequence >= 0
+                          ? HumanLocomotionValidationProject::sequenceKeys()[
+                                static_cast<size_t>(requestedSequence)]
+                          : std::string("all"))
+                  << "\" fps=" << HumanLocomotionValidationProject::kFrameRate
+                  << std::endl;
+        animationAutoTestStarted_ = true;
+        animationAutoTestPendingStart_ = false;
+        const bool started = requestedSequence >= 0
+            ? animationStudio_->startRenderSequence(requestedSequence, false)
+            : animationStudio_->startRenderAllSequences(false);
+        if (!started) {
+            std::cout << "[AnimationStudioTest] locomotion validation start render failed: "
                       << animationStudio_->lastErrorMessage() << std::endl;
             animationAutoTestEnabled_ = false;
             requestClose();

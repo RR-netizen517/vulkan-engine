@@ -29,7 +29,11 @@
 #include "src/geometry/character/CharacterIntersectionReport.hpp"
 #include "src/render/passes/octree/DynamicSdfRecord.hpp"
 #include "src/world/characters/CharacterDiagnostics.hpp"
+#include "src/world/characters/CharacterGroundSurface.hpp"
 #include "src/world/characters/CharacterInstance.hpp"
+#include "src/world/characters/CharacterLocomotionIntent.hpp"
+#include "src/world/characters/CharacterLocomotionRuntime.hpp"
+#include "src/world/characters/CharacterLocomotionSample.hpp"
 
 class SceneDocument;
 
@@ -66,6 +70,9 @@ public:
     const CharacterAnatomyProfile& editProfile() const { return editProfile_; }
     bool commitAnatomyEdit(uint64_t dirtyRegionMask =
                                kAllCharacterRegionsMask);
+    // Lightweight commit for persistent movement-only edits: validates and
+    // updates the character profile without rebuilding anatomy geometry.
+    bool commitMovementEdit();
     void resetEditProfile();
     void commitPoseEdit();
     bool setJointConstraint(CharacterBoneId bone,
@@ -76,6 +83,36 @@ public:
         return characterWords_;
     }
     const CharacterDiagnostics& diagnostics() const { return diagnostics_; }
+
+    // Procedural full-body locomotion, balance, IK, posture and gesture
+    // runtime (deterministic fixed-step, optional opt-in movement source).
+    CharacterLocomotionRuntime& locomotionRuntime() {
+        return locomotionRuntime_;
+    }
+    const CharacterLocomotionRuntime& locomotionRuntime() const {
+        return locomotionRuntime_;
+    }
+    const CharacterLocomotionIntent& locomotionIntent() const {
+        return locomotionIntent_;
+    }
+    void setLocomotionIntent(const CharacterLocomotionIntent& intent);
+    const CharacterGroundSurface& locomotionGround() const {
+        return locomotionGround_;
+    }
+    void setLocomotionGround(const CharacterGroundSurface& ground);
+    bool setLocomotionEnabled(bool enabled);
+    bool locomotionEnabled() const { return locomotionEnabled_; }
+    bool resetLocomotion();
+    void setLocomotionPaused(bool paused);
+    bool locomotionPaused() const {
+        return locomotionRuntime_.paused();
+    }
+    bool seekLocomotion(double animationTimeSeconds);
+    void applyLocomotionBalanceImpulse(const glm::vec2& impulse);
+    void clearLocomotionBalancePerturbation();
+    const CharacterLocomotionSample& locomotionSample() const {
+        return locomotionSample_;
+    }
 
     // Applies Character.* timeline values (stable semantic property ids).
     void applyAnimationValues(
@@ -154,6 +191,10 @@ private:
     void rebuildBodies();
     void updateDiagnostics();
     void refreshAfterEdit();
+    bool initializeLocomotion();
+    void applyLocomotionSampleToPose();
+    void applyLocomotionActivation(
+        const CharacterLocomotionSample& sample);
     float breathingArgument() const;
     float debugWorldScale() const;
 
@@ -179,6 +220,12 @@ private:
     uint64_t lastUploadedVersion_ = ~uint64_t{0};
     CharacterIntersectionReport intersectionReport_;
     uint32_t lastPoseCorrectionCount_ = 0;
+
+    CharacterLocomotionRuntime locomotionRuntime_;
+    CharacterLocomotionIntent locomotionIntent_;
+    CharacterGroundSurface locomotionGround_;
+    CharacterLocomotionSample locomotionSample_{};
+    bool locomotionEnabled_ = false;
 
     MuscleActivationState activation_;
     std::unordered_map<std::string, float> activationChannelValues_;
