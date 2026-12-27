@@ -3,9 +3,11 @@
 #include <glm/glm.hpp>
 
 // One (tissue layer, material style, surface group) composition domain
-// (4 vec4 = 64 B). minRoot.w is the primitive-BVH root node index. stats is
-// (maxBlend, minCull, primitiveStart, primitiveCount). meta is
-// (style, layer, surfaceGroup, region).
+// (4 vec4 = 64 B). minRoot.w is the additive primitive-BVH root node index.
+// stats is (maxBlend, minCull, additivePrimitiveStart, additivePrimitiveCount).
+// meta is (style, layer, surfaceGroup, packedSubtractiveRange) where the last
+// component encodes (cutStart << 8) | cutCount for CSG subtraction primitives
+// stored after the additive leaves; zero means no cuts.
 struct CharacterSdfGpuGroup {
     glm::vec4 minRoot{0.0f};
     glm::vec4 maxRegion{0.0f};

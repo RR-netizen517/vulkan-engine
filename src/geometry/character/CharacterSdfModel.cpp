@@ -169,7 +169,14 @@ struct RawPrimitive {
     float minValue = -0.01f;
     float boundRadius = 0.1f;
     uint32_t originalIndex = 0u;
+    bool subtractive = false;
 };
+
+constexpr uint32_t kMaxGpuCsgCutsPerDomain = 8u;
+
+float smoothMaxDistance(float a, float b, float blendRadius) {
+    return -smoothMinDistance(-a, -b, blendRadius);
+}
 
 float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
                                const glm::vec3& q, float profilePower,
@@ -775,6 +782,21 @@ struct CharacterSdfModel::Impl {
                 }
             }
         }
+        if (current < 1.0e29f) {
+            const uint32_t packedCuts =
+                static_cast<uint32_t>(group.meta.w + 0.5f);
+            const uint32_t cutStart = packedCuts >> 8u;
+            const uint32_t cutCount = packedCuts & 0xffu;
+            for (uint32_t ci = 0u; ci < cutCount; ++ci) {
+                const uint32_t pi = cutStart + ci;
+                if (pi >= primitives.size()) break;
+                const RawPrimitive& cut = primitives[pi];
+                const float dCut = evaluatePrimitiveRaw(
+                    cut, primitiveSegments(cut), point);
+                current = smoothMaxDistance(current, -dCut,
+                                            cut.blendRadius);
+            }
+        }
         return current;
     }
 
@@ -874,8 +896,15 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
     if (!std::isfinite(blendScale) || blendScale < 0.0f) blendScale = 1.0f;
 
     // Build (layer, style, surfaceGroup) domains in deterministic key order.
+    // Additive primitives form the domain BVH; subtractive CSG primitives are
+    // appended after each domain's additive leaves and applied with smooth
+    // max after the additive union.
     using DomainKey = std::tuple<uint32_t, uint32_t, uint32_t>;
-    std::map<DomainKey, std::vector<RawPrimitive>> domains;
+    struct DomainPrimitives {
+        std::vector<RawPrimitive> additive;
+        std::vector<RawPrimitive> subtractive;
+    };
+    std::map<DomainKey, DomainPrimitives> domains;
     glm::vec3 sourceMin(kInf);
     glm::vec3 sourceMax(-kInf);
     for (size_t inputIndex = 0; inputIndex < primitives.size(); ++inputIndex) {
@@ -913,13 +942,18 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
         raw.cullSlope = cullSlopeFor(p);
         raw.minValue = minFieldValueFor(p);
         raw.boundRadius = boundRadiusFor(p);
-        domains[DomainKey(raw.layer, raw.style, raw.surfaceGroup)]
-            .push_back(raw);
+        raw.subtractive = p.subtractive;
+        DomainPrimitives& domain =
+            domains[DomainKey(raw.layer, raw.style, raw.surfaceGroup)];
+        if (p.subtractive) domain.subtractive.push_back(raw);
+        else domain.additive.push_back(raw);
     }
 
     std::set<uint32_t> surfaceGroups;
     std::vector<uint32_t> order;
-    for (auto& [key, domainPrims] : domains) {
+    for (auto& [key, domainContent] : domains) {
+        auto& domainPrims = domainContent.additive;
+        if (domainPrims.empty()) continue;
         CharacterSdfGpuGroup group;
         const uint32_t primStart = static_cast<uint32_t>(impl->primitives.size());
         const float maxBlend = [&]() {
@@ -944,11 +978,25 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
                                                  primStart);
         impl->primitives.insert(impl->primitives.end(), domainPrims.begin(),
                                 domainPrims.end());
+        const uint32_t cutStart = static_cast<uint32_t>(impl->primitives.size());
+        uint32_t cutCount = static_cast<uint32_t>(
+            std::min<size_t>(domainContent.subtractive.size(),
+                             kMaxGpuCsgCutsPerDomain));
+        // Packed metadata stores cutStart in 24 bits? The shader unpacks
+        // (cutStart << 8) | cutCount from a float word, so primitive starts
+        // must stay below 2^16 (current character models are < 2,000).
+        if (cutStart >= 65536u) cutCount = 0u;
+        if (cutCount > 0u)
+            impl->primitives.insert(impl->primitives.end(),
+                                    domainContent.subtractive.begin(),
+                                    domainContent.subtractive.begin() +
+                                        static_cast<std::ptrdiff_t>(cutCount));
         const uint32_t layer = std::get<0>(key);
         const uint32_t style = std::get<1>(key);
         const uint32_t surfaceGroup = std::get<2>(key);
-        const uint32_t region = domainPrims.empty() ? 0u
-                                                    : domainPrims.front().region;
+        const float packedCuts = cutCount > 0u
+            ? static_cast<float>((cutStart << 8u) | cutCount)
+            : 0.0f;
         group.minRoot = glm::vec4(gmn, static_cast<float>(root));
         group.maxRegion = glm::vec4(gmx, groupMinValue);
         group.stats = glm::vec4(maxBlend, minCull,
@@ -957,7 +1005,7 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
         group.meta = glm::vec4(static_cast<float>(style),
                                static_cast<float>(layer),
                                static_cast<float>(surfaceGroup),
-                               static_cast<float>(region));
+                               packedCuts);
         const uint32_t groupIndex = static_cast<uint32_t>(impl->groups.size());
         impl->groups.push_back(group);
         order.push_back(groupIndex);

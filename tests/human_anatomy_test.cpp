@@ -33,6 +33,9 @@
 #include "src/core/character/CharacterSkeleton.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
 #include "src/core/character/FasciaCatalogue.hpp"
+#include "src/core/character/FacialAction.hpp"
+#include "src/core/character/FacialExpression.hpp"
+#include "src/core/character/FacialLandmarks.hpp"
 #include "src/core/character/FatDistribution.hpp"
 #include "src/core/character/FootParameters.hpp"
 #include "src/core/character/HandParameters.hpp"
@@ -3336,10 +3339,10 @@ static void testMuscleAnatomyUpgrade() {
     CharacterAnatomyProfile base = CharacterAnatomyProfile::defaultHuman();
     const auto rest = skeleton.restWorld();
     const auto muscles = MuscleCatalogue::createDefaultHuman();
-    check(muscles.size() == 219,
+    check(muscles.size() == 230,
           "muscle catalogue includes trapezius parts, anconeus, extensor "
-          "pollicis, intercostals, quadratus lumborum, SCM and deep hip "
-          "rotators (219 total)");
+          "pollicis, intercostals, quadratus lumborum, SCM, deep hip "
+          "rotators and added facial muscles (230 total)");
 
     const char* addedMuscles[] = {
         "trapezius_transversus", "trapezius_ascendens", "anconeus",
@@ -3421,9 +3424,9 @@ static void testMuscleAnatomyUpgrade() {
             glm::length(worldOf(m, true) - m.restPath.back()) > 1.0e-4f)
             allAttachmentsExact = false;
     }
-    check(routeComplete == 219,
+    check(routeComplete == 230,
           "every muscle has an explicit multi-waypoint route (no generic fallback)");
-    check(finiteExtents == 219 && tendonFractionsValid == 219,
+    check(finiteExtents == 230 && tendonFractionsValid == 230,
           "muscle attachment extents and tendon/aponeurosis fractions are valid");
     check(allAttachmentsExact && pathsStayInBody,
           "muscle routes keep exact bone attachments inside the body envelope");
@@ -5355,8 +5358,8 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
     // Muscle-specific anatomical trajectories and localized skin influence.
     {
         const auto muscles = MuscleCatalogue::createDefaultHuman();
-        check(muscles.size() == 219,
-              "muscle catalogue count expands to 219 with added anatomical heads/rotators");
+        check(muscles.size() == 230,
+              "muscle catalogue count expands to 230 with added anatomical heads/rotators and facial muscles");
         const char* complexFamilies[] = {
             "pectoralis_major", "pectoralis_major_clavicular",
             "pectoralis_major_sternocostal", "deltoid_anterior",
@@ -5538,6 +5541,1322 @@ static std::pair<float, float> lashRootStats(
             lowerCount > 0 ? lowerY / static_cast<float>(lowerCount) : 0.0f};
 }
 
+static void testFacialAnatomyUpgrade() {
+    // ── Structured facial actions, presets and parameter sync ───────────
+    std::set<std::string> actionKeys;
+    bool actionKeysValid = true;
+    for (size_t i = 0; i < kFacialActionCount; ++i) {
+        const auto action = static_cast<FacialAction>(i);
+        const char* key = facialActionKey(action);
+        const char* display = facialActionDisplayName(action);
+        FacialAction parsed = FacialAction::Count;
+        if (!key || !*key || !display || !*display ||
+            !facialActionFromKey(key, parsed) || parsed != action)
+            actionKeysValid = false;
+        actionKeys.insert(key ? key : "");
+    }
+    check(actionKeysValid &&
+              actionKeys.size() == static_cast<size_t>(kFacialActionCount) &&
+              kFacialActionCount == 46u,
+          "all 46 continuous facial actions have unique round-tripping keys");
+    FacialAction unknownAction = FacialAction::Count;
+    check(!facialActionFromKey("not-an-action", unknownAction) &&
+              !facialActionFromKey(nullptr, unknownAction),
+          "unknown facial action keys are rejected");
+
+    const auto neutralWeights =
+        facialExpressionActionWeights(FacialExpression::Neutral);
+    bool neutralZero = true;
+    for (float w : neutralWeights)
+        if (std::abs(w) > 1.0e-7f) neutralZero = false;
+    check(neutralZero, "neutral expression preset composes zero actions");
+
+    std::set<std::string> expressionKeys;
+    bool presetsValid = true;
+    for (size_t i = 0; i < kFacialExpressionCount; ++i) {
+        const auto expression = static_cast<FacialExpression>(i);
+        const char* key = facialExpressionKey(expression);
+        const char* display = facialExpressionDisplayName(expression);
+        FacialExpression parsed = FacialExpression::Count;
+        if (!key || !*key || !display || !*display ||
+            !facialExpressionFromKey(key, parsed) || parsed != expression)
+            presetsValid = false;
+        expressionKeys.insert(key ? key : "");
+        const auto weights = facialExpressionActionWeights(expression);
+        float sum = 0.0f;
+        bool finite = true;
+        for (float w : weights) {
+            if (!std::isfinite(w) || w < 0.0f || w > 1.0f) finite = false;
+            sum += w;
+        }
+        if (!finite || (expression != FacialExpression::Neutral && sum < 0.5f))
+            presetsValid = false;
+    }
+    check(presetsValid && expressionKeys.size() == kFacialExpressionCount &&
+              kFacialExpressionCount == 18u,
+          "all facial expression presets are unique action compositions");
+    const char* legacyExpressionKeys[] = {"neutral", "smile", "frown",
+        "surprise", "anger", "sadness", "blink-left", "blink-right",
+        "squint", "speak", "chew"};
+    bool legacyExpressionsPresent = true;
+    for (const char* key : legacyExpressionKeys) {
+        FacialExpression parsed = FacialExpression::Count;
+        if (!facialExpressionFromKey(key, parsed)) legacyExpressionsPresent = false;
+    }
+    check(legacyExpressionsPresent,
+          "legacy facial expression keys remain valid for backwards compatibility");
+    const char* newPresetKeys[] = {"happy", "disgusted", "fearful",
+        "skeptical", "confused", "relaxed", "asymmetric-smile"};
+    bool newPresetsPresent = true;
+    for (const char* key : newPresetKeys) {
+        FacialExpression parsed = FacialExpression::Count;
+        if (!facialExpressionFromKey(key, parsed)) newPresetsPresent = false;
+    }
+    check(newPresetsPresent,
+          "extended expression preset keys cover happy/disgusted/fearful/skeptical/"
+          "confused/relaxed/asymmetric-smile while legacy keys cover sad/angry/"
+          "surprised");
+    auto weightOf = [](FacialExpression expression, FacialAction action) {
+        return facialExpressionActionWeights(expression)[
+            static_cast<size_t>(action)];
+    };
+    check(weightOf(FacialExpression::Happy, FacialAction::SmileLeft) > 0.6f &&
+              weightOf(FacialExpression::Happy, FacialAction::CheekRaiseRight) > 0.4f &&
+              weightOf(FacialExpression::Disgusted, FacialAction::NoseWrinkle) > 0.6f &&
+              weightOf(FacialExpression::Disgusted, FacialAction::UpperLipRaise) > 0.5f &&
+              weightOf(FacialExpression::Fearful, FacialAction::WideEyes) > 0.6f &&
+              weightOf(FacialExpression::Fearful, FacialAction::InnerBrowRaiseLeft) > 0.6f &&
+              weightOf(FacialExpression::Skeptical, FacialAction::BrowRaiseLeft) > 0.4f &&
+              weightOf(FacialExpression::Skeptical, FacialAction::BrowLowerRight) > 0.2f &&
+              weightOf(FacialExpression::Confused, FacialAction::BrowFurrow) > 0.3f &&
+              weightOf(FacialExpression::AsymmetricSmile, FacialAction::SmileLeft) >
+                  weightOf(FacialExpression::AsymmetricSmile, FacialAction::SmileRight),
+          "preset compositions encode their intended anatomical action patterns");
+
+    FacialParameters face;
+    check(face.valid(), "default facial parameters are valid");
+    face.setFacialAction(FacialAction::SmileLeft, 0.85f);
+    check(closef(face.facialAction(FacialAction::SmileLeft), 0.85f) &&
+              face.zygomaticusMajor > 0.5f &&
+              face.facialAction(FacialAction::SmileRight) < 1.0e-5f,
+          "left smile action synchronizes legacy muscles without activating right");
+    face.setFacialAction(FacialAction::SmileRight, 0.30f);
+    check(face.facialAction(FacialAction::SmileRight) == 0.30f ||
+              closef(face.facialAction(FacialAction::SmileRight), 0.30f),
+          "right smile action is independent of left");
+    face.blendFacialAction(FacialAction::SmileRight, 0.95f);
+    check(closef(face.facialAction(FacialAction::SmileRight), 0.95f),
+          "blendFacialAction keeps the maximum continuous action weight");
+    face.setFacialAction(FacialAction::BlinkLeft, 1.0f);
+    check(face.leftEyelidContact() && !face.rightEyelidContact() &&
+              face.effectiveRightEyelidOpen() > 0.4f,
+          "left blink action closes only the left eyelid to contact");
+    face.setFacialAction(FacialAction::BlinkLeft, 2.0f);
+    face.setFacialAction(FacialAction::BrowRaiseRight, -1.0f);
+    check(face.facialAction(FacialAction::BlinkLeft) == 1.0f &&
+              face.facialAction(FacialAction::BrowRaiseRight) == 0.0f,
+          "facial action weights clamp to [0,1]");
+    face.resetExpressions();
+    bool cleared = true;
+    for (size_t i = 0; i < kFacialActionCount; ++i)
+        if (face.facialActions[i] != 0.0f) cleared = false;
+    check(cleared && face.zygomaticusMajor == 0.0f && face.blinkLeft == 0.0f &&
+              face.jawOpen == 0.0f,
+          "resetExpressions clears both structured actions and legacy groups");
+    face.setExpression(FacialExpression::Happy, 0.8f);
+    check(face.facialAction(FacialAction::SmileLeft) > 0.5f &&
+              face.zygomaticusMajor > 0.5f &&
+              face.facialAction(FacialAction::BrowFurrow) == 0.0f,
+          "setExpression composes presets from actions and resets prior state");
+    face.blendExpression(FacialExpression::Anger, 0.7f);
+    check(face.facialAction(FacialAction::BrowFurrow) > 0.5f &&
+              face.facialAction(FacialAction::SmileLeft) > 0.5f,
+          "blendExpression combines presets from their action components");
+    face.setExpression(FacialExpression::Surprise, 1.0f);
+    check(face.frontalis > 0.5f && face.jawOpen > 0.3f &&
+              face.effectiveMouthOpen() > 0.15f,
+          "surprise preset opens jaw and raises frontalis through actions");
+    face.setExpression(FacialExpression::Neutral, 0.0f);
+    check(face.expressionIntensity() == 0.0f,
+          "neutral expression clears intensity");
+
+    // ── Profile serialization and backwards compatibility ───────────────
+    CharacterAnatomyProfile profile = CharacterAnatomyProfile::defaultHuman();
+    profile.face.browProminence = 0.78f;
+    profile.face.eyeDepth = 0.22f;
+    profile.face.noseTipShape = 0.83f;
+    profile.face.chinWidth = 0.21f;
+    profile.face.faceWidth = 1.14f;
+    profile.face.faceHeight = 0.93f;
+    profile.face.foreheadHeight = 0.74f;
+    profile.face.earProjection = 0.62f;
+    profile.face.asymmetry = 0.27f;
+    profile.face.setExpression(FacialExpression::Skeptical, 0.75f);
+    profile.face.setFacialAction(FacialAction::JawOpen, 0.33f);
+    std::string jsonError;
+    CharacterAnatomyProfile roundtrip;
+    check(roundtrip.fromJson(profile.toJson(), &jsonError),
+          "facial action profile JSON round-trips: " + jsonError);
+    check(closef(roundtrip.face.browProminence, 0.78f) &&
+              closef(roundtrip.face.eyeDepth, 0.22f) &&
+              closef(roundtrip.face.noseTipShape, 0.83f) &&
+              closef(roundtrip.face.chinWidth, 0.21f) &&
+              closef(roundtrip.face.faceWidth, 1.14f) &&
+              closef(roundtrip.face.faceHeight, 0.93f) &&
+              closef(roundtrip.face.foreheadHeight, 0.74f) &&
+              closef(roundtrip.face.earProjection, 0.62f) &&
+              closef(roundtrip.face.asymmetry, 0.27f),
+          "new structural facial controls serialize and restore");
+    bool actionRoundtrip = true;
+    for (size_t i = 0; i < kFacialActionCount; ++i) {
+        const auto action = static_cast<FacialAction>(i);
+        const float expected = profile.face.facialAction(action);
+        if (std::abs(roundtrip.face.facialAction(action) - expected) > 1.0e-4f)
+            actionRoundtrip = false;
+    }
+    check(actionRoundtrip &&
+              roundtrip.face.facialAction(FacialAction::JawOpen) > 0.3f &&
+              roundtrip.face.facialAction(FacialAction::BrowRaiseLeft) > 0.3f,
+          "all structured facial action weights serialize and restore");
+    const uint64_t profileHashA = profile.contentHash();
+    profile.face.setFacialAction(FacialAction::LipProtrude, 0.64f);
+    check(profile.contentHash() != profileHashA,
+          "facial action edits change the profile hash");
+    geojson::Value legacyJson = profile.toJson();
+    if (geojson::Value* faceNode = documentJsonMutableMember(legacyJson, "face")) {
+        faceNode->object.erase(
+            std::remove_if(faceNode->object.begin(), faceNode->object.end(),
+                [](const auto& entry) { return entry.first == "actions"; }),
+            faceNode->object.end());
+    }
+    CharacterAnatomyProfile legacyLoaded;
+    check(legacyLoaded.fromJson(legacyJson, &jsonError),
+          "profile without facial action block still loads: " + jsonError);
+    bool legacyActionsZero = true;
+    for (size_t i = 0; i < kFacialActionCount; ++i)
+        if (legacyLoaded.face.facialActions[i] != 0.0f)
+            legacyActionsZero = false;
+    check(legacyActionsZero && legacyLoaded.face.zygomaticusMajor > 0.1f &&
+              legacyLoaded.face.frontalis > 0.05f,
+          "legacy profile JSON loads defaults for absent action block while "
+          "preserving legacy muscle weights");
+
+    // ── Coherent facial landmark system ─────────────────────────────────
+    CharacterSkeleton skeleton;
+    const float faceF = profile.morphology.faceFactor();
+    const FacialParameters baseFace;
+    const FacialLandmarks lm = FacialLandmarks::derive(baseFace, faceF);
+    check(lm.valid() && finiteVec3(lm.vertex) && finiteVec3(lm.glabella) &&
+              finiteVec3(lm.nasion) && finiteVec3(lm.nasalTip) &&
+              finiteVec3(lm.oralCommissureLeft) &&
+              finiteVec3(lm.mentalProminence) &&
+              finiteVec3(lm.mandibularAngleRight) &&
+              finiteVec3(lm.mastoidRight) && finiteVec3(lm.earBaseRight),
+          "facial landmark set is valid and covers midline and paired anchors");
+    check(std::abs(lm.eyeLineY - 1.634f) < 0.002f &&
+              std::abs(lm.mouthLineY - 1.568f) < 0.002f &&
+              lm.nasalTip.y > lm.oralCommissureLeft.y &&
+              lm.oralCommissureLeft.y > lm.chinY &&
+              lm.vertex.y > lm.foreheadTopY &&
+              lm.browRidgeLeft.y > lm.orbitalCenterLeft.y &&
+              lm.infraorbitalMarginLeft.y < lm.orbitalCenterLeft.y &&
+              lm.mastoidLeft.z < lm.earBaseLeft.z &&
+              std::abs(lm.oralCommissureLeft.x + lm.oralCommissureRight.x) < 1.0e-4f &&
+              std::abs(lm.browRidgeLeft.y - lm.browRidgeRight.y) < 1.0e-5f,
+          "facial landmarks are anatomically ordered and bilaterally coherent");
+    check(glm::length(lm.zygomaticProminenceLeft - lm.templeLeft) > 0.02f &&
+              glm::length(lm.alarBaseLeft - lm.nasolabialMidLeft) > 0.003f &&
+              glm::length(lm.mandibularBodyLeft - lm.mandibularAngleLeft) > 0.02f &&
+              glm::length(lm.mandibularAngleLeft - lm.mastoidLeft) > 0.01f,
+          "coherent brow/orbit/zygoma/nasal/philtrum/mandible/mastoid chains exist");
+    {
+        FacialParameters p = baseFace;
+        p.faceWidth = 1.22f;
+        const FacialLandmarks wide = FacialLandmarks::derive(p, faceF);
+        p.faceWidth = 0.82f;
+        const FacialLandmarks narrow = FacialLandmarks::derive(p, faceF);
+        check(wide.valid() && narrow.valid() &&
+                  wide.zygomaticProminenceLeft.x > narrow.zygomaticProminenceLeft.x + 0.004f &&
+                  wide.cheekCenterLeft.x > narrow.cheekCenterLeft.x + 0.004f &&
+                  wide.earBaseLeft.x > narrow.earBaseLeft.x + 0.004f &&
+                  wide.orbitalCenterLeft.x > narrow.orbitalCenterLeft.x + 0.004f &&
+                  std::abs(wide.eyeLineY - narrow.eyeLineY) < 1.0e-4f,
+              "faceWidth widens paired facial landmarks without shifting eye line");
+    }
+    {
+        FacialParameters p = baseFace;
+        p.faceHeight = 1.12f;
+        const FacialLandmarks tall = FacialLandmarks::derive(p, faceF);
+        p.faceHeight = 0.90f;
+        const FacialLandmarks shortFace = FacialLandmarks::derive(p, faceF);
+        check(tall.valid() && shortFace.valid() &&
+                  tall.vertex.y > shortFace.vertex.y + 0.01f &&
+                  tall.chinY < shortFace.chinY - 0.005f &&
+                  tall.mouthLineY < shortFace.mouthLineY - 0.002f,
+              "faceHeight scales vertex, mouth and chin landmarks coherently");
+        p = baseFace;
+        p.foreheadHeight = 0.92f;
+        const FacialLandmarks highForehead = FacialLandmarks::derive(p, faceF);
+        p.foreheadHeight = 0.08f;
+        const FacialLandmarks lowForehead = FacialLandmarks::derive(p, faceF);
+        check(highForehead.foreheadTopY > lowForehead.foreheadTopY + 0.008f,
+              "foreheadHeight raises the forehead/trichion landmark");
+    }
+    {
+        FacialParameters p = baseFace;
+        p.browHeight = 0.9f;
+        p.browProminence = 0.9f;
+        const FacialLandmarks high = FacialLandmarks::derive(p, faceF);
+        p.browHeight = 0.1f;
+        p.browProminence = 0.1f;
+        const FacialLandmarks low = FacialLandmarks::derive(p, faceF);
+        check(high.browRidgeLeft.y > low.browRidgeLeft.y + 0.004f &&
+                  high.browZ > low.browZ + 0.006f &&
+                  high.glabella.y > low.glabella.y &&
+                  high.nasion.y > low.nasion.y,
+              "brow height/prominence move ridge, glabella and nasion together");
+        p = baseFace;
+        p.eyeSpacing = 1.3f;
+        const FacialLandmarks spaced = FacialLandmarks::derive(p, faceF);
+        p.eyeSpacing = 0.78f;
+        const FacialLandmarks close = FacialLandmarks::derive(p, faceF);
+        check(spaced.orbitalCenterLeft.x > close.orbitalCenterLeft.x + 0.005f &&
+                  spaced.orbitalCenterRight.x < close.orbitalCenterRight.x - 0.005f,
+              "eyeSpacing moves both orbital centers symmetrically");
+        p = baseFace;
+        p.eyeDepth = 0.95f;
+        const FacialLandmarks deep = FacialLandmarks::derive(p, faceF);
+        p.eyeDepth = 0.05f;
+        const FacialLandmarks shallow = FacialLandmarks::derive(p, faceF);
+        check(deep.orbitalCenterLeft.z < shallow.orbitalCenterLeft.z - 0.002f,
+              "eyeDepth recesses the globe center within the orbit");
+        p = baseFace;
+        p.eyeSocketDepth = 0.9f;
+        const FacialLandmarks socketDeep = FacialLandmarks::derive(p, faceF);
+        p.eyeSocketDepth = 0.05f;
+        const FacialLandmarks socketShallow = FacialLandmarks::derive(p, faceF);
+        check(socketDeep.orbitalCenterLeft.z < socketShallow.orbitalCenterLeft.z - 0.002f &&
+                  socketDeep.infraorbitalMarginLeft.z < socketShallow.infraorbitalMarginLeft.z,
+              "eyeSocketDepth shifts globe and infraorbital rim together");
+    }
+    {
+        FacialParameters p = baseFace;
+        p.noseTipProjection = 0.95f;
+        p.noseBridgeHeight = 0.9f;
+        const FacialLandmarks projected = FacialLandmarks::derive(p, faceF);
+        p.noseTipProjection = 0.05f;
+        p.noseBridgeHeight = 0.1f;
+        const FacialLandmarks flat = FacialLandmarks::derive(p, faceF);
+        check(projected.nasalTip.z > flat.nasalTip.z + 0.008f &&
+                  projected.nasalBridge.z > flat.nasalBridge.z + 0.004f &&
+                  projected.nasalDorsumMid.z > flat.nasalDorsumMid.z + 0.006f,
+              "nose tip projection/bridge height advance dorsum and tip coherently");
+        p = baseFace;
+        p.noseTipRotationDeg = 28.0f;
+        const FacialLandmarks rotatedUp = FacialLandmarks::derive(p, faceF);
+        p.noseTipRotationDeg = -28.0f;
+        const FacialLandmarks rotatedDown = FacialLandmarks::derive(p, faceF);
+        check(rotatedDown.nasalTip.y > rotatedUp.nasalTip.y + 0.002f,
+              "noseTipRotation rotates tip height around the nasal base");
+        p = baseFace;
+        p.noseTipShape = 0.95f;
+        const FacialLandmarks pointed = FacialLandmarks::derive(p, faceF);
+        p.noseTipShape = 0.05f;
+        const FacialLandmarks bulbous = FacialLandmarks::derive(p, faceF);
+        check(pointed.noseTipHalfWidth < bulbous.noseTipHalfWidth &&
+                  pointed.subnasale.y > bulbous.subnasale.y,
+              "noseTipShape trades tip width for tip-to-columella length");
+        p = baseFace;
+        p.nostrilWidth = 0.95f;
+        p.nostrilFlare = 0.9f;
+        const FacialLandmarks wideNostrils = FacialLandmarks::derive(p, faceF);
+        p.nostrilWidth = 0.05f;
+        p.nostrilFlare = 0.0f;
+        const FacialLandmarks narrowNostrils = FacialLandmarks::derive(p, faceF);
+        check(wideNostrils.alarBaseLeft.x > narrowNostrils.alarBaseLeft.x + 0.003f &&
+                  wideNostrils.alarHalfWidth > narrowNostrils.alarHalfWidth + 0.003f,
+              "nostril width/flare spread the alar base landmarks");
+        p = baseFace;
+        p.noseBridgeWidth = 0.95f;
+        CharacterAnatomyProfile wideBridgeProfile =
+            CharacterAnatomyProfile::defaultHuman();
+        wideBridgeProfile.microMotionEnabled = false;
+        wideBridgeProfile.face = p;
+        const auto wideBridgeNose = CharacterAnatomyBuilder::buildRegion(
+            skeleton, wideBridgeProfile, CharacterRegion::Nose);
+        p.noseBridgeWidth = 0.05f;
+        CharacterAnatomyProfile narrowBridgeProfile =
+            CharacterAnatomyProfile::defaultHuman();
+        narrowBridgeProfile.microMotionEnabled = false;
+        narrowBridgeProfile.face = p;
+        const auto narrowBridgeNose = CharacterAnatomyBuilder::buildRegion(
+            skeleton, narrowBridgeProfile, CharacterRegion::Nose);
+        auto dorsumWidth = [](const std::vector<CharacterPrimitive>& list) {
+            float best = 0.0f;
+            for (const CharacterPrimitive& q : list)
+                if (q.layer == AnatomicalLayer::SkinEpidermis &&
+                    q.kind == CharacterPrimitiveKind::SweptTube &&
+                    q.sweep.size() >= 8 && q.center.x > -0.002f &&
+                    q.center.x < 0.002f)
+                    best = std::max(best, q.sweep.front().radii.x);
+            return best;
+        };
+        check(!wideBridgeNose.empty() && !narrowBridgeNose.empty() &&
+                  wideBridgeNose.size() == narrowBridgeNose.size() &&
+                  dorsumWidth(wideBridgeNose) >
+                      dorsumWidth(narrowBridgeNose) + 0.0008f,
+              "noseBridgeWidth widens the nasal dorsum sweep");
+    }
+    {
+        FacialParameters p = baseFace;
+        p.upperLipThickness = 0.9f;
+        p.lowerLipThickness = 0.9f;
+        p.mouthWidth = 0.9f;
+        const FacialLandmarks fullLips = FacialLandmarks::derive(p, faceF);
+        p.upperLipThickness = 0.1f;
+        p.lowerLipThickness = 0.1f;
+        p.mouthWidth = 0.1f;
+        const FacialLandmarks thinLips = FacialLandmarks::derive(p, faceF);
+        check(fullLips.mouthHalfWidth > thinLips.mouthHalfWidth + 0.004f &&
+                  fullLips.oralCommissureLeft.x > thinLips.oralCommissureLeft.x + 0.004f &&
+                  fullLips.upperLipBorder.y > thinLips.upperLipBorder.y + 0.002f &&
+                  fullLips.lowerLipBorder.y < thinLips.lowerLipBorder.y - 0.002f,
+              "lip thickness and mouth width expand vermilion borders and commissures");
+        p = baseFace;
+        p.chinProjection = 0.95f;
+        p.chinHeight = 0.9f;
+        p.chinWidth = 0.9f;
+        const FacialLandmarks strongChin = FacialLandmarks::derive(p, faceF);
+        p.chinProjection = 0.05f;
+        p.chinHeight = 0.1f;
+        p.chinWidth = 0.1f;
+        const FacialLandmarks weakChin = FacialLandmarks::derive(p, faceF);
+        check(strongChin.mentalProminence.z > weakChin.mentalProminence.z + 0.006f &&
+                  strongChin.chinY < weakChin.chinY - 0.004f &&
+                  strongChin.chinHalfWidth > weakChin.chinHalfWidth + 0.002f,
+              "chin projection/height/width move the mental landmarks");
+        p = baseFace;
+        p.jawWidth = 0.9f;
+        const FacialLandmarks wideJaw = FacialLandmarks::derive(p, faceF);
+        p.jawWidth = 0.1f;
+        const FacialLandmarks narrowJaw = FacialLandmarks::derive(p, faceF);
+        check(wideJaw.jawHalfWidth > narrowJaw.jawHalfWidth + 0.005f &&
+                  wideJaw.mandibularAngleLeft.x > narrowJaw.mandibularAngleLeft.x + 0.005f &&
+                  wideJaw.mandibularBodyLeft.x > narrowJaw.mandibularBodyLeft.x + 0.002f,
+              "jaw width spreads mandibular body, angle and chin landmarks");
+        p = baseFace;
+        p.cheekboneProminence = 0.95f;
+        p.cheekFullness = 0.95f;
+        const FacialLandmarks fullCheeks = FacialLandmarks::derive(p, faceF);
+        p.cheekboneProminence = 0.05f;
+        p.cheekFullness = 0.05f;
+        const FacialLandmarks flatCheeks = FacialLandmarks::derive(p, faceF);
+        check(fullCheeks.zygomaticProminenceLeft.x > flatCheeks.zygomaticProminenceLeft.x &&
+                  fullCheeks.zygomaticProminenceLeft.z > flatCheeks.zygomaticProminenceLeft.z &&
+                  fullCheeks.cheekCenterLeft.z > flatCheeks.cheekCenterLeft.z,
+              "cheekbone prominence and cheek fullness advance malar/buccal landmarks");
+        p = baseFace;
+        p.earPosition = 0.9f;
+        const FacialLandmarks highEars = FacialLandmarks::derive(p, faceF);
+        p.earPosition = 0.1f;
+        const FacialLandmarks lowEars = FacialLandmarks::derive(p, faceF);
+        check(highEars.earBaseLeft.y > lowEars.earBaseLeft.y + 0.004f,
+              "earPosition raises the ear base landmark");
+        p = baseFace;
+        p.asymmetry = 0.8f;
+        const FacialLandmarks asym = FacialLandmarks::derive(p, faceF);
+        check(asym.browRidgeLeft.x > std::abs(asym.browRidgeRight.x) &&
+                  asym.zygomaticProminenceLeft.x > std::abs(asym.zygomaticProminenceRight.x) &&
+                  asym.earBaseLeft.x > std::abs(asym.earBaseRight.x) &&
+                  asym.mandibularAngleLeft.x > std::abs(asym.mandibularAngleRight.x),
+              "facial asymmetry shifts paired landmarks with opposite signs");
+    }
+
+    // ── Built facial geometry: brows, eyes, nose, mouth, ears, cheeks ────
+    CharacterAnatomyProfile base = CharacterAnatomyProfile::defaultHuman();
+    base.microMotionEnabled = false;
+    const auto allPrims = CharacterAnatomyBuilder::buildAll(skeleton, base);
+    check(!allPrims.empty() && allPrims.size() < 2400,
+          "facial anatomy builds a bounded analytic primitive set");
+    bool allFinite = true;
+    for (const CharacterPrimitive& p : allPrims) {
+        if (!primitiveFinite(p) || !std::isfinite(p.blendRadius)) {
+            allFinite = false;
+            break;
+        }
+    }
+    check(allFinite, "all facial anatomy primitives have finite parameters");
+
+    auto countWhere = [](const std::vector<CharacterPrimitive>& list,
+                         const std::function<bool(const CharacterPrimitive&)>& fn) {
+        int n = 0;
+        for (const CharacterPrimitive& p : list) if (fn(p)) ++n;
+        return n;
+    };
+    const auto leftEye =
+        CharacterAnatomyBuilder::buildRegion(skeleton, base, CharacterRegion::LeftEye);
+    const auto rightEye =
+        CharacterAnatomyBuilder::buildRegion(skeleton, base, CharacterRegion::RightEye);
+    const int browHairsLeft = countWhere(leftEye, [](const CharacterPrimitive& p) {
+        return p.layer == AnatomicalLayer::HairClothing &&
+               p.style == CharacterMaterialStyle::Hair && !p.sweep.empty();
+    });
+    const int browHairsRight = countWhere(rightEye, [](const CharacterPrimitive& p) {
+        return p.layer == AnatomicalLayer::HairClothing &&
+               p.style == CharacterMaterialStyle::Hair && !p.sweep.empty();
+    });
+    const int lashesLeft = countWhere(leftEye, [](const CharacterPrimitive& p) {
+        return p.style == CharacterMaterialStyle::Eyelash;
+    });
+    check(browHairsLeft >= 20 && browHairsRight >= 20 &&
+              std::abs(browHairsLeft - browHairsRight) <= 2,
+          "anatomical directional eyebrow hair geometry exists on both brows");
+    check(lashesLeft >= 20,
+          "existing procedural eyelash geometry is preserved alongside eyebrows");
+    check(countWhere(leftEye, [](const CharacterPrimitive& p) {
+              return p.style == CharacterMaterialStyle::EyeSclera &&
+                     p.layer == AnatomicalLayer::Eye;
+          }) == 1 &&
+              countWhere(leftEye, [](const CharacterPrimitive& p) {
+                  return p.style == CharacterMaterialStyle::EyeIris;
+              }) >= 1 &&
+              countWhere(leftEye, [](const CharacterPrimitive& p) {
+                  return p.style == CharacterMaterialStyle::Mucosa &&
+                         p.surfaceGroup == CharacterSurfaceGroupId::kMucosaEye;
+              }) >= 1,
+          "eye globe, iris and mucosal waterline/tearline anatomy are preserved");
+    const CharacterPrimitive* leftSclera = nullptr;
+    for (const CharacterPrimitive& p : leftEye)
+        if (p.style == CharacterMaterialStyle::EyeSclera &&
+            p.layer == AnatomicalLayer::Eye) {
+            leftSclera = &p;
+            break;
+        }
+    check(leftSclera && glm::length(leftSclera->center -
+                                    lm.orbitalCenterLeft) < 2.0e-4f,
+          "eye globe is positioned at the orbital landmark center");
+    auto meanBrowY = [](const std::vector<CharacterPrimitive>& list) {
+        float sum = 0.0f;
+        int n = 0;
+        for (const CharacterPrimitive& p : list) {
+            if (p.layer != AnatomicalLayer::HairClothing ||
+                p.style != CharacterMaterialStyle::Hair || p.sweep.empty())
+                continue;
+            for (const CharacterSweepSample& s : p.sweep) {
+                sum += p.center.y + s.position.y;
+                ++n;
+            }
+        }
+        return n > 0 ? sum / static_cast<float>(n) : 0.0f;
+    };
+    const float defaultBrowYLeft = meanBrowY(leftEye);
+    const float defaultBrowYRight = meanBrowY(rightEye);
+    check(std::abs(defaultBrowYLeft - lm.browRidgeLeft.y) < 0.012f &&
+              std::abs(defaultBrowYRight - lm.browRidgeRight.y) < 0.012f,
+          "eyebrow hair rows are rooted on the supraorbital ridge landmarks");
+    {
+        CharacterAnatomyProfile raised = base;
+        raised.face.setFacialAction(FacialAction::BrowRaiseLeft, 0.95f);
+        const auto raisedLeft = CharacterAnatomyBuilder::buildRegion(
+            skeleton, raised, CharacterRegion::LeftEye);
+        const auto raisedRight = CharacterAnatomyBuilder::buildRegion(
+            skeleton, raised, CharacterRegion::RightEye);
+        check(meanBrowY(raisedLeft) > defaultBrowYLeft + 0.004f &&
+                  std::abs(meanBrowY(raisedRight) - defaultBrowYRight) < 2.0e-4f,
+              "unilateral brow raise lifts only the left eyebrow hair rows");
+        raised.face.resetExpressions();
+        raised.face.browProminence = 0.95f;
+        const auto prominent = CharacterAnatomyBuilder::buildRegion(
+            skeleton, raised, CharacterRegion::LeftEye);
+        auto meanBrowZ = [](const std::vector<CharacterPrimitive>& list) {
+            float sum = 0.0f; int n = 0;
+            for (const CharacterPrimitive& p : list) {
+                if (p.layer != AnatomicalLayer::HairClothing ||
+                    p.style != CharacterMaterialStyle::Hair || p.sweep.empty())
+                    continue;
+                for (const CharacterSweepSample& s : p.sweep) {
+                    sum += p.center.z + s.position.z; ++n;
+                }
+            }
+            return n > 0 ? sum / static_cast<float>(n) : 0.0f;
+        };
+        raised.face.browProminence = 0.1f;
+        const auto flat = CharacterAnatomyBuilder::buildRegion(
+            skeleton, raised, CharacterRegion::LeftEye);
+        check(meanBrowZ(prominent) > meanBrowZ(flat) + 0.004f,
+              "brow prominence advances eyebrow geometry on the brow ridge");
+    }
+
+    // Nose: continuous dorsum, alar wings, columella, cartilage, CSG nostrils.
+    const auto nose = CharacterAnatomyBuilder::buildRegion(
+        skeleton, base, CharacterRegion::Nose);
+    const auto noseCuts = filterPrimitives(nose, [](const CharacterPrimitive& p) {
+        return p.subtractive;
+    });
+    check(noseCuts.size() == 2 &&
+              noseCuts[0]->kind == CharacterPrimitiveKind::Ellipsoid &&
+              noseCuts[1]->kind == CharacterPrimitiveKind::Ellipsoid &&
+              noseCuts[0]->center.x * noseCuts[1]->center.x < 0.0f &&
+              std::abs(noseCuts[0]->center.x + noseCuts[1]->center.x) < 1.0e-4f,
+          "nose has paired CSG subtractive nostril openings on both sides");
+    check(!noseCuts.empty() &&
+              closef(noseCuts[0]->center.y, lm.subnasale.y + 0.0018f, 0.0015f),
+          "nostril openings sit anatomically at the nasal base");
+    int noseVestibules = 0, noseSkinSweeps = 0, noseCartilage = 0;
+    for (const CharacterPrimitive& p : nose) {
+        if (p.style == CharacterMaterialStyle::Mucosa &&
+            p.surfaceGroup == CharacterSurfaceGroupId::kNasalVestibule)
+            ++noseVestibules;
+        if (p.layer == AnatomicalLayer::SkinEpidermis &&
+            p.style == CharacterMaterialStyle::SkinEpidermis &&
+            p.kind == CharacterPrimitiveKind::SweptTube)
+            ++noseSkinSweeps;
+        if (p.layer == AnatomicalLayer::FacialFatCartilage)
+            ++noseCartilage;
+    }
+    check(noseVestibules == 2 &&
+              noseSkinSweeps >= 7 && noseCartilage >= 4,
+          "continuous nasal dorsum/tip/alar/columella sweeps, cartilage and "
+          "recessed mucosal vestibules exist");
+    {
+        CharacterAnatomyProfile flared = base;
+        flared.face.setFacialAction(FacialAction::NostrilFlareLeft, 0.95f);
+        const auto flareNose = CharacterAnatomyBuilder::buildRegion(
+            skeleton, flared, CharacterRegion::Nose);
+        bool leftAlarMoved = false, rightAlarMoved = false;
+        auto findAlar = [](const std::vector<CharacterPrimitive>& list, int sign) {
+            const CharacterPrimitive* best = nullptr;
+            for (const CharacterPrimitive& p : list) {
+                if (p.style != CharacterMaterialStyle::SkinEpidermis ||
+                    p.kind != CharacterPrimitiveKind::Ellipsoid ||
+                    p.center.x * sign <= 0.0f) continue;
+                if (p.center.y > 1.59f && p.center.y < 1.60f &&
+                    p.radii.x > 0.003f && p.radii.z > 0.004f) {
+                    if (!best || std::abs(p.center.x) > std::abs(best->center.x))
+                        best = &p;
+                }
+            }
+            return best;
+        };
+        const CharacterPrimitive* defL = findAlar(nose, 1);
+        const CharacterPrimitive* defR = findAlar(nose, -1);
+        const CharacterPrimitive* flL = findAlar(flareNose, 1);
+        const CharacterPrimitive* flR = findAlar(flareNose, -1);
+        if (defL && defR && flL && flR) {
+            leftAlarMoved = std::abs(flL->center.x) >
+                            std::abs(defL->center.x) + 0.0004f;
+            rightAlarMoved = glm::length(flR->center - defR->center) > 0.0004f;
+        }
+        check(leftAlarMoved && !rightAlarMoved,
+              "unilateral nostril flare expands only the left alar wing");
+        flared = base;
+        flared.face.setFacialAction(FacialAction::NoseWrinkle, 0.9f);
+        const auto wrinkled = CharacterAnatomyBuilder::buildRegion(
+            skeleton, flared, CharacterRegion::Nose);
+        check(wrinkled.size() > nose.size(),
+              "nose wrinkle action adds transverse nasal skin folds");
+    }
+
+    // Mouth: vermilion, Cupid's bow, mucosa, CSG oral cavity, teeth/tongue.
+    const auto mouth = CharacterAnatomyBuilder::buildRegion(
+        skeleton, base, CharacterRegion::Mouth);
+    const auto mouthCuts = filterPrimitives(mouth, [](const CharacterPrimitive& p) {
+        return p.subtractive;
+    });
+    const auto lipUpper = filterPrimitives(mouth, [](const CharacterPrimitive& p) {
+        return p.style == CharacterMaterialStyle::LipVermilion &&
+               p.surfaceGroup == CharacterSurfaceGroupId::kLipUpper;
+    });
+    const auto lipLower = filterPrimitives(mouth, [](const CharacterPrimitive& p) {
+        return p.style == CharacterMaterialStyle::LipVermilion &&
+               p.surfaceGroup == CharacterSurfaceGroupId::kLipLower;
+    });
+    check(lipUpper.size() == 1 && lipLower.size() == 1 &&
+              lipUpper[0]->sweep.size() >= 15 &&
+              lipLower[0]->sweep.size() >= 15,
+          "upper/lower vermilion lips are continuous sculpted sweeps with "
+          "distinct LipVermilion material style");
+    if (!lipUpper.empty() && !lipLower.empty()) {
+        const CharacterPrimitive& up = *lipUpper[0];
+        const CharacterPrimitive& low = *lipLower[0];
+        // Locate central dip and paramedian Cupid's-bow peaks along the arc.
+        auto sampleAtX = [](const CharacterPrimitive& p, float x) {
+            const CharacterSweepSample* best = nullptr;
+            float bestD = 1.0e9f;
+            for (const CharacterSweepSample& s : p.sweep) {
+                const float d = std::abs(p.center.x + s.position.x - x);
+                if (d < bestD) { bestD = d; best = &s; }
+            }
+            return best;
+        };
+        float peak = 0.0f;
+        const float targetX = 0.24f * 0.023f;
+        for (const CharacterSweepSample& s : up.sweep) {
+            const float x = std::abs(up.center.x + s.position.x);
+            if (std::abs(x - targetX) < 0.0015f)
+                peak = std::max(peak, up.center.y + s.position.y + s.radii.x);
+        }
+        const CharacterSweepSample* center = sampleAtX(up, 0.0f);
+        const float centerTop = center
+            ? up.center.y + center->position.y + center->radii.x : 0.0f;
+        check(peak > centerTop + 0.0002f,
+              "upper lip vermilion forms a Cupid's bow with paramedian peaks");
+        check(low.center.y < up.center.y &&
+                  low.center.z > lm.lipCenterZ - 0.005f,
+              "lower lip sits below the upper lip and aligns to the lip plane");
+    }
+    check(mouthCuts.size() == 1 &&
+              mouthCuts[0]->kind == CharacterPrimitiveKind::Ellipsoid &&
+              mouthCuts[0]->center.z < lm.lipCenterZ,
+          "genuine CSG oral cavity cut is carved behind the vermilion");
+    int oralCavityPrims = 0, teeth = 0, upperTeeth = 0, lowerTeeth = 0;
+    int gums = 0, tonguePrims = 0, upperGums = 0, lowerGums = 0;
+    for (const CharacterPrimitive& p : mouth) {
+        if (p.style == CharacterMaterialStyle::Mucosa &&
+            p.surfaceGroup == CharacterSurfaceGroupId::kOralCavity)
+            ++oralCavityPrims;
+        if (p.style == CharacterMaterialStyle::Teeth &&
+            p.layer == AnatomicalLayer::TeethGums) {
+            ++teeth;
+            if (p.surfaceGroup == CharacterSurfaceGroupId::kUpperDentalArch)
+                ++upperTeeth;
+            if (p.surfaceGroup == CharacterSurfaceGroupId::kLowerDentalArch)
+                ++lowerTeeth;
+        }
+        if (p.style == CharacterMaterialStyle::Gums) {
+            ++gums;
+            if (p.surfaceGroup == CharacterSurfaceGroupId::kGumsUpper)
+                ++upperGums;
+            if (p.surfaceGroup == CharacterSurfaceGroupId::kGumsLower)
+                ++lowerGums;
+        }
+        if (p.style == CharacterMaterialStyle::Tongue &&
+            p.surfaceGroup == CharacterSurfaceGroupId::kTongue)
+            ++tonguePrims;
+    }
+    check(oralCavityPrims >= 3, "oral cavity wall and palatal mucosa exist");
+    check(teeth == 28 && upperTeeth == 14 && lowerTeeth == 14,
+          "curved dental arches carry 14 upper and 14 lower individual teeth");
+    check(gums == 2 && upperGums == 1 && lowerGums == 1 &&
+              tonguePrims == 1,
+          "upper/lower gingival arches and curved tongue exist");
+    {
+        CharacterAnatomyProfile open = base;
+        open.face.setFacialAction(FacialAction::JawOpen, 1.0f);
+        open.face.setFacialAction(FacialAction::LowerLipDepress, 0.4f);
+        const auto openMouth = CharacterAnatomyBuilder::buildRegion(
+            skeleton, open, CharacterRegion::Mouth);
+        const auto openCuts = filterPrimitives(openMouth,
+            [](const CharacterPrimitive& p) { return p.subtractive; });
+        check(!mouthCuts.empty() && !openCuts.empty() &&
+                  openCuts[0]->radii.y > mouthCuts[0]->radii.y * 1.8f,
+              "oral cavity CSG cut expands substantially with jaw opening");
+        auto lipSweepHalfWidth = [](const std::vector<CharacterPrimitive>& list) {
+            float extent = 0.0f;
+            for (const CharacterPrimitive& p : list) {
+                if (p.style != CharacterMaterialStyle::LipVermilion) continue;
+                for (const CharacterSweepSample& s : p.sweep)
+                    extent = std::max(extent,
+                        std::abs(p.center.x + s.position.x));
+            }
+            return extent;
+        };
+        check(lipSweepHalfWidth(mouth) > 0.020f &&
+                  lipSweepHalfWidth(openMouth) > 0.020f,
+              "vermilion lip sweeps span the mouth width");
+        // Full build: jaw rotation moves lower teeth and lower lip, not upper.
+        const auto fullClosed = CharacterAnatomyBuilder::buildAll(skeleton, base);
+        const auto fullOpen = CharacterAnatomyBuilder::buildAll(skeleton, open);
+        glm::vec3 upperBefore(0.0f), upperAfter(0.0f), lowerBefore(0.0f),
+                   lowerAfter(0.0f);
+        int upperCount = 0, lowerCount = 0;
+        auto accumulateTeeth = [](const std::vector<CharacterPrimitive>& list,
+                                  CharacterBoneId bone, glm::vec3& sum, int& n) {
+            for (const CharacterPrimitive& p : list) {
+                if (p.style == CharacterMaterialStyle::Teeth &&
+                    p.layer == AnatomicalLayer::TeethGums && p.bone == bone) {
+                    sum += p.center;
+                    ++n;
+                }
+            }
+        };
+        accumulateTeeth(fullClosed, CharacterBoneId::Skull, upperBefore, upperCount);
+        int upperAfterCount = 0, lowerAfterCount = 0;
+        accumulateTeeth(fullOpen, CharacterBoneId::Skull, upperAfter, upperAfterCount);
+        accumulateTeeth(fullClosed, CharacterBoneId::Mandible, lowerBefore, lowerCount);
+        accumulateTeeth(fullOpen, CharacterBoneId::Mandible, lowerAfter, lowerAfterCount);
+        const float upperShift = upperCount > 0
+            ? glm::length((upperAfter - upperBefore) / static_cast<float>(upperCount))
+            : 1.0f;
+        const float lowerShift = lowerCount > 0
+            ? glm::length((lowerAfter - lowerBefore) / static_cast<float>(lowerCount))
+            : 0.0f;
+        check(upperCount == 14 && lowerCount == 14 &&
+                  upperAfterCount == 14 && lowerAfterCount == 14 &&
+                  upperShift < 1.0e-5f && lowerShift > 0.001f,
+              "jaw opening rotates the mandible lower teeth while maxillary teeth "
+              "remain anchored to the skull");
+    }
+    {
+        CharacterAnatomyProfile wide = base;
+        wide.face.setFacialAction(FacialAction::MouthWiden, 0.9f);
+        const auto wideMouth = CharacterAnatomyBuilder::buildRegion(
+            skeleton, wide, CharacterRegion::Mouth);
+        auto maxLipX = [](const std::vector<CharacterPrimitive>& list) {
+            float m = 0.0f;
+            for (const CharacterPrimitive& p : list)
+                if (p.style == CharacterMaterialStyle::LipVermilion &&
+                    !p.sweep.empty())
+                    for (const CharacterSweepSample& s : p.sweep)
+                        m = std::max(m, std::abs(p.center.x + s.position.x));
+            return m;
+        };
+        check(maxLipX(wideMouth) > maxLipX(mouth) + 0.0010f,
+              "mouth-widen action stretches the vermilion lip sweeps");
+        wide = base;
+        wide.face.setFacialAction(FacialAction::LipProtrude, 0.9f);
+        const auto pucker = CharacterAnatomyBuilder::buildRegion(
+            skeleton, wide, CharacterRegion::Mouth);
+        float defaultLipZ = 0.0f, puckerLipZ = 0.0f;
+        for (const CharacterPrimitive& p : mouth)
+            if (p.style == CharacterMaterialStyle::LipVermilion)
+                defaultLipZ = std::max(defaultLipZ, p.center.z);
+        for (const CharacterPrimitive& p : pucker)
+            if (p.style == CharacterMaterialStyle::LipVermilion)
+                puckerLipZ = std::max(puckerLipZ, p.center.z);
+        check(puckerLipZ > defaultLipZ + 0.0015f,
+              "lip-protrude action advances the vermilion surface");
+    }
+
+    // Ears: helix, antihelix/crura, concha, tragus, antitragus, lobule, canal.
+    for (int sign : {1, -1}) {
+        const CharacterRegion region = sign > 0 ? CharacterRegion::LeftEar
+                                                : CharacterRegion::RightEar;
+        const auto ear = CharacterAnatomyBuilder::buildRegion(
+            skeleton, base, region);
+        const auto earCuts = filterPrimitives(ear, [](const CharacterPrimitive& p) {
+            return p.subtractive;
+        });
+        check(earCuts.size() == 2 &&
+                  earCuts[0]->center.x * sign > 0.0f &&
+                  earCuts[1]->center.x * sign > 0.0f,
+              "each ear has CSG concha and auditory canal recesses");
+        const CharacterPrimitive* conchaCut = nullptr;
+        const CharacterPrimitive* canalCut = nullptr;
+        for (const CharacterPrimitive* cut : earCuts) {
+            if (cut->radii.y > 0.006f) conchaCut = cut;
+            else canalCut = cut;
+        }
+        check(conchaCut && canalCut &&
+                  conchaCut->radii.y > canalCut->radii.y * 2.0f,
+              "concha bowl cut is substantially larger than canal cut");
+        int skinSweeps = 0, cartilage = 0, canalLining = 0, earEllipsoids = 0;
+        for (const CharacterPrimitive& p : ear) {
+            if (p.layer == AnatomicalLayer::SkinEpidermis &&
+                p.style == CharacterMaterialStyle::SkinEpidermis &&
+                p.kind == CharacterPrimitiveKind::SweptTube)
+                ++skinSweeps;
+            if (p.layer == AnatomicalLayer::FacialFatCartilage) ++cartilage;
+            if (p.layer == AnatomicalLayer::SkinDermis &&
+                (p.surfaceGroup == CharacterSurfaceGroupId::kEarCanalLeft ||
+                 p.surfaceGroup == CharacterSurfaceGroupId::kEarCanalRight))
+                ++canalLining;
+            if (p.style == CharacterMaterialStyle::SkinEpidermis &&
+                p.kind == CharacterPrimitiveKind::Ellipsoid)
+                ++earEllipsoids;
+        }
+        check(skinSweeps >= 4 && cartilage >= 1 && canalLining == 1 &&
+                  earEllipsoids >= 4,
+              "ear anatomy includes helix/antihelix/crura sweeps, shell/tragus/"
+              "antitragus/lobule ellipsoids, cartilage and canal lining");
+        // Identify ear shell ellipsoid and verify CSG cavities in the model.
+        const CharacterPrimitive* shell = nullptr;
+        for (const CharacterPrimitive& p : ear) {
+            if (p.style == CharacterMaterialStyle::SkinEpidermis &&
+                p.kind == CharacterPrimitiveKind::Ellipsoid &&
+                p.radii.x > 0.005f && p.radii.y > 0.02f) {
+                shell = &p;
+                break;
+            }
+        }
+        check(shell != nullptr, "integrated external ear shell exists");
+    }
+    {
+        CharacterAnatomyProfile big = base;
+        big.face.earSize = 0.95f;
+        big.face.earProjection = 0.9f;
+        const auto bigEar = CharacterAnatomyBuilder::buildRegion(
+            skeleton, big, CharacterRegion::LeftEar);
+        big.face.earSize = 0.05f;
+        big.face.earProjection = 0.05f;
+        const auto smallEar = CharacterAnatomyBuilder::buildRegion(
+            skeleton, big, CharacterRegion::LeftEar);
+        glm::vec3 bigMin, bigMax, smallMin, smallMax;
+        computeBounds(bigEar, &bigMin, &bigMax);
+        computeBounds(smallEar, &smallMin, &smallMax);
+        check(bigMax.y - bigMin.y > smallMax.y - smallMin.y + 0.004f &&
+                  bigMax.x > smallMax.x + 0.003f,
+              "ear size and projection scale/project the external ear geometry");
+    }
+
+    // Cheeks/jaw/chin/brow structural controls drive landmark geometry.
+    {
+        CharacterAnatomyProfile wide = base;
+        wide.face.faceWidth = 1.2f;
+        const auto wideEye = CharacterAnatomyBuilder::buildRegion(
+            skeleton, wide, CharacterRegion::LeftEye);
+        const CharacterPrimitive* wideSclera = nullptr;
+        for (const CharacterPrimitive& p : wideEye)
+            if (p.style == CharacterMaterialStyle::EyeSclera &&
+                p.layer == AnatomicalLayer::Eye)
+                wideSclera = &p;
+        check(leftSclera && wideSclera &&
+                  wideSclera->center.x > leftSclera->center.x + 0.003f,
+              "face width moves eye geometry with the landmark skeleton");
+        wide = base;
+        wide.face.eyeDepth = 0.95f;
+        const auto deepEye = CharacterAnatomyBuilder::buildRegion(
+            skeleton, wide, CharacterRegion::LeftEye);
+        const CharacterPrimitive* deepSclera = nullptr;
+        for (const CharacterPrimitive& p : deepEye)
+            if (p.style == CharacterMaterialStyle::EyeSclera &&
+                p.layer == AnatomicalLayer::Eye)
+                deepSclera = &p;
+        check(leftSclera && deepSclera &&
+                  deepSclera->center.z < leftSclera->center.z - 0.001f,
+              "eye depth recesses eye geometry inside the socket");
+        wide = base;
+        wide.face.earProjection = 0.9f;
+        const auto projectedEar = CharacterAnatomyBuilder::buildRegion(
+            skeleton, wide, CharacterRegion::LeftEar);
+        glm::vec3 baseMin, baseMax, projMin, projMax;
+        const auto baseEar = CharacterAnatomyBuilder::buildRegion(
+            skeleton, base, CharacterRegion::LeftEar);
+        computeBounds(baseEar, &baseMin, &baseMax);
+        computeBounds(projectedEar, &projMin, &projMax);
+        check(projMax.x > baseMax.x + 0.002f,
+              "ear projection moves the ear laterally from the mastoid");
+    }
+
+    // ── CSG mouth/ear regions, Lipschitz and CPU/GPU packed parity ───────
+    const uint32_t skinOnlyMask = anatomicalLayerBit(
+        AnatomicalLayer::SkinEpidermis);
+    std::vector<CharacterPrimitive> skinDomain;
+    for (const CharacterPrimitive& p : allPrims) {
+        if (p.layer == AnatomicalLayer::SkinEpidermis &&
+            p.style == CharacterMaterialStyle::SkinEpidermis)
+            skinDomain.push_back(p);
+    }
+    CharacterSdfModel skinModel;
+    skinModel.build(skinDomain);
+    bool nostrilCarved = noseCuts.size() == 2;
+    bool nostrilRimSkin = false;
+    for (const CharacterPrimitive* cut : noseCuts) {
+        const float hole = skinModel.evaluate(cut->center, skinOnlyMask);
+        if (!(hole > 1.0e-5f)) nostrilCarved = false;
+        const int side = cut->center.x > 0.0f ? 1 : -1;
+        for (const CharacterPrimitive& p : nose) {
+            if (p.style == CharacterMaterialStyle::SkinEpidermis &&
+                p.kind == CharacterPrimitiveKind::Ellipsoid &&
+                p.center.x * side > 0.0f && p.radii.x > 0.003f &&
+                p.center.y > 1.59f && p.center.y < 1.60f &&
+                p.radii.z > 0.004f) {
+                if (skinModel.evaluate(p.center, skinOnlyMask) < -1.0e-4f)
+                    nostrilRimSkin = true;
+                break;
+            }
+        }
+    }
+    check(nostrilCarved && nostrilRimSkin,
+          "CSG nostril openings are genuinely carved air cavities surrounded "
+          "by intact alar skin");
+    bool mouthCarved = false;
+    if (!mouthCuts.empty()) {
+        const float hole = skinModel.evaluate(mouthCuts[0]->center, skinOnlyMask);
+        mouthCarved = hole > 1.0e-4f;
+    }
+    check(mouthCarved,
+          "CSG oral cavity cut is genuinely open through the skin domain");
+    for (int sign : {1, -1}) {
+        const CharacterRegion region = sign > 0 ? CharacterRegion::LeftEar
+                                                : CharacterRegion::RightEar;
+        const auto ear = CharacterAnatomyBuilder::buildRegion(
+            skeleton, base, region);
+        bool bothCutsHole = true, shellSkin = false;
+        int earCutCount = 0;
+        for (const CharacterPrimitive& p : ear) {
+            if (!p.subtractive) continue;
+            ++earCutCount;
+            if (!(skinModel.evaluate(p.center, skinOnlyMask) > 1.0e-5f))
+                bothCutsHole = false;
+            for (const CharacterPrimitive& q : ear) {
+                if (q.subtractive) continue;
+                if (q.style == CharacterMaterialStyle::SkinEpidermis &&
+                    q.kind == CharacterPrimitiveKind::Ellipsoid &&
+                    q.radii.x > 0.005f && q.radii.y > 0.02f &&
+                    skinModel.evaluate(q.center, skinOnlyMask) < -1.0e-4f)
+                    shellSkin = true;
+            }
+        }
+        check(earCutCount == 2 && bothCutsHole && shellSkin,
+              "both ear concha and canal cuts are genuine CSG recesses inside "
+              "the shell");
+    }
+    int totalCuts = countWhere(allPrims, [](const CharacterPrimitive& p) {
+        return p.subtractive;
+    });
+    check(totalCuts == 7,
+          "all facial CSG recess cuts fit the compact 8-cut GPU budget");
+
+    std::vector<glm::vec4> gpuWords;
+    CharacterSdfPackedField packedField;
+    CharacterSdfModel fullModel;
+    fullModel.build(allPrims);
+    fullModel.packGpuWords(gpuWords, packedField);
+    check(packedField.valid && !gpuWords.empty(),
+          "facial field packs into GPU word records");
+    bool packedCutMeta = false, cutRangeValid = true;
+    if (packedField.groupOffset + packedField.groupCount * 4u <= gpuWords.size()) {
+        for (uint32_t g = 0; g < packedField.groupCount; ++g) {
+            const glm::vec4 meta =
+                gpuWords[packedField.groupOffset + g * 4u + 3u];
+            const uint32_t packed = static_cast<uint32_t>(meta.w + 0.5f);
+            const uint32_t cutStart = packed >> 8u;
+            const uint32_t cutCount = packed & 0xffu;
+            if (cutCount == static_cast<uint32_t>(totalCuts)) {
+                packedCutMeta = true;
+                if (cutStart + cutCount > packedField.primitiveCount ||
+                    cutStart * 7u + cutCount * 7u >
+                        gpuWords.size() - packedField.sweepOffset)
+                    cutRangeValid = false;
+            } else if (cutStart != 0u || cutCount != 0u) {
+                cutRangeValid = false;
+            }
+        }
+    }
+    check(packedCutMeta && cutRangeValid,
+          "packed GPU group metadata carries a valid subtractive cut range");
+    bool packedParity = true;
+    std::vector<glm::vec3> probePoints;
+    for (const CharacterPrimitive* cut : noseCuts) {
+        probePoints.push_back(cut->center);
+        probePoints.push_back(cut->center + glm::vec3(0.0f, 0.0f, 0.008f));
+    }
+    if (!mouthCuts.empty()) {
+        probePoints.push_back(mouthCuts[0]->center);
+        probePoints.push_back({0.0f, lm.mouthLineY, lm.lipCenterZ});
+    }
+    for (const CharacterPrimitive& p : allPrims) {
+        if (p.subtractive &&
+            (p.region == CharacterRegion::LeftEar ||
+             p.region == CharacterRegion::RightEar))
+            probePoints.push_back(p.center);
+    }
+    probePoints.push_back({0.0f, lm.nasalTip.y, lm.nasalTip.z + 0.015f});
+    probePoints.push_back({lm.cheekCenterLeft.x, lm.cheekCenterLeft.y,
+                           0.095f});
+    probePoints.push_back({lm.earBaseLeft.x + 0.006f, lm.earBaseLeft.y, 0.0f});
+    for (const glm::vec3& pt : probePoints) {
+        const float direct = fullModel.evaluate(pt, kAllAnatomicalLayersMask);
+        CharacterMaterialStyle packedStyle = CharacterMaterialStyle::Skin;
+        AnatomicalLayer packedLayer = AnatomicalLayer::SkinEpidermis;
+        uint32_t packedGroup = 0u;
+        const float packed = CharacterSdfModel::evaluatePackedWords(
+            gpuWords, packedField, pt, kAllAnatomicalLayersMask, &packedStyle,
+            &packedLayer, &packedGroup);
+        if (!std::isfinite(direct) || !std::isfinite(packed) ||
+            std::abs(direct - packed) > 2.0e-4f)
+            packedParity = false;
+    }
+    check(packedParity,
+          "packed GPU layout evaluates CSG cuts with CPU/GPU SDF parity");
+    bool lipschitzOk = true;
+    const float step = 0.0008f;
+    std::vector<glm::vec3> lipProbes = {{0.006f, 1.610f, 0.090f}};
+    for (const CharacterPrimitive& p : allPrims)
+        if (p.subtractive) lipProbes.push_back(p.center);
+    for (const glm::vec3& basePoint : lipProbes) {
+        const float baseValue = skinModel.evaluate(basePoint, skinOnlyMask);
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int sgn : {-1, 1}) {
+                glm::vec3 q = basePoint;
+                q[axis] += sgn * step;
+                const float v = skinModel.evaluate(q, skinOnlyMask);
+                if (std::abs(v - baseValue) > step * 1.30f + 1.0e-4f)
+                    lipschitzOk = false;
+            }
+        }
+    }
+    check(lipschitzOk,
+          "cut facial SDF remains bounded-1-Lipschitz around every cut");
+
+    // ── Extended facial muscles and non-straight circular muscles ───────
+    const auto muscles = MuscleCatalogue::createDefaultHuman();
+    const char* newMuscles[] = {"muscle.corrugator_supercilii.left",
+        "muscle.corrugator_supercilii.right", "muscle.procerus",
+        "muscle.levator_labii_superioris.left",
+        "muscle.levator_labii_superioris.right",
+        "muscle.levator_labii_superioris_alaeque_nasi.left",
+        "muscle.levator_labii_superioris_alaeque_nasi.right",
+        "muscle.levator_anguli_oris.left", "muscle.levator_anguli_oris.right",
+        "muscle.depressor_labii_inferioris.left",
+        "muscle.depressor_labii_inferioris.right"};
+    bool newMuscleRoutesValid = true;
+    for (const char* id : newMuscles) {
+        const MuscleDefinition* m = MuscleCatalogue::find(muscles, id);
+        if (!m || m->restPath.size() < 4 || !m->valid() ||
+            m->originAttachmentExtent.x <= 0.0f ||
+            m->insertionAttachmentExtent.x <= 0.0f)
+            newMuscleRoutesValid = false;
+    }
+    check(newMuscleRoutesValid && muscles.size() == 230,
+          "corrugator, procerus, levator labii superioris/alaeque nasi/anguli "
+          "oris and depressor labii inferioris muscles exist with routes");
+    const char* circularIds[] = {"muscle.orbicularis_oculi.left",
+                                 "muscle.orbicularis_oculi.right",
+                                 "muscle.orbicularis_oris.left",
+                                 "muscle.orbicularis_oris.right"};
+    bool circularCurved = true;
+    for (const char* id : circularIds) {
+        const MuscleDefinition* m = MuscleCatalogue::find(muscles, id);
+        if (!m || m->restPath.size() < 4) { circularCurved = false; continue; }
+        const glm::vec3 chord = m->restPath.back() - m->restPath.front();
+        float maxDev = 0.0f;
+        for (const glm::vec3& p : m->restPath) {
+            const float len2 = glm::dot(chord, chord);
+            const float t = len2 > 1.0e-8f
+                ? std::clamp(glm::dot(p - m->restPath.front(), chord) / len2,
+                             0.0f, 1.0f) : 0.0f;
+            maxDev = std::max(maxDev,
+                glm::length(p - (m->restPath.front() + chord * t)));
+        }
+        if (maxDev < 0.0020f) circularCurved = false;
+    }
+    check(circularCurved,
+          "orbicularis oculi and orbicularis oris follow curved non-straight paths");
+
+    // ── Expression geometry actually deforms face primitives ─────────────
+    {
+        auto faceFingerprint = [&](const FacialParameters& fp) {
+            CharacterAnatomyProfile p = base;
+            p.face = fp;
+            const auto prims = CharacterAnatomyBuilder::buildRegion(
+                skeleton, p, CharacterRegion::Mouth);
+            double acc = 0.0;
+            for (const CharacterPrimitive& q : prims) {
+                if (q.layer != AnatomicalLayer::SkinEpidermis &&
+                    q.layer != AnatomicalLayer::HairClothing) continue;
+                acc += q.center.x * 0.13 + q.center.y * 17.0 +
+                       q.center.z * 31.0 + q.radii.x * 7.0;
+                for (const CharacterSweepSample& s : q.sweep)
+                    acc += s.position.y * 5.0 + s.radii.x * 3.0;
+            }
+            return acc;
+        };
+        const FacialParameters neutral;
+        const double neutralFp = faceFingerprint(neutral);
+        bool allPresetsDeform = true;
+        for (size_t i = 1; i < kFacialExpressionCount; ++i) {
+            FacialParameters fp;
+            fp.setExpression(static_cast<FacialExpression>(i), 1.0f);
+            if (std::abs(faceFingerprint(fp) - neutralFp) < 1.0e-6)
+                allPresetsDeform = false;
+        }
+        check(allPresetsDeform,
+              "every facial expression preset deforms mouth/face geometry");
+        FacialParameters leftSmile, rightSmile;
+        leftSmile.setFacialAction(FacialAction::SmileLeft, 1.0f);
+        rightSmile.setFacialAction(FacialAction::SmileRight, 1.0f);
+        check(std::abs(faceFingerprint(leftSmile) -
+                       faceFingerprint(rightSmile)) > 1.0e-5,
+              "left/right smile actions produce distinct facial geometry");
+        // Compute actual left/right tip geometry shift for unilateral smile.
+        auto lipCornerYs = [&](const FacialParameters& fp) {
+            CharacterAnatomyProfile p = base;
+            p.face = fp;
+            const auto prims = CharacterAnatomyBuilder::buildRegion(
+                skeleton, p, CharacterRegion::Mouth);
+            std::pair<float, float> corners{0.0f, 0.0f};
+            for (const CharacterPrimitive& q : prims) {
+                if (q.style != CharacterMaterialStyle::LipVermilion ||
+                    q.surfaceGroup != CharacterSurfaceGroupId::kLipUpper ||
+                    q.sweep.empty()) continue;
+                const CharacterSweepSample& a = q.sweep.front();
+                const CharacterSweepSample& b = q.sweep.back();
+                const float ya = q.center.y + a.position.y;
+                const float yb = q.center.y + b.position.y;
+                if (q.center.x + a.position.x <= q.center.x + b.position.x)
+                    corners = {ya, yb};
+                else
+                    corners = {yb, ya};
+            }
+            return corners;
+        };
+        const auto neutralCorners = lipCornerYs(neutral);
+        const auto leftCorners = lipCornerYs(leftSmile);
+        const auto rightCorners = lipCornerYs(rightSmile);
+        check(leftCorners.second > neutralCorners.second + 0.001f &&
+                  rightCorners.first > neutralCorners.first + 0.001f &&
+                  std::abs(leftCorners.first - neutralCorners.first) < 0.0008f &&
+                  std::abs(rightCorners.second - neutralCorners.second) < 0.0008f,
+              "unilateral smile lifts only its own commissure geometry");
+        auto lipExtents = [&](const FacialParameters& fp) {
+            CharacterAnatomyProfile p = base;
+            p.face = fp;
+            const auto prims = CharacterAnatomyBuilder::buildRegion(
+                skeleton, p, CharacterRegion::Mouth);
+            float minX = 1.0f, maxX = -1.0f;
+            for (const CharacterPrimitive& q : prims) {
+                if (q.style != CharacterMaterialStyle::LipVermilion) continue;
+                for (const CharacterSweepSample& sample : q.sweep) {
+                    const float x = q.center.x + sample.position.x;
+                    minX = std::min(minX, x);
+                    maxX = std::max(maxX, x);
+                }
+            }
+            return std::pair<float, float>{minX, maxX};
+        };
+        const auto neutralExtents = lipExtents(neutral);
+        const auto leftExtents = lipExtents(leftSmile);
+        const auto rightExtents = lipExtents(rightSmile);
+        check(leftExtents.second > neutralExtents.second + 0.0006f &&
+                  std::abs(leftExtents.first - neutralExtents.first) < 0.0003f &&
+                  rightExtents.first < neutralExtents.first - 0.0006f &&
+                  std::abs(rightExtents.second - neutralExtents.second) < 0.0003f,
+              "unilateral smile stretches only the ipsilateral lip corner in X");
+
+        // Unilateral blink must not activate the contralateral orbicularis
+        // oculi through mirrored legacy weights.
+        const auto eyeMuscleStats = [&](const std::vector<CharacterPrimitive>& list,
+                                        CharacterRegion region) {
+            float width = 0.0f;
+            int n = 0;
+            for (const CharacterPrimitive& q : list) {
+                if (q.layer != AnatomicalLayer::Muscle ||
+                    q.region != region) continue;
+                width += q.radii.x + q.radii.y + q.radii.z;
+                ++n;
+            }
+            return n > 0 ? width / static_cast<float>(n) : 0.0f;
+        };
+        CharacterAnatomyProfile neutralMuscleProfile = base;
+        const auto neutralAll = CharacterAnatomyBuilder::buildAll(
+            skeleton, neutralMuscleProfile);
+        CharacterAnatomyProfile blinkProfile = base;
+        blinkProfile.face.setFacialAction(FacialAction::BlinkLeft, 1.0f);
+        const auto blinkAll = CharacterAnatomyBuilder::buildAll(
+            skeleton, blinkProfile);
+        const float neutralLeftOrb = eyeMuscleStats(
+            neutralAll, CharacterRegion::LeftEye);
+        const float neutralRightOrb = eyeMuscleStats(
+            neutralAll, CharacterRegion::RightEye);
+        const float blinkLeftOrb = eyeMuscleStats(
+            blinkAll, CharacterRegion::LeftEye);
+        const float blinkRightOrb = eyeMuscleStats(
+            blinkAll, CharacterRegion::RightEye);
+        check(neutralLeftOrb > 0.0f && neutralRightOrb > 0.0f &&
+                  std::abs(blinkLeftOrb - neutralLeftOrb) > 1.0e-5f &&
+                  std::abs(blinkRightOrb - neutralRightOrb) < 1.0e-6f,
+              "unilateral blink does not leak to contralateral facial muscle");
+
+        // Teeth follow the gingival arch for non-default faceWidth values.
+        for (float width : {0.82f, 1.22f}) {
+            CharacterAnatomyProfile wp = base;
+            wp.face.faceWidth = width;
+            const auto prims = CharacterAnatomyBuilder::buildRegion(
+                skeleton, wp, CharacterRegion::Mouth);
+            float toothExtent = 0.0f, gumExtent = 0.0f;
+            for (const CharacterPrimitive& q : prims) {
+                if (q.style == CharacterMaterialStyle::Teeth)
+                    toothExtent = std::max(toothExtent,
+                        std::abs(q.center.x) + q.radii.x);
+                if (q.style == CharacterMaterialStyle::Gums &&
+                    !q.sweep.empty())
+                    for (const CharacterSweepSample& sample : q.sweep)
+                        gumExtent = std::max(gumExtent,
+                            std::abs(q.center.x + sample.position.x) +
+                                sample.radii.y);
+            }
+            check(gumExtent > 0.01f && toothExtent > gumExtent &&
+                      toothExtent - gumExtent < 0.0025f * width,
+                  "teeth align with the gingival arch at non-default faceWidth");
+        }
+
+        // GPU cut budget: more than 8 cuts in one domain is truncated
+        // identically in CPU and packed-word evaluation.
+        std::vector<CharacterPrimitive> manyCuts;
+        CharacterPrimitive baseSphere = makeTestSphere(
+            {0.0f, 0.0f, 0.0f}, 0.02f, CharacterMaterialStyle::SkinEpidermis,
+            AnatomicalLayer::SkinEpidermis, CharacterRegion::Face,
+            CharacterBoneId::Skull);
+        baseSphere.surfaceGroup = CharacterSurfaceGroupId::kSkinBody;
+        manyCuts.push_back(baseSphere);
+        for (int i = 0; i < 9; ++i) {
+            CharacterPrimitive cut = makeTestSphere(
+                {0.0f, -0.012f + 0.003f * i, 0.017f}, 0.0015f,
+                CharacterMaterialStyle::SkinEpidermis,
+                AnatomicalLayer::SkinEpidermis, CharacterRegion::Face,
+                CharacterBoneId::Skull);
+            cut.subtractive = true;
+            cut.surfaceGroup = CharacterSurfaceGroupId::kSkinBody;
+            manyCuts.push_back(cut);
+        }
+        CharacterSdfModel cutModel;
+        cutModel.build(manyCuts);
+        std::vector<glm::vec4> cutWords;
+        CharacterSdfPackedField cutField;
+        cutModel.packGpuWords(cutWords, cutField);
+        uint32_t packedCutCount = 0u;
+        if (cutField.groupOffset + 4u <= cutWords.size()) {
+            packedCutCount = static_cast<uint32_t>(
+                cutWords[cutField.groupOffset + 3u].w + 0.5f) & 0xffu;
+        }
+        check(packedCutCount == 8u,
+              "GPU cut metadata caps a domain at 8 subtractive cuts");
+        bool cutCapParity = true;
+        for (int i : {0, 7, 8}) {
+            const glm::vec3 probe = manyCuts[static_cast<size_t>(i + 1)].center;
+            const float direct = cutModel.evaluate(probe, kAllAnatomicalLayersMask);
+            const float packed = CharacterSdfModel::evaluatePackedWords(
+                cutWords, cutField, probe, kAllAnatomicalLayersMask);
+            if (std::abs(direct - packed) > 1.0e-5f) cutCapParity = false;
+        }
+        check(cutCapParity,
+              "truncated >8-cut domain evaluates identically in GPU words");
+
+        // The canal dermis lining is the visible surface inside the carved
+        // ear canal (skin cuts must not hide it behind skin/cartilage).
+        bool canalLiningVisible = true;
+        int canalLinings = 0;
+        CharacterSdfModel fullFaceModel;
+        fullFaceModel.build(allPrims);
+        for (const CharacterPrimitive& q : allPrims) {
+            if (q.layer != AnatomicalLayer::SkinDermis) continue;
+            const bool leftCanal =
+                q.surfaceGroup == CharacterSurfaceGroupId::kEarCanalLeft;
+            const bool rightCanal =
+                q.surfaceGroup == CharacterSurfaceGroupId::kEarCanalRight;
+            if (!leftCanal && !rightCanal) continue;
+            ++canalLinings;
+            const glm::quat rot = glm::normalize(q.rotation);
+            const float sign = leftCanal ? 1.0f : -1.0f;
+            const glm::vec3 probe = q.center +
+                rot * glm::vec3(sign * 0.0012f, 0.0f, 0.0f);
+            AnatomicalLayer layer = AnatomicalLayer::SkinEpidermis;
+            CharacterMaterialStyle style = CharacterMaterialStyle::Skin;
+            uint32_t group = 0u;
+            fullFaceModel.evaluateWithLayerAndStyle(probe,
+                characterVisualizationLayerMask(
+                    CharacterVisualizationMode::Complete),
+                layer, style, group);
+            if (group != q.surfaceGroup || style != CharacterMaterialStyle::SkinDermis)
+                canalLiningVisible = false;
+        }
+        check(canalLinings == 2 && canalLiningVisible,
+              "ear canal dermis lining is the exposed surface inside both canals");
+    }
+}
+
 int main() {
     testStableIdsAndSkeleton();
     testCatalogues();
@@ -5551,6 +6870,7 @@ int main() {
     testAnthropometricQualityUpgrade();
     testMuscleAnatomyUpgrade();
     testFacialSkinNailsAndMuscleUpgrade();
+    testFacialAnatomyUpgrade();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
     return gFailures == 0 ? 0 : 1;

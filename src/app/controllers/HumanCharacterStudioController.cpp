@@ -7,7 +7,9 @@
 #include "src/geometry/character/CharacterSurfaceGroup.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -16,6 +18,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
 
+#include "src/core/character/FacialAction.hpp"
 #include "src/core/character/AnatomicalLandmarkCatalogue.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterBoneId.hpp"
@@ -134,70 +137,76 @@ bool regionAllowedByVisualization(CharacterVisualizationMode mode,
 
 FacialExpression expressionFromSuffix(const std::string& suffix,
                                       bool& valid) {
-    valid = true;
-    if (suffix == "Face.Expression.Smile") return FacialExpression::Smile;
-    if (suffix == "Face.Expression.Frown") return FacialExpression::Frown;
-    if (suffix == "Face.Expression.Surprise") return FacialExpression::Surprise;
-    if (suffix == "Face.Expression.Anger") return FacialExpression::Anger;
-    if (suffix == "Face.Expression.Sadness") return FacialExpression::Sadness;
-    if (suffix == "Face.Expression.Squint") return FacialExpression::Squint;
-    if (suffix == "Face.Expression.Speak") return FacialExpression::Speak;
-    if (suffix == "Face.Expression.Chew") return FacialExpression::Chew;
     valid = false;
+    auto normalize = [](const std::string& text) {
+        std::string out;
+        out.reserve(text.size());
+        for (char c : text) {
+            if (c == '-' || c == '_' || c == ' ' || c == '.') continue;
+            out.push_back(static_cast<char>(std::tolower(
+                static_cast<unsigned char>(c))));
+        }
+        return out;
+    };
+    std::string bare = suffix;
+    const std::string prefix = "Face.Expression.";
+    if (bare.rfind(prefix, 0) == 0) bare = bare.substr(prefix.size());
+    const std::string key = normalize(bare);
+    for (size_t i = 0; i < kFacialExpressionCount; ++i) {
+        const auto expression = static_cast<FacialExpression>(i);
+        if (normalize(facialExpressionKey(expression)) == key ||
+            normalize(facialExpressionDisplayName(expression)) == key) {
+            valid = true;
+            return expression;
+        }
+    }
     return FacialExpression::Neutral;
 }
 
-void assignExpressionGroups(FacialParameters& face,
-                            FacialExpression expression, float weight) {
-    const float w = clamp01(weight);
-    switch (expression) {
-        case FacialExpression::Smile:
-            face.zygomaticusMajor = 0.80f * w;
-            face.zygomaticusMinor = 0.35f * w;
-            face.risorius = 0.40f * w;
-            face.buccinator = 0.15f * w;
-            break;
-        case FacialExpression::Frown:
-            face.depressorAnguliOris = 0.75f * w;
-            face.mentalis = 0.45f * w;
-            face.orbicularisOris = 0.20f * w;
-            break;
-        case FacialExpression::Surprise:
-            face.frontalis = 0.90f * w;
-            face.orbicularisOculi = 0.30f * w;
-            break;
-        case FacialExpression::Anger:
-            face.masseter = 0.65f * w;
-            face.temporalis = 0.30f * w;
-            face.orbicularisOculi = 0.35f * w;
-            face.nasalis = 0.40f * w;
-            break;
-        case FacialExpression::Sadness:
-            face.frontalis = 0.45f * w;
-            face.depressorAnguliOris = 0.55f * w;
-            face.mentalis = 0.30f * w;
-            break;
-        case FacialExpression::Squint:
-            face.squint = w;
-            face.orbicularisOculi = 0.55f * w;
-            break;
-        case FacialExpression::Speak:
-            face.speak = w;
-            face.orbicularisOris = 0.30f * w;
-            break;
-        case FacialExpression::Chew:
-            face.chew = w;
-            face.masseter = 0.50f * w;
-            face.temporalis = 0.25f * w;
-            break;
-        default:
-            break;
+FacialAction facialActionFromSuffix(const std::string& suffix, bool& valid) {
+    valid = false;
+    auto normalize = [](const std::string& text) {
+        std::string out;
+        out.reserve(text.size());
+        for (char c : text) {
+            if (c == '-' || c == '_' || c == ' ' || c == '.') continue;
+            out.push_back(static_cast<char>(std::tolower(
+                static_cast<unsigned char>(c))));
+        }
+        return out;
+    };
+    const std::string key = normalize(suffix);
+    for (size_t i = 0; i < kFacialActionCount; ++i) {
+        const auto action = static_cast<FacialAction>(i);
+        if (normalize(facialActionKey(action)) == key ||
+            normalize(facialActionDisplayName(action)) == key) {
+            valid = true;
+            return action;
+        }
     }
+    return FacialAction::Count;
 }
 
 float expressionValueFromFace(const FacialParameters& face,
                               FacialExpression expression) {
+    if (expression == FacialExpression::Neutral) return 0.0f;
+    if (face.hasActiveFacialActions()) {
+        const auto weights = facialExpressionActionWeights(expression);
+        float value = 0.0f;
+        for (size_t i = 0; i < weights.size(); ++i) {
+            if (weights[i] <= 1.0e-4f) continue;
+            const auto action = static_cast<FacialAction>(i);
+            value = std::max(value,
+                clamp01(face.facialAction(action) / weights[i]));
+        }
+        return clamp01(value);
+    }
     switch (expression) {
+        case FacialExpression::BlinkLeft: return clamp01(face.blinkLeft);
+        case FacialExpression::BlinkRight: return clamp01(face.blinkRight);
+        case FacialExpression::Squint: return clamp01(face.squint);
+        case FacialExpression::Speak: return clamp01(face.speak);
+        case FacialExpression::Chew: return clamp01(face.chew);
         case FacialExpression::Smile:
             return clamp01(face.zygomaticusMajor / 0.80f);
         case FacialExpression::Frown:
@@ -208,20 +217,7 @@ float expressionValueFromFace(const FacialParameters& face,
             return clamp01(face.masseter / 0.65f);
         case FacialExpression::Sadness:
             return clamp01(face.frontalis / 0.45f);
-        case FacialExpression::Squint:
-            return clamp01(face.squint);
-        case FacialExpression::Speak:
-            return clamp01(face.speak);
-        case FacialExpression::Chew:
-            return clamp01(face.chew);
-        case FacialExpression::BlinkLeft:
-            return clamp01(face.blinkLeft);
-        case FacialExpression::BlinkRight:
-            return clamp01(face.blinkRight);
-        case FacialExpression::Neutral:
-            return 0.0f;
-        case FacialExpression::Count:
-            break;
+        default: break;
     }
     return 0.0f;
 }
@@ -396,6 +392,9 @@ bool HumanCharacterStudioController::commitAnatomyEdit(
                   << error << std::endl;
         return false;
     }
+    jawOpen_ = editProfile_.face.jawOpen;
+    leftEyeBlink_ = editProfile_.face.blinkLeft;
+    rightEyeBlink_ = editProfile_.face.blinkRight;
     if (dirtyRegionMask != 0) profileDirty_ = true;
     bodiesDirty_ = true;
     refreshAfterEdit();
@@ -426,6 +425,18 @@ void HumanCharacterStudioController::applyAnimationValues(
     bool gestureChanged[2] = {false, false};
     bool pulseBody = false;
     SkeletonPose& pose = character_.pose();
+    std::array<float, kFacialExpressionCount> expressionWeights{};
+    std::array<bool, kFacialExpressionCount> expressionSet{};
+    std::array<float, kFacialActionCount> actionWeights{};
+    std::array<bool, kFacialActionCount> actionSet{};
+    bool hasExpressionTrack = false;
+    bool hasActionTrack = false;
+    bool explicitJawSet = false;
+    bool explicitBlinkLeftSet = false;
+    bool explicitBlinkRightSet = false;
+    float explicitJaw = 0.0f;
+    float explicitBlinkLeft = 0.0f;
+    float explicitBlinkRight = 0.0f;
     for (const auto& [id, value] : values) {
         if (id.rfind("Character.", 0) != 0) continue;
         const std::string suffix = id.substr(10);
@@ -510,22 +521,14 @@ void HumanCharacterStudioController::applyAnimationValues(
             profileChanged = true;
             dirtyMask |= allBodyMask();
         } else if (suffix == "Face.Jaw.Open") {
-            jawOpen_ = clamp01(value.component(0));
-            editProfile_.face.jawOpen = jawOpen_;
-            profileChanged = true;
-            dirtyMask |= facialRegionMask();
+            explicitJaw = clamp01(value.component(0));
+            explicitJawSet = true;
         } else if (suffix == "Face.LeftEye.Blink") {
-            leftEyeBlink_ = clamp01(value.component(0));
-            editProfile_.face.blinkLeft = leftEyeBlink_;
-            profileChanged = true;
-            dirtyMask |= characterRegionBit(CharacterRegion::LeftEye) |
-                         characterRegionBit(CharacterRegion::Face);
+            explicitBlinkLeft = clamp01(value.component(0));
+            explicitBlinkLeftSet = true;
         } else if (suffix == "Face.RightEye.Blink") {
-            rightEyeBlink_ = clamp01(value.component(0));
-            editProfile_.face.blinkRight = rightEyeBlink_;
-            profileChanged = true;
-            dirtyMask |= characterRegionBit(CharacterRegion::RightEye) |
-                         characterRegionBit(CharacterRegion::Face);
+            explicitBlinkRight = clamp01(value.component(0));
+            explicitBlinkRightSet = true;
         } else if (suffix == "Face.Gaze.Yaw") {
             editProfile_.face.gazeYawDeg =
                 std::clamp(value.component(0), -45.0f, 45.0f);
@@ -545,10 +548,26 @@ void HumanCharacterStudioController::applyAnimationValues(
             bool valid = false;
             const FacialExpression expr = expressionFromSuffix(suffix, valid);
             if (valid) {
-                assignExpressionGroups(editProfile_.face, expr,
-                                       value.component(0));
-                profileChanged = true;
-                dirtyMask |= facialRegionMask();
+                const size_t index = static_cast<size_t>(expr);
+                if (index < expressionWeights.size()) {
+                    expressionWeights[index] = clamp01(value.component(0));
+                    expressionSet[index] = true;
+                    hasExpressionTrack = true;
+                }
+            } else {
+                ++diagnostics_.ignoredPropertyCount;
+            }
+        } else if (suffix.rfind("Face.Action.", 0) == 0) {
+            bool valid = false;
+            const FacialAction action = facialActionFromSuffix(
+                suffix.substr(strlen("Face.Action.")), valid);
+            if (valid) {
+                const size_t index = static_cast<size_t>(action);
+                if (index < actionWeights.size()) {
+                    actionWeights[index] = clamp01(value.component(0));
+                    actionSet[index] = true;
+                    hasActionTrack = true;
+                }
             } else {
                 ++diagnostics_.ignoredPropertyCount;
             }
@@ -644,6 +663,45 @@ void HumanCharacterStudioController::applyAnimationValues(
                 ++diagnostics_.ignoredPropertyCount;
             }
         }
+    }
+    // Apply all facial tracks in a deterministic order (preset index, then
+    // action index, then explicit jaw/blink channel overrides) so unordered
+    // map iteration cannot change the result.
+    const bool hasFacialTracks = hasExpressionTrack || hasActionTrack ||
+                                 explicitJawSet || explicitBlinkLeftSet ||
+                                 explicitBlinkRightSet;
+    if (hasFacialTracks) {
+        if (hasExpressionTrack || hasActionTrack)
+            editProfile_.face.resetExpressions();
+        for (size_t i = 0; i < expressionWeights.size(); ++i) {
+            if (!expressionSet[i]) continue;
+            editProfile_.face.blendExpression(
+                static_cast<FacialExpression>(i), expressionWeights[i]);
+        }
+        for (size_t i = 0; i < actionWeights.size(); ++i) {
+            if (!actionSet[i]) continue;
+            editProfile_.face.blendFacialAction(
+                static_cast<FacialAction>(i), actionWeights[i]);
+        }
+        if (explicitJawSet)
+            editProfile_.face.setFacialAction(FacialAction::JawOpen,
+                                              explicitJaw);
+        if (explicitBlinkLeftSet)
+            editProfile_.face.setFacialAction(FacialAction::BlinkLeft,
+                                              explicitBlinkLeft);
+        if (explicitBlinkRightSet)
+            editProfile_.face.setFacialAction(FacialAction::BlinkRight,
+                                              explicitBlinkRight);
+        jawOpen_ = editProfile_.face.jawOpen;
+        leftEyeBlink_ = editProfile_.face.blinkLeft;
+        rightEyeBlink_ = editProfile_.face.blinkRight;
+        profileChanged = true;
+        uint64_t facialDirty = facialRegionMask();
+        if (explicitBlinkLeftSet)
+            facialDirty |= characterRegionBit(CharacterRegion::LeftEye);
+        if (explicitBlinkRightSet)
+            facialDirty |= characterRegionBit(CharacterRegion::RightEye);
+        dirtyMask |= facialDirty;
     }
     // Choose the dominant gesture weight per hand.
     for (int side = 0; side < 2; ++side) {
@@ -854,6 +912,15 @@ bool HumanCharacterStudioController::currentPropertyValue(
             return true;
         }
     }
+    if (suffix.rfind("Face.Action.", 0) == 0) {
+        bool valid = false;
+        const FacialAction action = facialActionFromSuffix(
+            suffix.substr(strlen("Face.Action.")), valid);
+        if (valid) {
+            out = AnimationValue::fromFloat(profile.face.facialAction(action));
+            return true;
+        }
+    }
     if (suffix.rfind("LeftHand.Gesture.", 0) == 0 ||
         suffix.rfind("RightHand.Gesture.", 0) == 0) {
         const bool left = suffix.rfind("LeftHand.", 0) == 0;
@@ -1014,6 +1081,25 @@ bool HumanCharacterStudioController::setExpression(FacialExpression expression,
                                                     float weight) {
     if (!configured_) return false;
     editProfile_.face.setExpression(expression, clamp01(weight));
+    jawOpen_ = editProfile_.face.jawOpen;
+    leftEyeBlink_ = editProfile_.face.blinkLeft;
+    rightEyeBlink_ = editProfile_.face.blinkRight;
+    return commitAnatomyEdit(facialRegionMask());
+}
+
+bool HumanCharacterStudioController::setFacialAction(FacialAction action,
+                                                     float weight) {
+    if (!configured_) return false;
+    editProfile_.face.setFacialAction(action, clamp01(weight));
+    jawOpen_ = editProfile_.face.jawOpen;
+    leftEyeBlink_ = editProfile_.face.blinkLeft;
+    rightEyeBlink_ = editProfile_.face.blinkRight;
+    return commitAnatomyEdit(facialRegionMask());
+}
+
+bool HumanCharacterStudioController::resetFacialExpressions() {
+    if (!configured_) return false;
+    editProfile_.face.resetExpressions();
     jawOpen_ = editProfile_.face.jawOpen;
     leftEyeBlink_ = editProfile_.face.blinkLeft;
     rightEyeBlink_ = editProfile_.face.blinkRight;

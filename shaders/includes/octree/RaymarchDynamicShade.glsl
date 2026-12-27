@@ -437,7 +437,8 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
         const bool skinStyle = style == RM_CHAR_STYLE_SKIN ||
                                style == RM_CHAR_STYLE_SKIN_EPIDERMIS ||
                                style == RM_CHAR_STYLE_SKIN_DERMIS;
-        if (skinStyle || style == RM_CHAR_STYLE_MUCOSA ||
+        const bool lipStyle = style == RM_CHAR_STYLE_LIP_VERMILION;
+        if (skinStyle || lipStyle || style == RM_CHAR_STYLE_MUCOSA ||
             style == RM_CHAR_STYLE_EYELASH || style == RM_CHAR_STYLE_NAIL) {
             // Body-local coherent noise keeps detail fixed to the skin during
             // camera motion and across anatomical region boundaries.
@@ -453,7 +454,7 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                     charSeed ^ 0x7f4a7c15u);
             }
         }
-        if (skinStyle) {
+        if (skinStyle || lipStyle) {
             RmCharSkinData sd;
             rmCharSkinRead(bodyIndex, charRegion, sd);
             const float camDist = length(hitPos - ubo.viewPosition);
@@ -664,6 +665,17 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             if (style == RM_CHAR_STYLE_SKIN_DERMIS) {
                 albedo = mix(albedo, vec3(0.46, 0.21, 0.18), 0.38);
             }
+            if (lipStyle) {
+                // Lip vermilion shares the procedural skin pipeline and
+                // regional sidecar parameters but uses a muted rose lip
+                // palette, reduced pore contrast and a restrained moist sheen.
+                const vec3 lipTone = mix(vec3(0.44, 0.18, 0.17),
+                                         vec3(0.54, 0.25, 0.22),
+                                         macroStrength * (0.4 + 0.6 * fadeLow));
+                albedo = mix(lipTone * (0.90 + 0.12 * (lowN.x * 0.5 + 0.5)),
+                             lipTone, 0.35);
+                albedo *= 1.0 - 0.10 * clamp(pores, 0.0, 1.0);
+            }
 
             const float thicknessN = clamp((thicknessMm - 0.55) / 1.9,
                                            0.0, 1.0);
@@ -700,6 +712,17 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             subsurfaceColor = mix(subsurfaceColor,
                                   subsurfaceColor * vec3(1.04, 0.98, 0.94),
                                   0.15 * clamp(oilEff, 0.0, 1.0));
+            if (lipStyle) {
+                roughness = clamp(0.36 + 0.10 * roughEff +
+                                  0.035 * med0.x * fadeMid, 0.30, 0.58);
+                specStrength = 0.19 + 0.04 * oilEff;
+                envStrength = 0.055 + 0.015 * oilEff;
+                subsurfaceWrap = 0.44;
+                subsurfaceStrength = 0.26;
+                subsurfaceTransmission = 0.10;
+                subsurfaceAmbient = 0.09;
+                subsurfaceColor = vec3(0.60, 0.20, 0.17);
+            }
             microNormalStrength = 0.0;
 
             // Coarse pore/follicle/ridge cavity occlusion and coherent

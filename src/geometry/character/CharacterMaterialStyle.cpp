@@ -31,6 +31,8 @@ const char* characterMaterialStyleKey(CharacterMaterialStyle style) {
         case CharacterMaterialStyle::Ligament: return "style.ligament";
         case CharacterMaterialStyle::EyeCornea: return "style.eye.cornea";
         case CharacterMaterialStyle::Eyelash: return "style.eyelash";
+        case CharacterMaterialStyle::LipVermilion:
+            return "style.lip.vermilion";
         case CharacterMaterialStyle::Count: break;
     }
     return "style.unknown";
@@ -64,6 +66,7 @@ const char* characterMaterialStyleDisplayName(CharacterMaterialStyle style) {
         case CharacterMaterialStyle::Ligament: return "Ligament";
         case CharacterMaterialStyle::EyeCornea: return "Eye Cornea";
         case CharacterMaterialStyle::Eyelash: return "Eyelash";
+        case CharacterMaterialStyle::LipVermilion: return "Lip Vermilion";
         case CharacterMaterialStyle::Count: break;
     }
     return "Unknown";

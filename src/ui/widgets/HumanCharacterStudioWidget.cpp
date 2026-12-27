@@ -17,6 +17,7 @@
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/CharacterRegion.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
+#include "src/core/character/FacialAction.hpp"
 #include "src/core/character/FacialExpression.hpp"
 #include "src/core/character/HandGesture.hpp"
 #include "src/core/character/JointType.hpp"
@@ -890,77 +891,146 @@ void HumanCharacterStudioWidget::renderFaceEditor() {
     FacialParameters& face = profile.face;
     bool changed = false;
     auto slider = [&](const char* label, float* value, float lo, float hi) {
-        changed |= ImGui::SliderFloat(label, value, lo, hi);
+        if (ImGui::SliderFloat(label, value, lo, hi)) changed = true;
     };
-    slider("Eye Size", &face.eyeSize, 0.65f, 1.5f);
-    slider("Eye Spacing", &face.eyeSpacing, 0.75f, 1.35f);
-    slider("Eye Socket Depth", &face.eyeSocketDepth, 0.0f, 1.0f);
-    slider("Iris Size", &face.irisSize, 0.25f, 0.85f);
-    slider("Pupil Size", &face.pupilSize, 0.12f, 0.85f);
-    slider("Gaze Yaw (deg)", &face.gazeYawDeg, -45.0f, 45.0f);
-    slider("Gaze Pitch (deg)", &face.gazePitchDeg, -35.0f, 35.0f);
-    slider("Eyelid Open Left", &face.eyelidOpenLeft, 0.0f, 1.0f);
-    slider("Eyelid Open Right", &face.eyelidOpenRight, 0.0f, 1.0f);
-    slider("Brow Height", &face.browHeight, 0.0f, 1.0f);
-    slider("Brow Arch", &face.browArch, 0.0f, 1.0f);
-    slider("Brow Thickness", &face.browThickness, 0.0f, 1.0f);
+    static const char* groups[] = {
+        "Proportions & Symmetry",
+        "Eyes & Brows",
+        "Eyelids & Eyelashes",
+        "Nose",
+        "Lips & Mouth",
+        "Cheeks, Jaw & Chin",
+        "Ears",
+        "Action Units",
+        "Presets & Reset",
+    };
+    constexpr int kFaceGroupCount =
+        static_cast<int>(sizeof(groups) / sizeof(groups[0]));
+    faceSubPage_ = std::clamp(faceSubPage_, 0, kFaceGroupCount - 1);
+    if (ImGui::BeginCombo("Facial group", groups[faceSubPage_])) {
+        for (int i = 0; i < kFaceGroupCount; ++i) {
+            if (ImGui::Selectable(groups[i], i == faceSubPage_))
+                faceSubPage_ = i;
+        }
+        ImGui::EndCombo();
+    }
     ImGui::Separator();
-    ImGui::TextDisabled("Eye detail (eyelid folds, margins, tearline & lashes)");
-    slider("Eyelid Fold Prominence", &face.eyelidFoldProminence, 0.0f, 1.0f);
-    slider("Eyelid Margin Definition", &face.eyelidMarginDefinition, 0.0f, 1.0f);
-    slider("Tearline Appearance", &face.tearlineAppearance, 0.0f, 1.0f);
-    slider("Upper Eyelash Density", &face.upperEyelashDensity, 0.0f, 1.0f);
-    slider("Lower Eyelash Density", &face.lowerEyelashDensity, 0.0f, 1.0f);
-    slider("Eyelash Length", &face.eyelashLength, 0.0f, 1.0f);
-    slider("Eyelash Thickness", &face.eyelashThickness, 0.0f, 1.0f);
-    slider("Eyelash Curvature", &face.eyelashCurvature, 0.0f, 1.0f);
-    slider("Eyelash Variation", &face.eyelashVariation, 0.0f, 1.0f);
-    ImGui::TextDisabled("Individual deterministic curved fibres rooted on the "
-                        "upper/lower lid margins; blink/squint/expression "
-                        "deform roots and orientation with the lids.");
-    ImGui::Separator();
-    slider("Nose Bridge Height", &face.noseBridgeHeight, 0.0f, 1.0f);
-    slider("Nose Bridge Width", &face.noseBridgeWidth, 0.0f, 1.0f);
-    slider("Nose Tip Projection", &face.noseTipProjection, 0.0f, 1.0f);
-    slider("Nose Tip Width", &face.noseTipWidth, 0.0f, 1.0f);
-    slider("Nose Tip Rotation", &face.noseTipRotationDeg, -35.0f, 35.0f);
-    slider("Nostril Width", &face.nostrilWidth, 0.0f, 1.0f);
-    slider("Nostril Flare", &face.nostrilFlare, 0.0f, 1.0f);
-    slider("Cartilage Thickness", &face.cartilageThickness, 0.0f, 1.0f);
-    ImGui::Separator();
-    slider("Upper Lip Thickness", &face.upperLipThickness, 0.0f, 1.0f);
-    slider("Lower Lip Thickness", &face.lowerLipThickness, 0.0f, 1.0f);
-    slider("Philtrum Depth", &face.philtrumDepth, 0.0f, 1.0f);
-    slider("Mouth Width", &face.mouthWidth, 0.0f, 1.0f);
-    slider("Mouth Open", &face.mouthOpen, 0.0f, 1.0f);
-    slider("Jaw Width", &face.jawWidth, 0.0f, 1.0f);
-    slider("Chin Projection", &face.chinProjection, 0.0f, 1.0f);
-    slider("Chin Height", &face.chinHeight, 0.0f, 1.0f);
-    slider("Cheekbone Prominence", &face.cheekboneProminence, 0.0f, 1.0f);
-    slider("Cheek Fullness", &face.cheekFullness, 0.0f, 1.0f);
-    slider("Ear Size", &face.earSize, 0.0f, 1.0f);
-    slider("Ear Rotation", &face.earRotationDeg, -40.0f, 40.0f);
-    slider("Ear Position", &face.earPosition, 0.0f, 1.0f);
-    slider("Buccal Fat", &face.buccalFat, 0.0f, 1.0f);
-    slider("Malar Fat", &face.malarFat, 0.0f, 1.0f);
-    slider("Facial Asymmetry", &face.asymmetry, -1.0f, 1.0f);
-    ImGui::Separator();
-    ImGui::TextDisabled("Expression muscle-group weights");
-    slider("Frontalis", &face.frontalis, 0.0f, 1.0f);
-    slider("Orbicularis Oculi", &face.orbicularisOculi, 0.0f, 1.0f);
-    slider("Zygomaticus Major", &face.zygomaticusMajor, 0.0f, 1.0f);
-    slider("Risorius", &face.risorius, 0.0f, 1.0f);
-    slider("Orbicularis Oris", &face.orbicularisOris, 0.0f, 1.0f);
-    slider("Mentalis", &face.mentalis, 0.0f, 1.0f);
-    slider("Depressor Anguli Oris", &face.depressorAnguliOris, 0.0f, 1.0f);
-    slider("Masseter", &face.masseter, 0.0f, 1.0f);
-    ImGui::Text("Blink L %.2f  R %.2f   Jaw %.2f", face.blinkLeft,
-                face.blinkRight, face.jawOpen);
-    if (ImGui::Button("Blink Left")) controller_->setExpression(FacialExpression::BlinkLeft, 1.0f);
-    ImGui::SameLine();
-    if (ImGui::Button("Blink Right")) controller_->setExpression(FacialExpression::BlinkRight, 1.0f);
-    ImGui::SameLine();
-    if (ImGui::Button("Reset Expressions")) controller_->setExpression(FacialExpression::Neutral, 0.0f);
+
+    if (faceSubPage_ == 0) {
+        ImGui::TextDisabled("Craniofacial proportions and symmetry");
+        slider("Face Width", &face.faceWidth, 0.80f, 1.25f);
+        slider("Face Height", &face.faceHeight, 0.88f, 1.15f);
+        slider("Forehead Height", &face.foreheadHeight, 0.0f, 1.0f);
+        slider("Facial Asymmetry", &face.asymmetry, -1.0f, 1.0f);
+        ImGui::TextDisabled("All facial structure is anchored to landmarks "
+                            "(brows, orbits, nasal bridge/tip/alae, lips, "
+                            "chin, mandible, ears) derived from these controls.");
+    } else if (faceSubPage_ == 1) {
+        ImGui::TextDisabled("Eyes, orbits and brows");
+        slider("Eye Size", &face.eyeSize, 0.65f, 1.5f);
+        slider("Eye Spacing", &face.eyeSpacing, 0.75f, 1.35f);
+        slider("Eye Socket Depth", &face.eyeSocketDepth, 0.0f, 1.0f);
+        slider("Eye Depth", &face.eyeDepth, 0.0f, 1.0f);
+        slider("Iris Size", &face.irisSize, 0.25f, 0.85f);
+        slider("Pupil Size", &face.pupilSize, 0.12f, 0.85f);
+        slider("Gaze Yaw (deg)", &face.gazeYawDeg, -45.0f, 45.0f);
+        slider("Gaze Pitch (deg)", &face.gazePitchDeg, -35.0f, 35.0f);
+        slider("Eyelid Open Left", &face.eyelidOpenLeft, 0.0f, 1.0f);
+        slider("Eyelid Open Right", &face.eyelidOpenRight, 0.0f, 1.0f);
+        slider("Brow Height", &face.browHeight, 0.0f, 1.0f);
+        slider("Brow Arch", &face.browArch, 0.0f, 1.0f);
+        slider("Brow Thickness", &face.browThickness, 0.0f, 1.0f);
+        slider("Brow Prominence", &face.browProminence, 0.0f, 1.0f);
+    } else if (faceSubPage_ == 2) {
+        ImGui::TextDisabled("Eyelid folds, margins, tearline and lash fibres");
+        slider("Eyelid Fold Prominence", &face.eyelidFoldProminence, 0.0f, 1.0f);
+        slider("Eyelid Margin Definition", &face.eyelidMarginDefinition, 0.0f, 1.0f);
+        slider("Tearline Appearance", &face.tearlineAppearance, 0.0f, 1.0f);
+        slider("Upper Eyelash Density", &face.upperEyelashDensity, 0.0f, 1.0f);
+        slider("Lower Eyelash Density", &face.lowerEyelashDensity, 0.0f, 1.0f);
+        slider("Eyelash Length", &face.eyelashLength, 0.0f, 1.0f);
+        slider("Eyelash Thickness", &face.eyelashThickness, 0.0f, 1.0f);
+        slider("Eyelash Curvature", &face.eyelashCurvature, 0.0f, 1.0f);
+        slider("Eyelash Variation", &face.eyelashVariation, 0.0f, 1.0f);
+    } else if (faceSubPage_ == 3) {
+        ImGui::TextDisabled("Continuous external nose and recessed nostrils");
+        slider("Nose Bridge Height", &face.noseBridgeHeight, 0.0f, 1.0f);
+        slider("Nose Bridge Width", &face.noseBridgeWidth, 0.0f, 1.0f);
+        slider("Nose Tip Projection", &face.noseTipProjection, 0.0f, 1.0f);
+        slider("Nose Tip Width", &face.noseTipWidth, 0.0f, 1.0f);
+        slider("Nose Tip Rotation (deg)", &face.noseTipRotationDeg, -35.0f, 35.0f);
+        slider("Nose Tip Shape", &face.noseTipShape, 0.0f, 1.0f);
+        slider("Nostril Width", &face.nostrilWidth, 0.0f, 1.0f);
+        slider("Nostril Flare", &face.nostrilFlare, 0.0f, 1.0f);
+        slider("Cartilage Thickness", &face.cartilageThickness, 0.0f, 1.0f);
+    } else if (faceSubPage_ == 4) {
+        ImGui::TextDisabled("Vermilion lips, philtrum and oral cavity");
+        slider("Upper Lip Thickness", &face.upperLipThickness, 0.0f, 1.0f);
+        slider("Lower Lip Thickness", &face.lowerLipThickness, 0.0f, 1.0f);
+        slider("Philtrum Depth", &face.philtrumDepth, 0.0f, 1.0f);
+        slider("Mouth Width", &face.mouthWidth, 0.0f, 1.0f);
+        slider("Mouth Open", &face.mouthOpen, 0.0f, 1.0f);
+        {
+            float jaw = face.facialAction(FacialAction::JawOpen);
+            if (ImGui::SliderFloat("Jaw Open", &jaw, 0.0f, 1.0f)) {
+                face.setFacialAction(FacialAction::JawOpen, jaw);
+                changed = true;
+            }
+        }
+        ImGui::TextDisabled("Mouth opening reveals gingiva, 28 teeth and "
+                            "tongue inside the carved oral cavity.");
+    } else if (faceSubPage_ == 5) {
+        ImGui::TextDisabled("Cheek, jaw and chin structure");
+        slider("Jaw Width", &face.jawWidth, 0.0f, 1.0f);
+        slider("Chin Projection", &face.chinProjection, 0.0f, 1.0f);
+        slider("Chin Height", &face.chinHeight, 0.0f, 1.0f);
+        slider("Chin Width", &face.chinWidth, 0.0f, 1.0f);
+        slider("Cheekbone Prominence", &face.cheekboneProminence, 0.0f, 1.0f);
+        slider("Cheek Fullness", &face.cheekFullness, 0.0f, 1.0f);
+        slider("Buccal Fat", &face.buccalFat, 0.0f, 1.0f);
+        slider("Malar Fat", &face.malarFat, 0.0f, 1.0f);
+    } else if (faceSubPage_ == 6) {
+        ImGui::TextDisabled("External ear, concha, canal and lobule");
+        slider("Ear Size", &face.earSize, 0.0f, 1.0f);
+        slider("Ear Rotation (deg)", &face.earRotationDeg, -40.0f, 40.0f);
+        slider("Ear Position", &face.earPosition, 0.0f, 1.0f);
+        slider("Ear Projection", &face.earProjection, 0.0f, 1.0f);
+    } else if (faceSubPage_ == 7) {
+        ImGui::TextDisabled("Continuous facial action units (left/right "
+                            "independent, combinable)");
+        for (size_t i = 0; i < kFacialActionCount; ++i) {
+            const auto action = static_cast<FacialAction>(i);
+            ImGui::PushID(static_cast<int>(i));
+            float value = face.facialAction(action);
+            if (ImGui::SliderFloat(facialActionDisplayName(action),
+                                   &value, 0.0f, 1.0f)) {
+                face.setFacialAction(action, value);
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+    } else {
+        ImGui::TextDisabled("Expression presets (composed from action units)");
+        for (size_t i = 0; i < kFacialExpressionCount; ++i) {
+            const auto expr = static_cast<FacialExpression>(i);
+            if (ImGui::Button(facialExpressionDisplayName(expr)))
+                controller_->setExpression(
+                    expr, expr == FacialExpression::Neutral ? 0.0f : 1.0f);
+            if (i + 1 < kFacialExpressionCount && (i % 3) != 2)
+                ImGui::SameLine();
+        }
+        ImGui::Separator();
+        if (ImGui::Button("Reset Expressions & Actions"))
+            controller_->resetFacialExpressions();
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Facial Proportions")) {
+            face = FacialParameters{};
+            changed = true;
+        }
+        ImGui::Text("Active intensity: %.2f   Jaw %.2f   Blink L %.2f R %.2f",
+                    face.expressionIntensity(), face.jawOpen, face.blinkLeft,
+                    face.blinkRight);
+    }
     if (changed) controller_->commitAnatomyEdit(facialMask());
 }
 
@@ -977,9 +1047,11 @@ void HumanCharacterStudioWidget::renderEarNoseEditor() {
     changed |= ImGui::SliderFloat("Nostril Flare", &face.nostrilFlare, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Cartilage Thickness", &face.cartilageThickness, 0.0f, 1.0f);
     ImGui::Separator();
+    changed |= ImGui::SliderFloat("Nose Tip Shape", &face.noseTipShape, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Ear Size", &face.earSize, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Ear Rotation", &face.earRotationDeg, -40.0f, 40.0f);
     changed |= ImGui::SliderFloat("Ear Position", &face.earPosition, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Ear Projection", &face.earProjection, 0.0f, 1.0f);
     if (changed)
         controller_->commitAnatomyEdit(
             characterRegionBit(CharacterRegion::Nose) |

@@ -164,7 +164,7 @@ void testValidationScenes() {
     const std::vector<CharacterValidationCamera> catalogue =
         CharacterAnatomyValidation::cameraViews();
     check(views.size() == catalogue.size() && views.size() >= 17,
-          "validation scene authors all catalogue camera views (17 legacy + microanatomy close-ups)");
+          "validation scene authors all 87 catalogue camera views (68 previous + 19 facial views)");
     for (size_t i = 0; i < std::min(views.size(), catalogue.size()); ++i) {
         check(views[i].key == catalogue[i].key &&
                   views[i].focusRegion == catalogue[i].focusRegion &&
@@ -179,7 +179,7 @@ void testValidationScenes() {
         "closeup-muscle-thigh-anterior", "closeup-muscle-hamstrings",
         "closeup-muscle-calf", "closeup-muscle-achilles",
         "closeup-muscle-back-superficial"};
-    bool muscleViewsPresent = catalogue.size() == 68u;
+    bool muscleViewsPresent = catalogue.size() == 87u;
     for (const char* key : muscleViewKeys) {
         const CharacterValidationCamera* camera =
             CharacterAnatomyValidation::findCamera(key);
@@ -194,7 +194,42 @@ void testValidationScenes() {
             muscleViewsPresent = false;
     }
     check(muscleViewsPresent,
-          "dedicated anterior/posterior/side and regional musculature validation views exist");
+          "dedicated musculature and expanded facial validation view catalogue exists (87 views)");
+    const char* facialViewKeys[] = {
+        "head-front", "head-left-profile", "head-right-profile",
+        "head-three-quarter-left", "head-three-quarter-right", "head-side",
+        "head-top", "head-bottom", "closeup-forehead-brow",
+        "closeup-eye-socket-eyelids", "closeup-eyebrows-eyelashes",
+        "closeup-nose-bridge-tip", "closeup-nostrils-nasal-base",
+        "closeup-lips-upper-lower", "closeup-philtrum",
+        "closeup-cheeks-nasolabial", "closeup-jaw-chin",
+        "closeup-ear-left", "closeup-ear-right"};
+    bool facialViewsPresent = true;
+    std::set<std::string> uniqueFacialKeys;
+    for (size_t i = 0; i < 19u; ++i) {
+        const std::string expectedKey = facialViewKeys[i];
+        if (68u + i >= catalogue.size() ||
+            catalogue[68u + i].key != expectedKey) {
+            facialViewsPresent = false;
+            continue;
+        }
+        const CharacterValidationCamera* camera =
+            CharacterAnatomyValidation::findCamera(facialViewKeys[i]);
+        if (!camera) {
+            facialViewsPresent = false;
+            continue;
+        }
+        uniqueFacialKeys.insert(camera->key);
+        const float distance = glm::length(camera->target - camera->position);
+        // Head-level facial views are close-up framings (0.15..0.85 m,
+        // 10..35 deg) appended after the previous 68 views.
+        if (!camera->closeUp || camera->fovDeg < 10.0f ||
+            camera->fovDeg > 35.0f || distance < 0.15f || distance > 0.85f)
+            facialViewsPresent = false;
+    }
+    check(facialViewsPresent && uniqueFacialKeys.size() == 19u,
+          "19 unique dedicated head and facial landmark close-up validation "
+          "views exist in order after the previous 68 views");
     check(HumanAnatomyValidationProject::defaultViewFromDocument(validation) ==
               "three-quarter",
           "validation scene default view is three-quarter");

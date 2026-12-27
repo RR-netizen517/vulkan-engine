@@ -95,6 +95,8 @@ public:
 
     // Direct editor actions (also used by widget buttons and tests).
     bool setExpression(FacialExpression expression, float weight);
+    bool setFacialAction(FacialAction action, float weight);
+    bool resetFacialExpressions();
     bool setHandGesture(bool left, HandGesture gesture);
     void setMuscleActivationByAlias(const std::string& alias, float value);
     float muscleActivationByAlias(const std::string& alias) const;

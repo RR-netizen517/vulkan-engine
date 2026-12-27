@@ -497,7 +497,8 @@ uint64_t CharacterGeometryTemplate::computeContentHash() const {
             << "|" << p.profilePower
             << "|" << p.sweepCapScale
             << "|" << p.depthLayer << "|" << p.surfaceGroup
-            << "|" << p.surfaceSubId;
+            << "|" << p.surfaceSubId
+            << "|" << (p.subtractive ? 1 : 0);
         if (p.kind == CharacterPrimitiveKind::SweptTube) {
             out << "|s" << p.sweep.size();
             for (const CharacterSweepSample& s : p.sweep) {

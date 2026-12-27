@@ -6,6 +6,7 @@
 #include "src/app/MyApp.hpp"
 #include <zlib.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -28,6 +29,8 @@
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
+#include "src/core/character/FacialAction.hpp"
+#include "src/core/character/FacialExpression.hpp"
 #include "src/core/character/PosePreset.hpp"
 #include "src/app/controllers/MadeiraCinematicProject.hpp"
 #include "src/app/controllers/StadiumHumanWalkProject.hpp"
@@ -4002,12 +4005,15 @@ enum ValidationSweepField : uint32_t {
     kSweepFrontalis = 1u << 20,
     kSweepEyelidFold = 1u << 21,
     kSweepEyelidMargin = 1u << 22,
-    kSweepTearline = 1u << 23
+    kSweepTearline = 1u << 23,
+    kSweepExpression = 1u << 24,
+    kSweepFacialAction = 1u << 25,
+    kSweepFaceAsymmetry = 1u << 26
 };
 
 struct ValidationSweepFrame {
-    const char* name = "";
-    const char* viewKey = "";
+    std::string name;
+    std::string viewKey;
     uint32_t flags = 0u;
     float melanin = 0.0f;
     float roughness = 0.0f;
@@ -4034,6 +4040,9 @@ struct ValidationSweepFrame {
     float eyelidMargin = 0.5f;
     float tearline = 0.5f;
     float toeCurl = 0.0f;
+    std::string expression;
+    std::array<float, kFacialActionCount> actionWeights{};
+    float faceAsymmetry = 0.0f;
     const char* mode = nullptr;
     const char* pose = nullptr;
     bool hasKeyDir = false;
@@ -4316,9 +4325,125 @@ const std::vector<ValidationSweepFrame>& humanAnatomySweepFrames() {
             frame.pose = entry.pose;
             add(frame);
         }
+        // Facial anatomy expression, asymmetric action and combined-action
+        // sweep frames plus facial lighting checks.
+        for (size_t i = 0; i < kFacialExpressionCount; ++i) {
+            const auto expression = static_cast<FacialExpression>(i);
+            ValidationSweepFrame frame;
+            frame.name = std::string("facial_expr_") +
+                         facialExpressionKey(expression);
+            frame.viewKey = "head-front";
+            frame.flags = kSweepExpression;
+            frame.expression = facialExpressionKey(expression);
+            add(frame);
+        }
+        auto addFacialActions = [&](const std::string& name,
+                                    const char* view,
+                                    std::initializer_list<std::pair<FacialAction, float>> actions) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.flags = kSweepFacialAction;
+            frame.actionWeights.fill(0.0f);
+            for (const auto& [action, weight] : actions)
+                frame.actionWeights[static_cast<size_t>(action)] = weight;
+            add(frame);
+        };
+        addFacialActions("facial_asym_smile_left", "head-front",
+                         {{FacialAction::SmileLeft, 0.95f},
+                          {FacialAction::CheekRaiseLeft, 0.55f}});
+        addFacialActions("facial_asym_smile_right", "head-front",
+                         {{FacialAction::SmileRight, 0.95f},
+                          {FacialAction::CheekRaiseRight, 0.55f}});
+        addFacialActions("facial_asym_brow_left", "head-front",
+                         {{FacialAction::BrowRaiseLeft, 0.95f},
+                          {FacialAction::EyelidOpenLeft, 0.20f}});
+        addFacialActions("facial_asym_blink_left", "head-front",
+                         {{FacialAction::BlinkLeft, 1.0f}});
+        addFacialActions("facial_combined_smile_wide", "head-front",
+                         {{FacialAction::SmileLeft, 0.75f},
+                          {FacialAction::SmileRight, 0.75f},
+                          {FacialAction::CheekRaiseLeft, 0.45f},
+                          {FacialAction::CheekRaiseRight, 0.45f},
+                          {FacialAction::WideEyes, 0.75f},
+                          {FacialAction::BrowRaiseLeft, 0.60f},
+                          {FacialAction::BrowRaiseRight, 0.60f}});
+        addFacialActions("facial_combined_anger_disgust", "head-front",
+                         {{FacialAction::BrowLowerLeft, 0.80f},
+                          {FacialAction::BrowLowerRight, 0.80f},
+                          {FacialAction::BrowFurrow, 0.85f},
+                          {FacialAction::NoseWrinkle, 0.85f},
+                          {FacialAction::UpperLipRaise, 0.80f},
+                          {FacialAction::SquintLeft, 0.45f},
+                          {FacialAction::SquintRight, 0.45f},
+                          {FacialAction::JawTension, 0.55f}});
+        addFacialActions("facial_combined_surprise_smile", "head-front",
+                         {{FacialAction::BrowRaiseLeft, 0.85f},
+                          {FacialAction::BrowRaiseRight, 0.85f},
+                          {FacialAction::WideEyes, 0.80f},
+                          {FacialAction::JawOpen, 0.50f},
+                          {FacialAction::SmileLeft, 0.45f},
+                          {FacialAction::SmileRight, 0.45f}});
+        {
+            ValidationSweepFrame frame;
+            frame.name = "facial_structural_asymmetry_pos";
+            frame.viewKey = "head-front";
+            frame.flags = kSweepFaceAsymmetry;
+            frame.faceAsymmetry = 0.55f;
+            add(frame);
+            frame.name = "facial_structural_asymmetry_neg";
+            frame.faceAsymmetry = -0.55f;
+            add(frame);
+        }
+        addFacialActions("facial_jaw_open_wide", "closeup-lips-upper-lower",
+                         {{FacialAction::JawOpen, 1.0f},
+                          {FacialAction::LowerLipDepress, 0.35f}});
+        addFacialActions("facial_lip_round", "head-front",
+                         {{FacialAction::LipRound, 0.90f},
+                          {FacialAction::LipProtrude, 0.45f}});
+        addFacialActions("facial_nostril_flare", "head-front",
+                         {{FacialAction::NostrilFlareLeft, 0.95f},
+                          {FacialAction::NostrilFlareRight, 0.95f},
+                          {FacialAction::NasalCompression, 0.10f}});
+        auto addFacialKeyDir = [&](const char* name, const char* view,
+                                   glm::vec3 dir) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.hasKeyDir = true;
+            frame.keyDir = dir;
+            add(frame);
+        };
+        addFacialKeyDir("facial_light_left", "head-front",
+                        {0.85f, -0.35f, -0.35f});
+        addFacialKeyDir("facial_light_right", "head-front",
+                        {-0.85f, -0.35f, -0.35f});
+        addFacialKeyDir("facial_light_top", "head-front",
+                        {0.0f, -0.95f, -0.20f});
+        addFacialKeyDir("facial_light_back", "head-front",
+                        {0.0f, -0.10f, 0.95f});
+        addFacialKeyDir("facial_light_profile", "head-left-profile",
+                        {0.85f, -0.30f, 0.10f});
+        addFacialKeyDir("facial_light_nose", "closeup-nose-bridge-tip",
+                        {0.75f, -0.40f, -0.25f});
         return f;
     }();
     return frames;
+}
+
+bool validationSweepFrameSelected(const ValidationSweepFrame& frame,
+                                  const std::string& filter) {
+    if (filter.empty() || filter == "1" || filter == "all") return true;
+    return frame.name.rfind(filter, 0) == 0;
+}
+
+std::vector<const ValidationSweepFrame*> activeValidationSweepFrames(
+    const std::string& filter) {
+    std::vector<const ValidationSweepFrame*> active;
+    for (const ValidationSweepFrame& frame : humanAnatomySweepFrames())
+        if (validationSweepFrameSelected(frame, filter))
+            active.push_back(&frame);
+    return active;
 }
 
 }  // namespace
@@ -4356,14 +4481,18 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
                              !humanAnatomySweepFrames().empty();
     const ValidationSweepFrame* sweepFrame = nullptr;
     if (sweepActive) {
-        const int frameCount =
-            static_cast<int>(humanAnatomySweepFrames().size());
+        const std::vector<const ValidationSweepFrame*> activeFrames =
+            activeValidationSweepFrames(sweepEnv ? sweepEnv : "");
+        const int frameCount = static_cast<int>(activeFrames.size());
         int frameIndex = animationOfflineRenderActive_
             ? static_cast<int>(std::lround(
                   std::max(0.0f, deterministicSceneTime_) * 30.0f))
             : 0;
-        frameIndex = std::clamp(frameIndex, 0, frameCount - 1);
-        sweepFrame = &humanAnatomySweepFrames()[static_cast<size_t>(frameIndex)];
+        frameIndex = frameCount > 0
+            ? std::clamp(frameIndex, 0, frameCount - 1) : 0;
+        sweepFrame = frameCount > 0
+            ? activeFrames[static_cast<size_t>(frameIndex)] : nullptr;
+        if (!sweepFrame) return;
         if (frameIndex != humanCharacterAppliedSweepFrame_) {
             CharacterAnatomyProfile& edit = humanCharacterController_.editProfile();
             if (!humanCharacterSweepBaseValid_) {
@@ -4399,6 +4528,7 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             edit.face.eyelidMarginDefinition =
                 base.face.eyelidMarginDefinition;
             edit.face.tearlineAppearance = base.face.tearlineAppearance;
+            edit.face.asymmetry = base.face.asymmetry;
             edit.leftFoot.toeCurl = base.leftFoot.toeCurl;
             edit.rightFoot.toeCurl = base.rightFoot.toeCurl;
             const uint32_t flags = sweepFrame->flags;
@@ -4411,7 +4541,8 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
                 kSweepLowerLash | kSweepBlinkLeft | kSweepBlinkRight |
                 kSweepSquint | kSweepGaze | kSweepFrontalis |
                 kSweepEyelidFold | kSweepEyelidMargin |
-                kSweepTearline)) != 0u;
+                kSweepTearline | kSweepExpression | kSweepFacialAction |
+                kSweepFaceAsymmetry)) != 0u;
             const bool feetChanged = (flags & kSweepToeCurl) != 0u;
             if (flags & kSweepMelanin) edit.skin.melanin = sweepFrame->melanin;
             if (flags & kSweepRoughness) edit.skin.roughness = sweepFrame->roughness;
@@ -4491,6 +4622,24 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
                 edit.face.eyelidMarginDefinition = sweepFrame->eyelidMargin;
             if (flags & kSweepTearline)
                 edit.face.tearlineAppearance = sweepFrame->tearline;
+            if (flags & kSweepFaceAsymmetry)
+                edit.face.asymmetry = sweepFrame->faceAsymmetry;
+            if (flags & kSweepExpression) {
+                FacialExpression expression = FacialExpression::Neutral;
+                if (facialExpressionFromKey(sweepFrame->expression.c_str(),
+                                            expression)) {
+                    edit.face.setExpression(expression, 1.0f);
+                }
+            }
+            if (flags & kSweepFacialAction) {
+                if (!(flags & kSweepExpression)) edit.face.resetExpressions();
+                for (size_t i = 0; i < kFacialActionCount; ++i) {
+                    const float w = sweepFrame->actionWeights[i];
+                    if (w > 0.0f)
+                        edit.face.blendFacialAction(
+                            static_cast<FacialAction>(i), w);
+                }
+            }
             if (skinChanged || faceChanged || feetChanged) {
                 uint64_t dirty = 0;
                 if (skinChanged) dirty |= kAllCharacterRegionsMask;
@@ -6728,7 +6877,35 @@ void MyApp::startPendingAnimationAutoTest() {
         const std::string sweepKey = envStr("VULKAN_HUMAN_ANATOMY_SWEEP", "");
         const bool sweepMode = !sweepKey.empty() &&
                                !humanAnatomySweepFrames().empty();
-        if (!sweepMode && !viewKey.empty() &&
+        std::vector<std::string> customViews;
+        const std::string viewList =
+            envStr("VULKAN_HUMAN_ANATOMY_VIEWS", "");
+        if (!viewList.empty()) {
+            size_t cursor = 0;
+            while (cursor <= viewList.size()) {
+                const size_t comma = viewList.find(',', cursor);
+                std::string key = viewList.substr(
+                    cursor, comma == std::string::npos
+                        ? std::string::npos : comma - cursor);
+                while (!key.empty() && std::isspace(
+                    static_cast<unsigned char>(key.front()))) key.erase(key.begin());
+                while (!key.empty() && std::isspace(
+                    static_cast<unsigned char>(key.back()))) key.pop_back();
+                if (!key.empty()) {
+                    if (!CharacterAnatomyValidation::findCamera(key.c_str())) {
+                        std::cout << "[AnimationStudioTest] unknown anatomy validation view: "
+                                  << key << std::endl;
+                        animationAutoTestEnabled_ = false;
+                        requestClose();
+                        return;
+                    }
+                    customViews.push_back(key);
+                }
+                if (comma == std::string::npos) break;
+                cursor = comma + 1;
+            }
+        }
+        if (!sweepMode && customViews.empty() && !viewKey.empty() &&
             !CharacterAnatomyValidation::findCamera(viewKey.c_str())) {
             std::cout << "[AnimationStudioTest] unknown anatomy validation view: "
                       << viewKey << std::endl;
@@ -6747,12 +6924,15 @@ void MyApp::startPendingAnimationAutoTest() {
                 HumanAnatomyValidationProject::kSceneFileName);
         std::vector<std::string> sweepViews;
         if (sweepMode) {
-            for (const ValidationSweepFrame& frame : humanAnatomySweepFrames())
-                sweepViews.emplace_back(frame.viewKey);
+            for (const ValidationSweepFrame* frame :
+                 activeValidationSweepFrames(sweepKey))
+                sweepViews.emplace_back(frame->viewKey);
         }
         animationStudio_->project() =
             HumanAnatomyValidationProject::buildProject(
-                scenePath, viewKey, rs, sweepMode ? &sweepViews : nullptr);
+                scenePath, viewKey, rs,
+                sweepMode ? &sweepViews
+                          : (customViews.empty() ? nullptr : &customViews));
         AnimationProject& project = animationStudio_->project();
         if (project.sequences.empty()) {
             std::cout << "[AnimationStudioTest] anatomy validation project build failed\n";

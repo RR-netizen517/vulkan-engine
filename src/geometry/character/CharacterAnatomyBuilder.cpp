@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/CharacterNailFrame.hpp"
+#include "src/core/character/FacialLandmarks.hpp"
 #include "src/core/character/FasciaCatalogue.hpp"
 #include "src/core/character/MuscleCatalogue.hpp"
 #include "src/core/character/TendonCatalogue.hpp"
@@ -2373,6 +2375,11 @@ private:
         const uint32_t regionIndex = static_cast<uint32_t>(p.region);
         switch (p.layer) {
             case AnatomicalLayer::SkinEpidermis:
+                if (p.style == CharacterMaterialStyle::LipVermilion) {
+                    return p.bone == CharacterBoneId::Mandible
+                        ? CharacterSurfaceGroupId::kLipLower
+                        : CharacterSurfaceGroupId::kLipUpper;
+                }
                 if (p.style == CharacterMaterialStyle::Mucosa) {
                     if (p.region == CharacterRegion::LeftEye ||
                         p.region == CharacterRegion::RightEye)
@@ -2901,7 +2908,12 @@ private:
         const FacialParameters& face = profile.face;
         const float asym = face.asymmetry;
         const float faceF = profile.morphology.faceFactor();
+        const float widthScale = std::clamp(face.faceWidth, 0.80f, 1.25f);
+        const float heightScale = std::clamp(face.faceHeight, 0.88f, 1.15f);
+        const FacialLandmarks lm = FacialLandmarks::derive(face, faceF);
         const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
+        const CharacterMaterialStyle lipStyle =
+            CharacterMaterialStyle::LipVermilion;
         const CharacterMaterialStyle cart = CharacterMaterialStyle::Cartilage;
         const CharacterBoneId skull = CharacterBoneId::Skull;
         const CharacterBoneId mandible = CharacterBoneId::Mandible;
@@ -2914,9 +2926,25 @@ private:
                                   AnatomicalLayer layer,
                                   CharacterRegion region,
                                   CharacterBoneId bone, float blend,
-                                  float power = 2.0f) {
-            add(sweptTubePrimitive(std::move(samples), style, layer, region,
-                                   bone, blend, power, 1.0f));
+                                  float power = 2.0f, float capScale = 1.0f,
+                                  uint32_t surfaceGroup = 0u) {
+            CharacterPrimitive p = sweptTubePrimitive(
+                std::move(samples), style, layer, region, bone, blend, power,
+                capScale);
+            if (surfaceGroup != 0u) p.surfaceGroup = surfaceGroup;
+            add(p);
+        };
+        const auto addGrouped = [&](CharacterPrimitive p,
+                                    uint32_t surfaceGroup) {
+            p.surfaceGroup = surfaceGroup;
+            add(p);
+        };
+        const auto addCut = [&](CharacterPrimitive p) {
+            p.subtractive = true;
+            p.layer = AnatomicalLayer::SkinEpidermis;
+            p.style = CharacterMaterialStyle::SkinEpidermis;
+            p.surfaceGroup = CharacterSurfaceGroupId::kSkinBody;
+            add(p);
         };
         const auto st = [&](const glm::vec3& pos, float w, float d,
                             const glm::vec3& normal) {
@@ -2927,39 +2955,151 @@ private:
             sample.normal = normal;
             return sample;
         };
+        const auto fineSt = [](const glm::vec3& pos, float w, float d,
+                               const glm::vec3& normal) {
+            CharacterSweepSample sample;
+            sample.position = pos;
+            sample.radii = glm::vec2(std::max(w, 0.000005f),
+                                     std::max(d, 0.000005f));
+            sample.normal = normal;
+            return sample;
+        };
+        const auto action = [&](FacialAction a) {
+            return clamp01(face.facialAction(a));
+        };
+        const auto mx = [](std::initializer_list<float> values) {
+            float v = 0.0f;
+            for (float x : values) v = std::max(v, x);
+            return clamp01(v);
+        };
+        // Legacy muscle-group mirrors are only used as geometry fallbacks
+        // when no structured action is active; otherwise mirrored legacy
+        // weights (e.g. shared frontalis) would leak unilateral actions to
+        // the contralateral side.
+        const bool actionDriven = face.hasActiveFacialActions();
+        const auto legacy = [&](float value) {
+            return actionDriven ? 0.0f : value;
+        };
+
+        // Effective expression coefficients combine the structured action
+        // controls with the backwards-compatible muscle-group fields.
+        const float browRaiseL = mx({action(FacialAction::BrowRaiseLeft),
+            action(FacialAction::InnerBrowRaiseLeft),
+            action(FacialAction::OuterBrowRaiseLeft), 0.55f * legacy(face.frontalis)});
+        const float browRaiseR = mx({action(FacialAction::BrowRaiseRight),
+            action(FacialAction::InnerBrowRaiseRight),
+            action(FacialAction::OuterBrowRaiseRight), 0.55f * legacy(face.frontalis)});
+        const float innerBrowRaiseL = mx({action(FacialAction::InnerBrowRaiseLeft),
+            0.45f * legacy(face.frontalis)});
+        const float innerBrowRaiseR = mx({action(FacialAction::InnerBrowRaiseRight),
+            0.45f * legacy(face.frontalis)});
+        const float outerBrowRaiseL = mx({action(FacialAction::OuterBrowRaiseLeft),
+            0.35f * legacy(face.frontalis)});
+        const float outerBrowRaiseR = mx({action(FacialAction::OuterBrowRaiseRight),
+            0.35f * legacy(face.frontalis)});
+        const float browLowerL = mx({action(FacialAction::BrowLowerLeft),
+            0.65f * action(FacialAction::BrowFurrow), 0.25f * legacy(face.orbicularisOculi),
+            0.20f * legacy(face.masseter)});
+        const float browLowerR = mx({action(FacialAction::BrowLowerRight),
+            0.65f * action(FacialAction::BrowFurrow), 0.25f * legacy(face.orbicularisOculi),
+            0.20f * legacy(face.masseter)});
+        const float browFurrow = mx({action(FacialAction::BrowFurrow),
+            0.35f * action(FacialAction::BrowLowerLeft),
+            0.35f * action(FacialAction::BrowLowerRight),
+            0.15f * legacy(face.orbicularisOculi)});
+        const float nostrilFlareL = mx({action(FacialAction::NostrilFlareLeft),
+            0.35f * legacy(face.nasalis)});
+        const float nostrilFlareR = mx({action(FacialAction::NostrilFlareRight),
+            0.35f * legacy(face.nasalis)});
+        const float nasalCompression = mx({action(FacialAction::NasalCompression),
+            0.22f * legacy(face.nasalis)});
+        const float noseWrinkle = mx({action(FacialAction::NoseWrinkle),
+            0.35f * legacy(face.nasalis), 0.25f * action(FacialAction::UpperLipRaise)});
+        const float jawOpenAmount = mx({face.effectiveMouthOpen(),
+            action(FacialAction::JawOpen)});
+        const float jawClench = mx({action(FacialAction::JawClose),
+            action(FacialAction::JawTension), legacy(face.masseter),
+            0.4f * action(FacialAction::Chew)});
+        const float jawTension = mx({action(FacialAction::JawTension),
+            0.8f * legacy(face.masseter), 0.5f * action(FacialAction::Chew)});
+        const float smileL = mx({action(FacialAction::SmileLeft),
+            action(FacialAction::LipCornerRaiseLeft), legacy(face.zygomaticusMajor),
+            0.60f * legacy(face.zygomaticusMinor), 0.50f * legacy(face.risorius)});
+        const float smileR = mx({action(FacialAction::SmileRight),
+            action(FacialAction::LipCornerRaiseRight), legacy(face.zygomaticusMajor),
+            0.60f * legacy(face.zygomaticusMinor), 0.50f * legacy(face.risorius)});
+        const float cornerDepressL = mx({action(FacialAction::LipCornerDepressLeft),
+            0.80f * action(FacialAction::Frown), 0.9f * legacy(face.depressorAnguliOris),
+            0.25f * legacy(face.platysma)});
+        const float cornerDepressR = mx({action(FacialAction::LipCornerDepressRight),
+            0.80f * action(FacialAction::Frown), 0.9f * legacy(face.depressorAnguliOris),
+            0.25f * legacy(face.platysma)});
+        const float cheekRaiseL = mx({action(FacialAction::CheekRaiseLeft),
+            0.65f * action(FacialAction::SmileLeft), 0.35f * smileL,
+            0.35f * action(FacialAction::SquintLeft)});
+        const float cheekRaiseR = mx({action(FacialAction::CheekRaiseRight),
+            0.65f * action(FacialAction::SmileRight), 0.35f * smileR,
+            0.35f * action(FacialAction::SquintRight)});
+        const float mouthWiden = mx({action(FacialAction::MouthWiden),
+            0.45f * legacy(face.risorius)});
+        const float lipProtrude = mx({action(FacialAction::LipProtrude),
+            0.40f * legacy(face.orbicularisOris)});
+        const float lipRound = mx({action(FacialAction::LipRound),
+            0.55f * legacy(face.orbicularisOris)});
+        const float lipCompress = mx({action(FacialAction::LipCompress),
+            0.70f * legacy(face.orbicularisOris), 0.20f * jawTension});
+        const float upperLipRaise = mx({action(FacialAction::UpperLipRaise),
+            0.25f * noseWrinkle, 0.20f * legacy(face.zygomaticusMinor)});
+        const float lowerLipDepress = mx({action(FacialAction::LowerLipDepress),
+            0.22f * legacy(face.depressorAnguliOris), 0.15f * cornerDepressL,
+            0.15f * cornerDepressR});
+        const float chinTension = mx({action(FacialAction::ChinTension),
+            0.25f * action(FacialAction::Frown), legacy(face.mentalis)});
+        const float mentalisTension = mx({action(FacialAction::MentalisContraction),
+            legacy(face.mentalis), 0.40f * chinTension});
+        const float platysmaTension = mx({action(FacialAction::PlatysmaActivation),
+            legacy(face.platysma)});
 
         // ── Integrated cranium and facial mask ─────────────────────────
         // Calibrated 1.75 m head landmarks: vertex ~1.75, eyes ~1.634,
         // nose tip ~1.596, mouth ~1.568, chin ~1.528.
         add(ellipsoidPrimitive(
-            {0.0f, 1.672f, -0.008f}, {0.074f, 0.079f, 0.084f}, epi,
+            {0.0f, lm.vertex.y - 0.079f * heightScale, -0.008f},
+            {0.074f * widthScale, 0.079f * heightScale, 0.084f * faceF}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Head, skull, id,
             0.020f));
         add(ellipsoidPrimitive(
-            {0.0f, 1.684f, 0.022f}, {0.059f * faceF, 0.036f, 0.052f * faceF},
-            epi, AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-            id, 0.022f));
+            {0.0f, 1.684f, 0.022f},
+            {0.059f * widthScale * faceF, 0.036f * heightScale,
+             0.052f * faceF}, epi, AnatomicalLayer::SkinEpidermis,
+            CharacterRegion::Face, skull, id, 0.022f));
         add(ellipsoidPrimitive(
             {0.0f, 1.618f, 0.028f},
-            {0.056f + face.jawWidth * 0.005f, 0.054f, 0.047f}, epi,
+            {0.056f * widthScale + face.jawWidth * 0.005f,
+             0.054f * heightScale, 0.047f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull, id,
             0.022f));
         // Upper alveolar/muzzle volume carries the mouth surface forward
         // smoothly from the cheeks to the lips.
         add(ellipsoidPrimitive(
-            {0.0f, 1.578f, 0.037f}, {0.036f, 0.030f, 0.036f}, epi,
+            {0.0f, 1.578f, 0.037f},
+            {0.036f * widthScale, 0.030f * heightScale, 0.036f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Mouth, skull, id,
             0.020f));
-        const float jawHalf = 0.047f + face.jawWidth * 0.013f;
+        const float jawHalf = (0.047f + face.jawWidth * 0.013f) * widthScale;
         add(ellipsoidPrimitive(
             {0.0f, 1.560f, 0.022f},
             {jawHalf * 0.92f, 0.043f, 0.045f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
             id, 0.020f));
         add(ellipsoidPrimitive(
-            {0.0f, 1.531f + (face.chinHeight - 0.5f) * 0.006f,
-             0.044f + face.chinProjection * 0.008f},
-            {0.025f + face.jawWidth * 0.004f, 0.017f,
+            {0.0f, 1.531f - (face.chinHeight - 0.5f) * 0.007f +
+                 0.0010f * mentalisTension,
+             0.044f + face.chinProjection * 0.008f +
+                 0.0010f * mentalisTension},
+            {0.025f * widthScale + face.jawWidth * 0.004f +
+                 (face.chinWidth - 0.5f) * 0.006f,
+             0.017f * heightScale + 0.0008f * mentalisTension,
              0.018f + face.chinProjection * 0.003f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
             id, 0.021f));
@@ -2978,48 +3118,68 @@ private:
             id, 0.022f));
 
         for (int s = -1; s <= 1; s += 2) {
+            const bool left = s > 0;
             const float sideAsym = 1.0f + s * asym * 0.10f;
+            const float cheekRaise = left ? cheekRaiseL : cheekRaiseR;
+            const float smile = left ? smileL : smileR;
+            const float masseterTone = std::clamp(jawClench + jawTension, 0.0f, 1.0f);
             const float cheekFull =
                 (0.019f + face.cheekFullness * 0.007f +
-                 face.buccalFat * 0.006f + profile.fat.facialBuccal * 0.008f) *
-                faceF;
+                 face.buccalFat * 0.006f + profile.fat.facialBuccal * 0.008f +
+                 0.0014f * cheekRaise) * faceF;
             const float malar =
                 (0.015f + face.cheekboneProminence * 0.008f +
-                 face.malarFat * 0.005f) * faceF;
+                 face.malarFat * 0.005f + 0.0012f * cheekRaise) * faceF;
+            const glm::vec3 che = left ? lm.cheekCenterLeft
+                                       : lm.cheekCenterRight;
+            const glm::vec3 zygo = left ? lm.zygomaticProminenceLeft
+                                        : lm.zygomaticProminenceRight;
+            const glm::vec3 temple = left ? lm.templeLeft : lm.templeRight;
             // Temple plane and parotid/masseter fullness.
             add(ellipsoidPrimitive(
-                {s * 0.052f * sideAsym, 1.646f, 0.016f},
-                {0.016f * faceF, 0.030f, 0.035f * faceF}, epi,
+                {s * 0.052f * sideAsym * widthScale,
+                 temple.y - 0.020f * heightScale, 0.016f},
+                {0.016f * faceF, 0.030f * heightScale, 0.035f * faceF}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
                 id, 0.018f));
-            // Zygomatic/malar prominence blending broadly into the cheek.
+            // Zygomatic/malar prominence blending broadly into the cheek;
+            // cheek raise and smile translate/lift the malar pad.
             add(ellipsoidPrimitive(
-                {s * (0.040f + face.cheekboneProminence * 0.003f) * sideAsym,
-                 1.611f, 0.044f},
-                {malar * 1.10f, 0.026f, 0.027f}, epi,
+                {s * (0.040f + face.cheekboneProminence * 0.003f) * sideAsym *
+                     widthScale + s * 0.0008f * smile,
+                 zygo.y + 0.0014f * cheekRaise,
+                 0.044f + 0.0018f * cheekRaise},
+                {malar * 1.10f, 0.026f * heightScale, 0.027f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
                 id, 0.022f));
             add(ellipsoidPrimitive(
-                {s * 0.034f * sideAsym, 1.594f, 0.046f},
-                {cheekFull * sideAsym * 0.85f, 0.028f, 0.026f}, epi,
+                {s * 0.034f * sideAsym * widthScale + s * 0.0010f * smile,
+                 che.y - 0.002f * heightScale + 0.0015f * cheekRaise,
+                 0.046f + 0.0020f * cheekRaise},
+                {cheekFull * sideAsym * 0.85f,
+                 0.028f * heightScale, 0.026f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
                 id, 0.022f));
-            // Mandibular angle / jawline.
+            // Mandibular angle / jawline; jaw clench adds masseter volume.
             add(ellipsoidPrimitive(
-                {s * jawHalf * 0.86f * sideAsym, 1.578f, 0.020f},
-                {0.014f, 0.024f, 0.026f}, epi,
+                {s * jawHalf * 0.86f * sideAsym,
+                 1.578f - 0.0010f * platysmaTension,
+                 0.020f + 0.0006f * jawTension},
+                {0.014f + 0.0012f * masseterTone,
+                 0.024f + 0.0010f * masseterTone,
+                 0.026f + 0.0010f * jawTension}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face,
                 mandible, id, 0.018f));
             // Supraorbital brow shelf frames the recessed eye socket.
             add(ellipsoidPrimitive(
-                {s * 0.031f * sideAsym, 1.656f, 0.052f},
-                {0.025f, 0.009f, 0.018f}, epi,
+                {s * 0.031f * sideAsym * widthScale, 1.656f, 0.052f},
+                {0.025f * widthScale, 0.009f, 0.018f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
                 id, 0.016f));
             // Zygomatic arch bridge toward the temple.
             add(capsulePrimitive(
-                {s * 0.041f, 1.621f, 0.048f},
-                {s * 0.060f, 1.632f, 0.018f},
+                {s * 0.041f * widthScale, 1.621f, 0.048f},
+                {s * 0.060f * widthScale, 1.632f, 0.018f},
                 0.008f, 0.0065f, epi, AnatomicalLayer::SkinEpidermis,
                 CharacterRegion::Face, skull, 0.014f));
         }
@@ -3034,11 +3194,12 @@ private:
             const bool left = s > 0;
             const CharacterRegion eyeRegion =
                 left ? CharacterRegion::LeftEye : CharacterRegion::RightEye;
-            const float eyeX = s * 0.0315f * face.eyeSpacing *
-                               (1.0f + s * asym * 0.03f);
-            const float eyeY = 1.634f;
-            const float eyeZ = 0.070f - face.eyeSocketDepth * 0.003f;
-            const float R = 0.0121f * face.eyeSize;
+            const glm::vec3 orbital = left ? lm.orbitalCenterLeft
+                                           : lm.orbitalCenterRight;
+            const float eyeX = orbital.x;
+            const float eyeY = orbital.y;
+            const float eyeZ = orbital.z;
+            const float R = lm.eyeRadius;
             const glm::vec3 eyeCenter(eyeX, eyeY, eyeZ);
             const glm::vec3 gaze = glm::normalize(face.gazeDirection());
             const glm::quat gazeRot = glm::normalize(glm::rotation(
@@ -3134,7 +3295,7 @@ private:
                 return eyeZ + R * (0.67f - 0.075f * dx * dx -
                                    0.11f * dy * dy) + lift;
             };
-            const auto fineSt = [](const glm::vec3& pos, float w, float d,
+            const auto lidFineSt = [](const glm::vec3& pos, float w, float d,
                                    const glm::vec3& normal) {
                 CharacterSweepSample sample;
                 sample.position = pos;
@@ -3195,11 +3356,11 @@ private:
                                      marginScale * taper * rollBelly;
                 const float upperThick = upperR * (0.68f + 0.10f * marginDef);
                 const float lowerThick = lowerR * (0.60f + 0.10f * marginDef);
-                upperRoll.push_back(fineSt(
+                upperRoll.push_back(lidFineSt(
                     {x, upperMargin + upperR * 0.46f,
                      upperZ + upperThick * 0.62f},
                     upperR, upperThick, glm::vec3(0.0f, 0.0f, 1.0f)));
-                lowerRoll.push_back(fineSt(
+                lowerRoll.push_back(lidFineSt(
                     {x, lowerMargin - lowerR * 0.42f,
                      lowerZ + lowerThick * 0.54f},
                     lowerR * 0.86f, lowerThick,
@@ -3207,17 +3368,17 @@ private:
                 if (i >= 2 && i + 2 < lidSamples) {
                     const float wetTaper = std::clamp(
                         std::pow(almond, 0.25f), 0.25f, 1.0f) * tearScale;
-                    upperWater.push_back(fineSt(
+                    upperWater.push_back(lidFineSt(
                         {x, upperMargin - R * 0.018f,
                          upperZ + R * 0.020f},
                         R * 0.022f * wetTaper, R * 0.016f * wetTaper,
                         glm::vec3(0.0f, 0.0f, 1.0f)));
-                    lowerWater.push_back(fineSt(
+                    lowerWater.push_back(lidFineSt(
                         {x, lowerMargin + R * 0.015f,
                          lowerZ + R * 0.017f},
                         R * 0.018f * wetTaper, R * 0.013f * wetTaper,
                         glm::vec3(0.0f, 0.0f, 1.0f)));
-                    lowerMeniscus.push_back(fineSt(
+                    lowerMeniscus.push_back(lidFineSt(
                         {x, lowerMargin + R * 0.006f,
                          lowerZ + R * 0.024f},
                         R * 0.012f * wetTaper, R * 0.009f * wetTaper,
@@ -3282,7 +3443,7 @@ private:
                     const glm::vec3 base(x, ym, z);
                     const glm::vec3 pos = base + glm::vec3(
                         outward.x, outward.y, 0.0f) * (vertR * 0.92f);
-                    curtain.push_back(fineSt(pos, vertR, thickR,
+                    curtain.push_back(lidFineSt(pos, vertR, thickR,
                                              glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
                 addSweep(std::move(curtain), epi,
@@ -3330,28 +3491,28 @@ private:
                         R * (0.038f + 0.022f * foldProm) * curveProfile;
                     const float foldWidth =
                         (0.76f + 0.48f * marginDef) * taper;
-                    crease.push_back(fineSt(
+                    crease.push_back(lidFineSt(
                         {x, creaseY,
                          lidSkinZ(x, creaseY, -creaseDepth)},
                         R * 0.030f * foldWidth, R * (0.024f + 0.010f * foldProm),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
-                    fold.push_back(fineSt(
+                    fold.push_back(lidFineSt(
                         {x, foldY, lidSkinZ(x, foldY, foldLift)},
                         R * 0.052f * foldWidth,
                         R * (0.034f + 0.016f * foldProm),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
-                    orbitalHood.push_back(fineSt(
+                    orbitalHood.push_back(lidFineSt(
                         {x, orbitalY,
                          lidSkinZ(x, orbitalY, R * (0.020f + 0.018f * foldProm))},
                         R * 0.078f * (0.72f + 0.45f * marginDef),
                         R * 0.040f, glm::vec3(0.0f, 0.0f, 1.0f)));
-                    lowerTransition.push_back(fineSt(
+                    lowerTransition.push_back(lidFineSt(
                         {x, lowerY,
                          lidSkinZ(x, lowerY, R * 0.012f)},
                         R * 0.028f * foldWidth * 0.85f,
                         R * (0.018f + 0.008f * foldProm),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
-                    tearTrough.push_back(fineSt(
+                    tearTrough.push_back(lidFineSt(
                         {x, troughY,
                          lidSkinZ(x, troughY, -R * 0.006f)},
                         R * 0.036f * taper,
@@ -3407,7 +3568,7 @@ private:
                     const float rad = R * (0.013f +
                                            0.010f * std::sin(kPi * t)) *
                                       (0.72f + 0.56f * marginDef);
-                    canthus.push_back(fineSt({x, y, z}, rad,
+                    canthus.push_back(lidFineSt({x, y, z}, rad,
                                              rad * (0.68f + 0.12f * marginDef),
                                              glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
@@ -3434,7 +3595,7 @@ private:
                         carCenter.z + R * 0.022f * arch);
                     const float rad = R * 0.038f * carScale *
                                       (1.0f - 0.45f * std::abs(t));
-                    caruncle.push_back(fineSt(p, rad, rad * 0.76f,
+                    caruncle.push_back(lidFineSt(p, rad, rad * 0.76f,
                                               glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
                 addSweep(std::move(caruncle), CharacterMaterialStyle::Mucosa,
@@ -3498,7 +3659,7 @@ private:
                     samples.reserve(5);
                     for (int k = 0; k < 5; ++k) {
                         const float rr = std::max(rootR * rads[k], 0.000005f);
-                        samples.push_back(fineSt(
+                        samples.push_back(lidFineSt(
                             lashPoint(ts[k], curls[k]), rr, rr * 0.86f,
                             lift));
                     }
@@ -3581,76 +3742,197 @@ private:
             }
             (void)st;
 
-            // Eyebrows: thin tapered arcs following the brow ridge.
-            const float browLift = face.frontalis * 0.010f -
-                                   face.orbicularisOculi * 0.003f +
-                                   (face.browHeight - 0.5f) * 0.014f;
-            const float browArch = face.browArch * 0.0045f;
-            const float browBaseZ = 0.073f;
+            // Eyebrows: supraorbital skin ridge, tapered brow body and
+            // anatomical directional hair fibers rooted on the ridge. The
+            // ridge follows the landmark brow curve, expression actions lift
+            // or lower the brows per side, and the hair rows sweep from
+            // upright medial fibers to laterally/downward-swept tail hairs.
+            const float sideRaise = left ? browRaiseL : browRaiseR;
+            const float sideInner = left ? innerBrowRaiseL : innerBrowRaiseR;
+            const float sideOuter = left ? outerBrowRaiseL : outerBrowRaiseR;
+            const float sideLower = left ? browLowerL : browLowerR;
+            const float browLift = 0.0060f * sideRaise +
+                                   0.0024f * sideInner +
+                                   0.0018f * sideOuter -
+                                   0.0038f * sideLower -
+                                   0.0020f * browFurrow;
+            const float browArch = lm.browArchHeight;
+            const float browBaseY = (left ? lm.browRidgeLeft.y
+                                          : lm.browRidgeRight.y) + browLift;
+            const float browScaleX = (left ? std::abs(lm.browRidgeLeft.x)
+                                           : std::abs(lm.browRidgeRight.x)) /
+                                     0.030f;
+            const float browZ = lm.browZ;
+            const float furrowClose = 1.0f - 0.08f * browFurrow;
             const std::vector<glm::vec3> browControls = {
-                {s * 0.010f, eyeY + R * 1.28f + browLift, browBaseZ + 0.010f},
-                {s * 0.023f, eyeY + R * 1.42f + browLift + browArch * 0.45f,
-                 browBaseZ + 0.009f},
-                {s * 0.038f, eyeY + R * 1.46f + browLift + browArch * 0.45f,
-                 browBaseZ + 0.006f},
-                {s * 0.052f, eyeY + R * 1.32f + browLift - browArch * 0.15f,
-                 browBaseZ - 0.004f}};
-            const int browN = 9;
-            std::vector<CharacterSweepSample> brow;
-            const float browHalfH = 0.0013f + face.browThickness * 0.0011f;
-            for (int i = 0; i < browN; ++i) {
-                const float u = static_cast<float>(i) /
-                                static_cast<float>(browN - 1);
+                {s * 0.0100f * browScaleX * furrowClose,
+                 browBaseY - R * 0.04f + browArch * 0.10f +
+                     0.0010f * sideInner,
+                 browZ + 0.0170f},
+                {s * 0.0230f * browScaleX * furrowClose,
+                 browBaseY + browArch * 0.55f + 0.0014f * sideOuter,
+                 browZ + 0.0157f},
+                {s * 0.0380f * browScaleX * furrowClose,
+                 browBaseY + browArch * 0.62f,
+                 browZ + 0.0123f},
+                {s * 0.0520f * browScaleX * furrowClose,
+                 browBaseY + browArch * 0.18f - 0.0010f * sideLower -
+                     R * 0.02f,
+                 browZ + 0.0025f}};
+            const auto browPoint = [&](float u) {
+                const float t = std::clamp(u, 0.0f, 1.0f) * 3.0f;
                 const size_t seg = std::min<size_t>(
-                    static_cast<size_t>(u * 3.0f), 2u);
-                const float lt = u * 3.0f - static_cast<float>(seg);
-                const glm::vec3 a = browControls[seg];
-                const glm::vec3 b = browControls[seg + 1];
-                const glm::vec3 p = glm::mix(a, b, lt);
-                const float taper = std::sin(kPi * (0.08f + 0.84f * u));
-                brow.push_back(st(
-                    {p.x, p.y, p.z},
-                    browHalfH * (0.35f + 0.65f * taper),
-                    0.0016f * (0.45f + 0.55f * taper),
-                    glm::vec3(0.0f, 0.0f, 1.0f)));
+                    static_cast<size_t>(t), 2u);
+                const float lt = t - static_cast<float>(seg);
+                return glm::mix(browControls[seg], browControls[seg + 1],
+                                lt);
+            };
+            // Compact tapered brow body arc under individual hairs.
+            {
+                const int browN = 15;
+                std::vector<CharacterSweepSample> brow;
+                const float browHalfH =
+                    0.00070f + face.browThickness * 0.00065f;
+                for (int i = 0; i < browN; ++i) {
+                    const float u = static_cast<float>(i) /
+                                    static_cast<float>(browN - 1);
+                    const glm::vec3 p = browPoint(u);
+                    const float edge = std::min(1.0f,
+                        std::min(u, 1.0f - u) * 8.0f);
+                    const float taper = 0.25f + 0.75f * edge;
+                    brow.push_back(st(
+                        {p.x, p.y, p.z - 0.0005f},
+                        std::max(0.00045f, browHalfH * taper),
+                        std::max(0.00045f, 0.00090f * taper),
+                        glm::vec3(0.0f, 0.0f, 1.0f)));
+                }
+                addSweep(std::move(brow), CharacterMaterialStyle::Hair,
+                         AnatomicalLayer::HairClothing, eyeRegion, skull,
+                         0.0012f, 2.0f);
             }
-            addSweep(std::move(brow), CharacterMaterialStyle::Hair,
-                     AnatomicalLayer::HairClothing, eyeRegion, skull,
-                     0.0022f, 2.0f);
+            // Directional hair fibers: three staggered rows with deterministic
+            // jitter; medial fibers sweep modestly upward/outward and lateral
+            // hairs flow along the arch toward the tail.
+            {
+                const int rows = 3;
+                const float thicknessScale =
+                    0.75f + 0.50f * face.browThickness;
+                for (int row = 0; row < rows; ++row) {
+                    const int count = 12 - row * 2;
+                    for (int j = 0; j < count; ++j) {
+                        const uint32_t h =
+                            (left ? 0x4f1bbcdcu : 0x9c2f6a71u) ^
+                            (0x9e3779b9u * static_cast<uint32_t>(
+                                (row + 1) * 131 + j + 1));
+                        const float jitter =
+                            (hashUnit(h) - 0.5f) * 0.022f;
+                        const float u = std::clamp(
+                            (static_cast<float>(j) + 0.5f) /
+                                static_cast<float>(count) + jitter,
+                            0.02f, 0.98f);
+                        const glm::vec3 p = browPoint(u);
+                        const float rowFrac = rows > 1
+                            ? static_cast<float>(row) /
+                              static_cast<float>(rows - 1) : 0.0f;
+                        const float taper = std::sin(kPi *
+                            (0.07f + 0.86f * u));
+                        const glm::vec3 root(
+                            p.x,
+                            p.y + (rowFrac - 0.45f) * 0.0015f *
+                                (0.55f + 0.55f * taper),
+                            p.z + 0.0001f - rowFrac * 0.0003f +
+                                (hashUnit(h ^ 0x51ed270bu) - 0.5f) * 0.0004f);
+                        const float sweep = glm::smoothstep(0.08f, 0.72f, u);
+                        const glm::vec3 dirLabel(
+                            s * (0.58f + 0.52f * sweep),
+                            0.36f - 0.80f * sweep +
+                                (rowFrac - 0.5f) * 0.20f,
+                            0.06f);
+                        const glm::vec3 dir = glm::normalize(dirLabel);
+                        const float length = std::max(
+                            0.0007f,
+                            (0.0012f + 0.0009f * hashUnit(h ^ 0x7f4a7c15u)) *
+                                taper * (0.78f + 0.22f *
+                                    hashUnit(h ^ 0x27d4eb2fu)));
+                        const float rootR = std::max(
+                            0.000028f,
+                            (0.000040f + 0.000025f *
+                                hashUnit(h ^ 0x165667b1u)) *
+                                thicknessScale);
+                        const glm::vec3 curl = glm::normalize(glm::vec3(
+                            -s * 0.05f * sweep,
+                            (sweep > 0.5f ? -1.0f : 0.30f) * 0.18f,
+                            0.04f));
+                        std::vector<CharacterSweepSample> fiber;
+                        fiber.reserve(3);
+                        const float ts[3] = {0.0f, 0.55f, 1.0f};
+                        const float curls[3] = {0.0f, 0.22f, 0.55f};
+                        const float rads[3] = {1.0f, 0.62f, 0.10f};
+                        for (int k = 0; k < 3; ++k) {
+                            const glm::vec3 q = root + dir * (length * ts[k]) +
+                                curl * (length * 0.16f * curls[k]);
+                            const float rr = std::max(
+                                rootR * rads[k], 0.000006f);
+                            fiber.push_back(fineSt(q, rr, rr * 0.84f,
+                                                   glm::vec3(0.0f, 0.0f, 1.0f)));
+                        }
+                        CharacterPrimitive hair = sweptTubePrimitive(
+                            std::move(fiber), CharacterMaterialStyle::Hair,
+                            AnatomicalLayer::HairClothing, eyeRegion, skull,
+                            0.0f, 2.0f, 0.30f);
+                        add(hair);
+                    }
+                }
+            }
         }
 
-        // ── Nose: bridge -> tip -> alae/columella ──────────────────────
+        // ── Nose: continuous dorsum, domal tip, alar wings, columella,
+        // genuine CSG recessed nostrils and mucosal vestibules ──────────
         {
             const CharacterRegion noseRegion = CharacterRegion::Nose;
-            const float bridgeW = 0.0047f + face.noseBridgeWidth * 0.0038f;
-            const float tipW = 0.0058f + face.noseTipWidth * 0.0038f;
-            const float tipProj = face.noseTipProjection * 0.0150f;
-            const float tipY = 1.604f -
-                (face.noseTipRotationDeg / 35.0f) * 0.005f;
-            const float tipZ = 0.080f + tipProj;
+            const float comp = nasalCompression;
+            const float wrinkle = noseWrinkle;
+            const float bridgeW =
+                (0.0047f + face.noseBridgeWidth * 0.0038f) *
+                widthScale * (1.0f - 0.12f * comp);
+            const float tipW = lm.noseTipHalfWidth * (1.0f - 0.08f * comp);
+            const float cartT = 0.55f + face.cartilageThickness * 0.45f;
+            const float tipShape = std::clamp(face.noseTipShape, 0.0f, 1.0f);
+            const float domal = 0.90f + 0.22f * tipShape;
+            const glm::vec3 tip = lm.nasalTip -
+                glm::vec3(0.0f, 0.0f, 0.0006f * wrinkle);
+            const float bridgeShift =
+                (face.noseBridgeHeight - 0.5f) * 0.008f;
             const std::vector<glm::vec3> dorsum = {
-                {0.0f, 1.648f, 0.064f},
-                {0.0f, 1.632f, 0.072f},
-                {0.0f, 1.617f, 0.079f + tipProj * 0.28f},
-                {0.0f, tipY + 0.008f, tipZ - 0.006f},
-                {0.0f, tipY, tipZ}};
-            const std::vector<glm::vec3> pts = resamplePath(dorsum, 6);
+                {0.0f, lm.nasion.y + 0.002f * heightScale,
+                 lm.nasion.z + 0.0050f},
+                {0.0f, glm::mix(lm.nasion.y, tip.y, 0.33f),
+                 glm::mix(lm.nasion.z + 0.0050f, tip.z, 0.38f) + bridgeShift},
+                {0.0f, glm::mix(lm.nasion.y, tip.y, 0.70f),
+                 glm::mix(lm.nasion.z + 0.0050f, tip.z, 0.68f) +
+                     bridgeShift * 0.75f - 0.0008f * wrinkle},
+                {0.0f, tip.y + 0.0080f * heightScale, tip.z - 0.0060f},
+                tip};
+            const std::vector<glm::vec3> pts = resamplePath(dorsum, 8);
             std::vector<CharacterSweepSample> skinSamples;
             std::vector<CharacterSweepSample> cartSamples;
-            const float cartT = 0.55f + face.cartilageThickness * 0.45f;
             for (size_t i = 0; i < pts.size(); ++i) {
                 const float t = static_cast<float>(i) /
                                 static_cast<float>(pts.size() - 1);
-                const float width = glm::mix(bridgeW, tipW * 0.62f, t);
+                const float smooth = t * t * (3.0f - 2.0f * t);
+                const float width = glm::mix(bridgeW, tipW * 0.66f, smooth) *
+                                    (0.88f + 0.12f * std::sin(kPi * t)) *
+                                    domal;
+                const float thick = glm::mix(0.0030f, 0.0042f, smooth) *
+                                    (0.94f + 0.06f * (1.0f - wrinkle));
                 CharacterSweepSample skin = st(
-                    pts[i], width, glm::mix(0.0030f, 0.0042f, t),
-                    glm::vec3(0.0f, 0.0f, 1.0f));
+                    pts[i], width, thick, glm::vec3(0.0f, 0.0f, 1.0f));
                 skinSamples.push_back(skin);
                 CharacterSweepSample cs = skin;
-                cs.position = pts[i] + glm::vec3(0.0f, 0.0f, -0.0028f);
+                cs.position = pts[i] - glm::vec3(0.0f, 0.0f, 0.0028f);
                 cs.radii = glm::vec2(
-                    std::max(width * 0.66f * cartT, 0.0016f),
-                    std::max(skin.radii.y * 0.56f * cartT, 0.0011f));
+                    std::max(width * 0.62f * cartT, 0.0016f),
+                    std::max(thick * 0.56f * cartT, 0.0011f));
                 cartSamples.push_back(cs);
             }
             addSweep(std::move(skinSamples), epi,
@@ -3660,251 +3942,623 @@ private:
                 std::move(cartSamples), cart,
                 AnatomicalLayer::FacialFatCartilage, noseRegion, skull,
                 0.0020f));
-            // Rounded tip lobule and soft supratip break.
+
+            // Rounded domal tip lobule, paired domes and supratip break.
             add(ellipsoidPrimitive(
-                {0.0f, tipY, tipZ - 0.003f},
-                {tipW * 0.74f, tipW * 0.60f, 0.0044f + tipProj * 0.06f}, epi,
-                AnatomicalLayer::SkinEpidermis, noseRegion, skull, id, 0.010f));
+                {0.0f, tip.y, tip.z - 0.0030f},
+                {tipW * 0.74f, tipW * 0.60f * (0.82f + 0.24f * tipShape),
+                 0.0044f}, epi, AnatomicalLayer::SkinEpidermis, noseRegion,
+                skull, id, 0.010f));
             for (int s = -1; s <= 1; s += 2) {
                 add(ellipsoidPrimitive(
-                    {s * tipW * 0.42f, tipY + 0.001f, tipZ - 0.0065f},
-                    {tipW * 0.40f, tipW * 0.34f, 0.0040f}, epi,
-                    AnatomicalLayer::SkinEpidermis, noseRegion, skull, id,
-                    0.008f));
+                    {s * tipW * 0.42f, tip.y + 0.0010f,
+                     tip.z - 0.0065f},
+                    {tipW * 0.40f, tipW * 0.34f * (0.88f + 0.18f * tipShape),
+                     0.0040f}, epi, AnatomicalLayer::SkinEpidermis,
+                    noseRegion, skull, id, 0.008f));
             }
             addRuntimeFatPrimitive(ellipsoidPrimitive(
-                {0.0f, tipY, tipZ - 0.007f},
-                {tipW * 0.62f * cartT, tipW * 0.60f * cartT, 0.0048f * cartT},
-                cart, AnatomicalLayer::FacialFatCartilage, noseRegion, skull,
-                id, 0.0020f));
+                {0.0f, tip.y, tip.z - 0.0070f},
+                {tipW * 0.62f * cartT, tipW * 0.60f * cartT,
+                 0.0048f * cartT}, cart,
+                AnatomicalLayer::FacialFatCartilage, noseRegion, skull, id,
+                0.0020f));
+
+            // Alar wings, alar grooves, nostril rims, CSG nostril openings
+            // and recessed dark mucosal vestibules.
             for (int s = -1; s <= 1; s += 2) {
-                const float wingX = s * (0.0070f +
-                    face.nostrilWidth * 0.0036f + face.nostrilFlare * 0.0022f);
-                const glm::vec3 wingCenter(
-                    wingX, tipY - 0.004f, tipZ - 0.009f);
+                const bool left = s > 0;
+                const float flare = left ? nostrilFlareL : nostrilFlareR;
+                const glm::vec3 alar = left ? lm.alarBaseLeft
+                                            : lm.alarBaseRight;
+                const float wingX = s * std::abs(alar.x) *
+                    (0.95f - 0.06f * comp + 0.12f * flare);
+                const float wingY = alar.y +
+                    (0.0045f + 0.0015f * flare + 0.0008f * wrinkle) *
+                        heightScale;
+                const float wingZ = alar.z + (0.0008f + 0.0014f * flare +
+                                              0.0008f * wrinkle);
+                const glm::vec3 wingCenter(wingX, wingY, wingZ);
                 add(ellipsoidPrimitive(
                     wingCenter,
-                    {0.0043f + face.nostrilWidth * 0.0018f,
-                     0.0042f + face.nostrilFlare * 0.0014f,
-                     0.0048f + face.nostrilFlare * 0.0014f}, epi,
+                    {0.0043f * widthScale + 0.0016f * flare,
+                     0.0044f * heightScale + 0.0014f * flare,
+                     0.0049f + 0.0014f * flare}, epi,
                     AnatomicalLayer::SkinEpidermis, noseRegion, skull, id,
                     0.011f));
                 addRuntimeFatPrimitive(ellipsoidPrimitive(
                     wingCenter - glm::vec3(0.0f, 0.0f, 0.0018f),
-                    {0.0040f, 0.0040f, 0.0050f}, cart,
-                    AnatomicalLayer::FacialFatCartilage, noseRegion, skull, id,
-                    0.0018f));
+                    {0.0040f * cartT, 0.0040f * cartT, 0.0050f * cartT},
+                    cart, AnatomicalLayer::FacialFatCartilage, noseRegion,
+                    skull, id, 0.0018f));
+                // Alar crease sweep from the wing apex up toward the tip.
+                {
+                    const std::vector<glm::vec3> wingPts = resamplePath(
+                        {wingCenter + glm::vec3(s * 0.0022f, 0.0018f, 0.0012f),
+                         wingCenter + glm::vec3(-s * 0.0012f, 0.0032f, 0.0030f),
+                         {s * tipW * 0.62f, tip.y - 0.0005f,
+                          tip.z - 0.0030f}}, 5);
+                    std::vector<CharacterSweepSample> wingSweep;
+                    for (size_t i = 0; i < wingPts.size(); ++i) {
+                        const float t = static_cast<float>(i) /
+                                        static_cast<float>(wingPts.size() - 1);
+                        const float taper = 0.55f + 0.45f *
+                            std::sin(kPi * (0.15f + 0.75f * t));
+                        wingSweep.push_back(st(
+                            wingPts[i], 0.0022f * taper, 0.0024f * taper,
+                            glm::vec3(s * 0.30f, 0.0f, 0.95f)));
+                    }
+                    addSweep(std::move(wingSweep), epi,
+                             AnatomicalLayer::SkinEpidermis, noseRegion,
+                             skull, 0.008f, 2.1f, 0.62f);
+                }
+                // Genuine nostril opening carved into the nasal base and
+                // lower alar/tip skin (CSG smooth subtraction).
+                const glm::vec3 opening(
+                    s * std::abs(alar.x) * 0.60f + s * 0.0008f * flare,
+                    lm.subnasale.y + 0.0012f * heightScale,
+                    lm.subnasale.z + 0.0052f);
+                const glm::quat nostrilRot = glm::normalize(
+                    rotX(-0.28f) * rotZ(static_cast<float>(-s) * 0.10f));
+                addCut(ellipsoidPrimitive(
+                    opening,
+                    {0.0034f * widthScale + 0.0008f * flare,
+                     0.0032f * heightScale + 0.0006f * flare,
+                     0.0076f * heightScale + 0.0008f * flare},
+                    epi, AnatomicalLayer::SkinEpidermis, noseRegion, skull,
+                    nostrilRot, 0.0010f));
+                // Recessed dark mucosal vestibule lining inside the carved
+                // opening (separate surface group, never cut). It fills the
+                // back of the hole so the nostril reads as a deep cavity.
+                addGrouped(ellipsoidPrimitive(
+                    opening + glm::vec3(-s * 0.0002f, 0.0010f * heightScale,
+                                        -0.0018f),
+                    {0.0019f * widthScale, 0.0020f * heightScale,
+                     0.0050f * heightScale},
+                    CharacterMaterialStyle::Mucosa,
+                    AnatomicalLayer::SkinEpidermis, noseRegion, skull,
+                    nostrilRot, 0.0005f),
+                    CharacterSurfaceGroupId::kNasalVestibule);
+                // Alar rim / nostril sill framing the opening.
+                {
+                    const std::vector<glm::vec3> rimPts = resamplePath(
+                        {wingCenter + glm::vec3(s * 0.0018f,
+                                                -0.0028f * heightScale,
+                                                -0.0020f),
+                         {s * std::abs(alar.x) * 0.78f,
+                          lm.subnasale.y + 0.0010f * heightScale,
+                          lm.subnasale.z + 0.0050f},
+                         {s * std::abs(alar.x) * 0.30f,
+                          lm.subnasale.y + 0.0008f * heightScale,
+                          lm.subnasale.z + 0.0046f}}, 5);
+                    std::vector<CharacterSweepSample> rim;
+                    for (const glm::vec3& q : rimPts)
+                        rim.push_back(st(q, 0.0012f + 0.0003f * flare,
+                                         0.0013f,
+                                         glm::vec3(0.0f, 0.0f, 1.0f)));
+                    addSweep(std::move(rim), epi,
+                             AnatomicalLayer::SkinEpidermis, noseRegion, skull,
+                             0.0030f, 2.0f, 0.70f);
+                }
             }
-            // Columella and philtrum ridges.
+
+            // Columella, nasal base spreader and philtrum columns.
             addSweep(curvedSamples(
-                         {{0.0f, tipY - 0.004f, tipZ - 0.012f},
-                          {0.0f, tipY - 0.011f, tipZ - 0.014f},
-                          {0.0f, 1.579f, 0.079f}},
-                         4, 0.0026f, 0.0024f, glm::vec3(0.0f, 0.0f, 1.0f),
+                         {{0.0f, tip.y - 0.0040f * heightScale,
+                           tip.z - 0.0110f},
+                          {0.0f, glm::mix(tip.y, lm.subnasale.y, 0.55f),
+                           glm::mix(tip.z, lm.subnasale.z, 0.55f) - 0.0028f},
+                          {0.0f, lm.subnasale.y,
+                           lm.subnasale.z + 0.0020f}},
+                         5, 0.0027f, 0.0025f, glm::vec3(0.0f, 0.0f, 1.0f),
                          {}),
                      epi, AnatomicalLayer::SkinEpidermis, noseRegion, skull,
-                     0.007f, 2.0f);
+                     0.007f, 2.0f, 0.65f);
+            addSweep(curvedSamples(
+                         {{lm.alarBaseRight.x * 0.72f,
+                           lm.subnasale.y + 0.0006f * heightScale,
+                           lm.subnasale.z + 0.0040f},
+                          {0.0f, lm.subnasale.y + 0.0004f * heightScale,
+                           lm.subnasale.z + 0.0046f},
+                          {lm.alarBaseLeft.x * 0.72f,
+                           lm.subnasale.y + 0.0006f * heightScale,
+                           lm.subnasale.z + 0.0040f}},
+                         5, 0.0022f, 0.0022f, glm::vec3(0.0f, 0.0f, 1.0f),
+                         {}),
+                     epi, AnatomicalLayer::SkinEpidermis, noseRegion, skull,
+                     0.006f, 2.0f, 0.65f);
             for (int s = -1; s <= 1; s += 2) {
                 addSweep(curvedSamples(
-                             {{s * 0.0030f, 1.590f, 0.076f},
-                              {s * 0.0036f, 1.582f, 0.080f},
-                              {s * 0.0040f,
-                                1.576f, 0.080f + face.philtrumDepth * 0.0025f}},
+                             {{s * std::abs(lm.alarBaseLeft.x) * 0.34f,
+                               lm.subnasale.y + 0.0004f * heightScale,
+                               lm.subnasale.z + 0.0046f},
+                              {s * lm.mouthHalfWidth * 0.22f,
+                               glm::mix(lm.subnasale.y,
+                                        lm.upperLipBorder.y, 0.55f),
+                               lm.lipCenterZ + 0.0028f},
+                              {s * lm.mouthHalfWidth * 0.20f,
+                               lm.upperLipBorder.y - 0.0006f * heightScale,
+                               lm.lipCenterZ + 0.0032f}},
                              4, 0.0018f,
                              0.0015f + face.philtrumDepth * 0.0006f,
                              glm::vec3(0.0f, 0.0f, 1.0f), {}),
                          epi, AnatomicalLayer::SkinEpidermis,
-                         CharacterRegion::Face, skull, 0.008f, 2.0f);
+                         CharacterRegion::Face, skull, 0.008f, 2.0f, 0.72f);
+            }
+            if (wrinkle > 0.01f) {
+                for (int f = 0; f < 2; ++f) {
+                    const float yy = glm::mix(lm.nasalBridge.y,
+                        lm.nasalDorsumMid.y, 0.22f + 0.42f * f);
+                    const float zz = glm::mix(lm.nasion.z + 0.005f, tip.z,
+                                              0.45f + 0.26f * f) + 0.0020f;
+                    const float halfW = glm::mix(bridgeW * 0.90f,
+                                                 tipW * 0.62f,
+                                                 static_cast<float>(f));
+                    addSweep(curvedSamples(
+                                 {{-halfW, yy + 0.0010f * heightScale,
+                                   zz - 0.0010f},
+                                  {0.0f, yy - 0.0008f * heightScale,
+                                   zz + 0.0006f},
+                                  {halfW, yy + 0.0010f * heightScale,
+                                   zz - 0.0010f}},
+                                 5, 0.0011f + 0.0011f * wrinkle,
+                                 0.0011f + 0.0010f * wrinkle,
+                                 glm::vec3(0.0f, 0.0f, 1.0f), {}),
+                             epi, AnatomicalLayer::SkinEpidermis, noseRegion,
+                             skull, 0.007f, 2.0f, 0.72f);
+                }
             }
         }
 
-        // ── Ears: helix, antihelix, concha, tragus, lobule ─────────────
+        // ── Ears: integrated shell with helix, antihelix, scapha,
+        // triangular fossa, CSG concha bowl, tragus, antitragus, lobule and
+        // genuine recessed external auditory canal ─────────────────────────
         for (int s = -1; s <= 1; s += 2) {
+            const bool left = s > 0;
             const CharacterRegion earRegion =
-                s > 0 ? CharacterRegion::LeftEar : CharacterRegion::RightEar;
-            const float earScale = 0.023f + face.earSize * 0.008f;
+                left ? CharacterRegion::LeftEar : CharacterRegion::RightEar;
+            const float earScale =
+                (0.023f + face.earSize * 0.008f) * heightScale;
+            const float earProjection =
+                std::clamp(face.earProjection, 0.0f, 1.0f);
+            const glm::vec3 earBase = left ? lm.earBaseLeft
+                                           : lm.earBaseRight;
             const glm::vec3 earCenter(
-                s * (0.069f + face.earSize * 0.003f),
-                1.613f + (face.earPosition - 0.5f) * 0.016f, -0.006f);
+                earBase.x + s * (0.0020f + earProjection * 0.0035f),
+                earBase.y, earBase.z);
             const glm::quat earRot = glm::normalize(
-                rotY(s * -0.42f) * rotZ(s * -0.06f) *
+                rotY(s * -(0.32f + earProjection * 0.30f)) *
+                rotZ(s * -0.06f) *
                 rotX(glm::radians(face.earRotationDeg)));
-            const auto earPoint = [&](float lx, float ly, float lz) {
-                return earCenter + earRot * glm::vec3(lx, ly, lz);
+            const auto earPoint = [&](float ox, float oy, float oz) {
+                return earCenter + earRot * glm::vec3(s * ox, oy, oz);
             };
+            const uint32_t canalGroup = left
+                ? CharacterSurfaceGroupId::kEarCanalLeft
+                : CharacterSurfaceGroupId::kEarCanalRight;
+
             add(ellipsoidPrimitive(
-                earPoint(s * 0.001f, 0.0f, 0.0f),
+                earPoint(0.0010f, 0.0f, 0.0f),
                 {0.0058f, earScale, earScale * 0.62f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
                 0.007f));
+            // Helix rim standing proud of the shell.
             std::vector<glm::vec3> helix;
             for (int i = 0; i < 9; ++i) {
                 const float a = glm::radians(55.0f + 255.0f *
                                              static_cast<float>(i) / 8.0f);
-                const float bulge = 0.0032f + 0.0016f * std::sin(a);
+                const float bulge = 0.0052f + 0.0009f * std::sin(a) +
+                                    0.0004f * earProjection;
                 helix.push_back(earPoint(
-                    s * bulge, std::sin(a) * earScale,
+                    bulge, std::sin(a) * earScale * 0.96f,
                     -std::cos(a) * earScale * 0.60f + 0.007f * earScale));
             }
-            addSweep(curvedSamples(helix, 11, 0.0029f, 0.0023f,
+            addSweep(curvedSamples(helix, 11, 0.0028f, 0.0021f,
                                    glm::vec3(0.0f, 0.0f, 1.0f), {}),
                      epi, AnatomicalLayer::SkinEpidermis, earRegion, skull,
-                     0.005f);
+                     0.0038f);
+            // Antihelix Y-shaped ridge (main stem + superior/inferior crura).
             std::vector<glm::vec3> antihelix;
             for (int i = 0; i < 7; ++i) {
                 const float a = glm::radians(80.0f + 190.0f *
                                              static_cast<float>(i) / 6.0f);
                 antihelix.push_back(earPoint(
-                    s * 0.0018f, std::sin(a) * earScale * 0.56f,
+                    0.0044f, std::sin(a) * earScale * 0.56f,
                     -std::cos(a) * earScale * 0.34f + 0.0035f * earScale));
             }
             addSweep(curvedSamples(antihelix, 9, 0.0020f, 0.0017f,
                                    glm::vec3(0.0f, 0.0f, 1.0f), {}),
                      epi, AnatomicalLayer::SkinEpidermis, earRegion, skull,
-                     0.0045f);
+                     0.0035f);
+            for (int crus = -1; crus <= 1; crus += 2) {
+                const std::vector<glm::vec3> cr = resamplePath(
+                    {earPoint(0.0042f, earScale * 0.44f,
+                              earScale * 0.02f),
+                     earPoint(0.0042f, earScale * (0.58f + 0.05f * crus),
+                              -earScale * (0.16f + 0.07f * crus))}, 4);
+                std::vector<CharacterSweepSample> cc;
+                for (const glm::vec3& q : cr)
+                    cc.push_back(fineSt(q, earScale * 0.046f,
+                                        earScale * 0.042f,
+                                        glm::vec3(0.0f, 0.0f, 1.0f)));
+                addSweep(std::move(cc), epi,
+                         AnatomicalLayer::SkinEpidermis, earRegion, skull,
+                         0.0032f, 2.05f, 0.62f);
+            }
             addRuntimeFatPrimitive(ellipsoidPrimitive(
-                earPoint(s * 0.0008f, -0.10f * earScale, 0.05f * earScale),
-                {0.0022f, earScale * 0.42f, earScale * 0.26f}, cart,
+                earPoint(0.0008f, -0.10f * earScale, 0.05f * earScale),
+                {0.0020f, earScale * 0.42f, earScale * 0.26f}, cart,
                 AnatomicalLayer::FacialFatCartilage, earRegion, skull, earRot,
                 0.0018f));
-            add(ellipsoidPrimitive(
-                earPoint(s * 0.0040f, -0.22f * earScale, 0.52f * earScale),
-                {0.0028f, 0.0040f, 0.0040f}, epi,
+            // Concha bowl and recessed auditory canal are genuine CSG
+            // carvings into the outer shell; the scapha and triangular fossa
+            // are bounded by the additive helix/antihelix/crura ridges.
+            addCut(ellipsoidPrimitive(
+                earPoint(0.0088f, -0.06f * earScale, 0.10f * earScale),
+                {0.0038f, earScale * 0.30f, earScale * 0.20f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
-                0.0045f));
+                0.0010f));
+            addCut(ellipsoidPrimitive(
+                earPoint(0.0090f, -0.12f * earScale, 0.34f * earScale),
+                {0.0044f, earScale * 0.095f, earScale * 0.11f}, epi,
+                AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
+                0.0008f));
+            // Recessed auditory canal lining exposed at the canal floor.
+            addGrouped(ellipsoidPrimitive(
+                earPoint(0.0040f, -0.12f * earScale, 0.34f * earScale),
+                {0.0015f, earScale * 0.075f, earScale * 0.090f},
+                CharacterMaterialStyle::SkinDermis,
+                AnatomicalLayer::SkinDermis, earRegion, skull, earRot,
+                0.0008f), canalGroup);
+            // Tragus, antitragus and fibrofatty lobule.
             add(ellipsoidPrimitive(
-                earPoint(s * 0.0028f, -0.42f * earScale, 0.42f * earScale),
-                {0.0026f, 0.0032f, 0.0036f}, epi,
+                earPoint(0.0058f, -0.22f * earScale, 0.52f * earScale),
+                {0.0028f, earScale * 0.14f, earScale * 0.13f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
                 0.0035f));
+            add(ellipsoidPrimitive(
+                earPoint(0.0048f, -0.42f * earScale, 0.42f * earScale),
+                {0.0026f, earScale * 0.12f, earScale * 0.13f}, epi,
+                AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
+                0.0030f));
             addRuntimeDermisPrimitive(ellipsoidPrimitive(
-                earPoint(s * 0.0018f, -0.12f * earScale, 0.27f * earScale),
+                earPoint(0.0048f, -0.06f * earScale, 0.10f * earScale),
+                {0.0010f, earScale * 0.20f, earScale * 0.13f},
+                CharacterMaterialStyle::SkinDermis, AnatomicalLayer::SkinDermis,
+                earRegion, skull, earRot, 0.0012f));
+            addRuntimeDermisPrimitive(ellipsoidPrimitive(
+                earPoint(0.0018f, -0.12f * earScale, 0.27f * earScale),
                 {0.0020f, 0.0034f, 0.0024f},
                 CharacterMaterialStyle::SkinDermis, AnatomicalLayer::SkinDermis,
                 earRegion, skull, earRot, 0.0018f));
             add(ellipsoidPrimitive(
-                earPoint(s * 0.0018f, -earScale * 0.82f, 0.04f * earScale),
-                {0.0048f, earScale * 0.28f, earScale * 0.24f}, epi,
+                earPoint(0.0022f, -0.84f * earScale, 0.04f * earScale),
+                {0.0048f, earScale * 0.24f, earScale * 0.22f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
-                0.007f));
+                0.006f));
         }
 
-        // ── Mouth: lips, corners, philtrum, dental arches, tongue ──────
+        // ── Mouth: sculpted vermilion lips with Cupid's bow, inner mucosa,
+        // modiolus transitions, genuine CSG oral cavity, dental arches,
+        // gingiva, tongue and jaw-driven lower lip ──────────────────────────
         {
             const CharacterRegion mouthRegion = CharacterRegion::Mouth;
-            const float cornerLift = face.zygomaticusMajor * 0.010f +
-                                     face.zygomaticusMinor * 0.004f -
-                                     face.depressorAnguliOris * 0.008f -
-                                     face.mentalis * 0.002f;
-            const float cornerPull = face.risorius * 0.004f +
-                                     face.buccinator * 0.0015f;
-            const float halfWidth =
-                0.018f + face.mouthWidth * 0.010f + cornerPull;
-            const float mouthY = 1.568f;
-            const float lipZ = 0.0765f;
-            const float open = face.effectiveMouthOpen();
-            const float gap = open * 0.010f;
-            const float upperT = 0.0029f + face.upperLipThickness * 0.0026f;
-            const float lowerT = 0.0033f + face.lowerLipThickness * 0.0030f;
-            const auto lipSamples = [&](bool upper) {
+            const float open = jawOpenAmount;
+            const float lipPressFactor = 1.0f - 0.14f * lipCompress;
+            const float gap = open * 0.0085f * lipPressFactor;
+            const float mouthScale = 1.0f + 0.08f * mouthWiden -
+                                     0.05f * lipRound -
+                                     0.03f * lipProtrude;
+            const float baseLeftW = std::abs(lm.oralCommissureLeft.x);
+            const float baseRightW = std::abs(lm.oralCommissureRight.x);
+            const float leftHalfW = std::max(0.012f,
+                baseLeftW * mouthScale + 0.0012f * smileL);
+            const float rightHalfW = std::max(0.012f,
+                baseRightW * mouthScale + 0.0012f * smileR);
+            const auto halfWidthAt = [&](float u) {
+                return u >= 0.0f ? u * leftHalfW : u * rightHalfW;
+            };
+            const float halfW = std::max(leftHalfW, rightHalfW);
+            const float mouthY = lm.mouthLineY;
+            const float lipZ = lm.lipCenterZ + 0.0030f * lipProtrude +
+                               0.0010f * lipRound - 0.0008f * lipCompress;
+            const float upperBaseY = mouthY + 0.0018f * upperLipRaise;
+            const float lowerBaseY = mouthY - gap -
+                                     0.0020f * lowerLipDepress;
+            const float cornerLiftLeft =
+                0.0080f * smileL + 0.0024f *
+                    action(FacialAction::LipCornerRaiseLeft) -
+                0.0068f * cornerDepressL + 0.0008f * cheekRaiseL -
+                0.0010f * action(FacialAction::Frown);
+            const float cornerLiftRight =
+                0.0080f * smileR + 0.0024f *
+                    action(FacialAction::LipCornerRaiseRight) -
+                0.0068f * cornerDepressR + 0.0008f * cheekRaiseR -
+                0.0010f * action(FacialAction::Frown);
+            const auto cornerLift = [&](float u) {
+                const float wl = clamp01(0.5f + 0.5f * u);
+                const float lift = glm::mix(cornerLiftRight, cornerLiftLeft,
+                                            wl);
+                return lift * (u * u) * (0.90f + 0.10f * u * u);
+            };
+            const float upperHalfBase = lm.upperLipHalfHeight * 0.90f *
+                (1.0f - 0.10f * lipCompress + 0.18f * lipRound +
+                 0.12f * lipProtrude) * (1.0f + 0.10f * upperLipRaise);
+            const float lowerHalfBase = lm.lowerLipHalfHeight * 0.90f *
+                (1.0f - 0.08f * lipCompress + 0.16f * lipRound +
+                 0.14f * lipProtrude) * (1.0f + 0.12f * lowerLipDepress);
+            const float cupidStrength =
+                0.55f + 0.45f * std::clamp(legacy(face.orbicularisOris) +
+                                           face.philtrumDepth, 0.0f, 1.0f);
+            const float lipDepthBase = (0.0024f + 0.0005f *
+                std::clamp(legacy(face.orbicularisOris), 0.0f, 1.0f)) *
+                (1.0f + 0.12f * lipProtrude + 0.08f * lipRound -
+                 0.12f * lipCompress);
+
+            const auto buildLip = [&](bool upper) {
                 std::vector<CharacterSweepSample> samples;
-                const int count = 17;
+                const int count = 21;
+                samples.reserve(static_cast<size_t>(count));
                 for (int i = 0; i < count; ++i) {
                     const float u = -1.0f + 2.0f * static_cast<float>(i) /
                                                static_cast<float>(count - 1);
-                    const float x = u * halfWidth;
                     const float almond = std::max(0.0f, 1.0f - u * u);
-                    const float taper = 0.28f + 0.72f * std::sqrt(almond);
-                    const float baseT = upper ? upperT : lowerT;
-                    const float halfH = baseT * taper *
-                        (upper ? 0.92f + 0.16f * face.orbicularisOris : 1.0f);
-                    const float centerBump = std::exp(-(u / 0.14f) *
-                                                      (u / 0.14f));
-                    const float cupidBumps =
-                        std::exp(-((std::abs(u) - 0.24f) / 0.13f) *
-                                 ((std::abs(u) - 0.24f) / 0.13f)) -
-                        0.50f * centerBump;
-                    const float cupid = upper ? 0.0009f * cupidBumps *
-                        (0.55f + 0.45f * face.orbicularisOris) : 0.0f;
-                    const float lineY = mouthY +
-                        (upper ? gap * 0.5f : -gap * 0.5f) +
-                        cornerLift * u * u;
-                    const float centerY = upper
-                        ? lineY + halfH + cupid
-                        : lineY - halfH;
-                    const float z = lipZ + 0.0012f * (1.0f - u * u) +
-                        0.0008f * face.orbicularisOris * (1.0f - u * u) +
-                        (upper ? 0.0005f : 0.0009f);
+                    const float taper = std::pow(almond, upper ? 0.42f : 0.38f);
+                    const float halfBase = upper ? upperHalfBase
+                                                 : lowerHalfBase;
+                    float shape = 1.0f;
+                    if (upper) {
+                        const float peak = std::exp(-((std::abs(u) - 0.24f) /
+                                                       0.14f) *
+                                                     ((std::abs(u) - 0.24f) /
+                                                       0.14f));
+                        const float dip = std::exp(-(u / 0.085f) *
+                                                   (u / 0.085f));
+                        shape = (0.90f + 0.14f * peak * cupidStrength) *
+                                (1.0f - 0.08f * dip * cupidStrength);
+                    } else {
+                        const float lobe = std::exp(-((std::abs(u) - 0.36f) /
+                                                       0.26f) *
+                                                     ((std::abs(u) - 0.36f) /
+                                                       0.26f));
+                        const float cleft = std::exp(-(u / 0.09f) *
+                                                     (u / 0.09f));
+                        shape = (0.94f + 0.06f * lobe) * (1.0f - 0.04f * cleft);
+                    }
+                    const float halfH = std::max(0.00075f,
+                        halfBase * taper * shape);
+                    const float lineY = (upper ? upperBaseY : lowerBaseY) +
+                                        cornerLift(u);
+                    const float centerY = upper ? lineY + halfH
+                                                : lineY - halfH;
+                    const float protrudeBulge =
+                        (upper ? 0.0014f : 0.0017f) * almond *
+                        (0.86f + 0.22f * lipProtrude + 0.10f * lipRound);
+                    const float z = lipZ + protrudeBulge -
+                                    0.0010f * u * u *
+                                        (smileL + smileR) * 0.5f;
+                    const float thickness = std::max(0.0009f,
+                        lipDepthBase * (0.72f + 0.28f * taper));
                     samples.push_back(st(
-                        {x, centerY, z},
-                        std::max(halfH, 0.0008f),
-                        std::max((0.0024f + 0.0004f * face.orbicularisOris) *
-                                     taper, 0.0009f),
+                        {halfWidthAt(u), centerY, z}, halfH, thickness,
                         glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
                 return samples;
             };
-            addSweep(lipSamples(true), CharacterMaterialStyle::Mucosa,
+            addSweep(buildLip(true), lipStyle,
                      AnatomicalLayer::SkinEpidermis, mouthRegion, skull,
-                     0.0045f, 2.05f);
-            addSweep(lipSamples(false), CharacterMaterialStyle::Mucosa,
+                     0.0045f, 2.05f, 0.55f,
+                     CharacterSurfaceGroupId::kLipUpper);
+            addSweep(buildLip(false), lipStyle,
                      AnatomicalLayer::SkinEpidermis, mouthRegion, mandible,
-                     0.0045f, 2.05f);
-            for (int s = -1; s <= 1; s += 2) {
-                add(ellipsoidPrimitive(
-                    {s * halfWidth * 0.98f,
-                     mouthY + gap * 0.5f + cornerLift,
-                     lipZ - 0.003f},
-                    {0.0032f + cornerPull * 0.25f, 0.0026f, 0.0038f}, epi,
-                    AnatomicalLayer::SkinEpidermis, mouthRegion, mandible,
-                    id, 0.0065f));
+                     0.0045f, 2.05f, 0.55f,
+                     CharacterSurfaceGroupId::kLipLower);
+
+            // Wet inner vermilion/mucosal transition lines tucked behind the
+            // lips (visible only when the mouth opens).
+            for (int upper = 1; upper >= 0; --upper) {
+                std::vector<CharacterSweepSample> inner;
+                for (int i = 0; i < 15; ++i) {
+                    const float u = -0.88f +
+                        1.76f * static_cast<float>(i) / 14.0f;
+                    const float almond = std::max(0.0f, 1.0f - u * u);
+                    const float taper = 0.30f + 0.70f *
+                        std::pow(almond, 0.35f);
+                    const float lineY = (upper ? upperBaseY : lowerBaseY) +
+                                        cornerLift(u) +
+                                        (upper ? -0.0005f : 0.0005f);
+                    inner.push_back(fineSt(
+                        {halfWidthAt(u) * 0.94f, lineY,
+                         lipZ - 0.0007f + 0.0007f * almond},
+                        0.00075f * taper, 0.0009f * taper,
+                        glm::vec3(0.0f, 0.0f, 1.0f)));
+                }
+                addSweep(std::move(inner), CharacterMaterialStyle::Mucosa,
+                         AnatomicalLayer::SkinEpidermis, mouthRegion,
+                         upper ? skull : mandible, 0.0015f, 2.0f, 0.60f,
+                         CharacterSurfaceGroupId::kOralCavity);
             }
-            // Thin mouth-line seam between the vermilion lips.
-            add(capsulePrimitive(
-                {-halfWidth * 0.68f, mouthY, lipZ + 0.0032f},
-                {halfWidth * 0.68f, mouthY, lipZ + 0.0032f},
-                0.00045f, 0.00045f, CharacterMaterialStyle::Gums,
-                AnatomicalLayer::TeethGums, mouthRegion, skull, 0.0004f));
-            add(ellipsoidPrimitive(
-                {0.0f, mouthY - gap * 0.5f - 0.008f, 0.050f},
-                {0.018f, 0.0055f, 0.018f}, CharacterMaterialStyle::Tongue,
-                AnatomicalLayer::TeethGums, mouthRegion, mandible, id, 0.0025f));
-            add(capsulePrimitive(
-                {-0.022f, mouthY + 0.008f, 0.052f},
-                {0.022f, mouthY + 0.008f, 0.052f},
-                0.0052f, 0.0052f, CharacterMaterialStyle::Gums,
-                AnatomicalLayer::TeethGums, mouthRegion, skull, 0.0035f));
-            add(capsulePrimitive(
-                {-0.020f, mouthY - gap * 0.5f - 0.013f, 0.050f},
-                {0.020f, mouthY - gap * 0.5f - 0.013f, 0.050f},
-                0.0052f, 0.0052f, CharacterMaterialStyle::Gums,
-                AnatomicalLayer::TeethGums, mouthRegion, mandible, 0.0035f));
+
+            // Modiolus/skin corner transitions and nasolabial continuity.
+            for (int s = -1; s <= 1; s += 2) {
+                const float lift = s > 0 ? cornerLiftLeft : cornerLiftRight;
+                const float cornerHalfW = s > 0 ? leftHalfW : rightHalfW;
+                const float sideSmile = s > 0 ? smileL : smileR;
+                const glm::vec3 corner(
+                    s * cornerHalfW, mouthY + lift, lipZ - 0.0030f);
+                add(ellipsoidPrimitive(
+                    corner,
+                    {0.0032f + 0.0006f * sideSmile,
+                     0.0026f, 0.0038f}, epi,
+                    AnatomicalLayer::SkinEpidermis, mouthRegion, mandible, id,
+                    0.0065f));
+                addSweep(curvedSamples(
+                             {corner + glm::vec3(s * 0.0015f, 0.0012f,
+                                                 -0.0016f),
+                              corner + glm::vec3(s * 0.0038f,
+                                                 -0.0004f + lift * 0.25f,
+                                                 -0.0034f),
+                              corner + glm::vec3(s * 0.0055f, -0.0030f,
+                                                 -0.0060f)},
+                             4, 0.0018f, 0.0021f,
+                             glm::vec3(0.0f, 0.0f, 1.0f), {}),
+                         epi, AnatomicalLayer::SkinEpidermis, mouthRegion,
+                         skull, 0.0065f, 2.05f, 0.65f);
+            }
+
+            // Genuine oral cavity cut through the maxilla/mandible skin
+            // behind the vermilion; expands with mouth opening and jaw drop.
+            const float cavityHalfW = std::max(0.010f, halfW * 0.82f);
+            const float cavityYRadius = 0.0022f + 0.0060f * open +
+                                        0.0018f *
+                                            action(FacialAction::JawOpen);
+            const float cavityCenterY = mouthY -
+                                        0.0010f * action(FacialAction::JawOpen);
+            const glm::vec3 cavityCenter(
+                0.0f, cavityCenterY, lipZ - 0.0130f);
+            addCut(ellipsoidPrimitive(
+                cavityCenter,
+                {cavityHalfW, cavityYRadius, 0.0200f}, epi,
+                AnatomicalLayer::SkinEpidermis, mouthRegion, skull, id,
+                0.0012f));
+
+            // Dark recessed oral cavity/pharynx wall behind the teeth;
+            // prevents see-through and gives real depth through the carved
+            // opening.
+            addGrouped(ellipsoidPrimitive(
+                {0.0f, mouthY - 0.0010f - 0.0015f * open, lipZ - 0.036f},
+                {std::max(halfW * 0.94f, 0.016f),
+                 0.0105f + 0.0065f * open +
+                     0.0040f * action(FacialAction::JawOpen),
+                 0.0110f},
+                CharacterMaterialStyle::Mucosa,
+                AnatomicalLayer::SkinEpidermis, mouthRegion, skull, id,
+                0.0018f), CharacterSurfaceGroupId::kOralCavity);
+            addGrouped(ellipsoidPrimitive(
+                {0.0f, mouthY + 0.0058f * heightScale + gap * 0.5f,
+                 lipZ - 0.029f},
+                {std::max(halfW * 0.84f, 0.014f),
+                 0.0048f, 0.0090f},
+                CharacterMaterialStyle::Mucosa,
+                AnatomicalLayer::SkinEpidermis, mouthRegion, skull, id,
+                0.0018f), CharacterSurfaceGroupId::kOralCavity);
+
+            // Dental arches, gingiva and individual teeth (14 upper + 14
+            // lower) following a curved dental parabola.
+            const float archFrontZ = lm.lipCenterZ - 0.0210f;
+            const float archHalfW = std::max(0.0185f,
+                std::max(baseLeftW, baseRightW) * 0.84f);
+            const float upperGumY = upperBaseY + 0.0074f * heightScale;
+            const float lowerGumY = lowerBaseY - 0.0074f * heightScale;
+            for (int upper = 1; upper >= 0; --upper) {
+                const float gumY = upper ? upperGumY : lowerGumY;
+                std::vector<CharacterSweepSample> gum;
+                for (int k = 0; k < 9; ++k) {
+                    const float u = -1.0f +
+                        2.0f * static_cast<float>(k) / 8.0f;
+                    const float x = u * archHalfW;
+                    const float z = archFrontZ - u * u * 0.0115f;
+                    const float taper = 0.65f + 0.35f * std::sqrt(
+                        std::max(0.0f, 1.0f - u * u));
+                    gum.push_back(st(
+                        {x, gumY, z - 0.0030f},
+                        0.0030f * taper, 0.0034f * taper,
+                        glm::vec3(0.0f, 1.0f, 0.0f)));
+                }
+                addSweep(std::move(gum), CharacterMaterialStyle::Gums,
+                         AnatomicalLayer::TeethGums, mouthRegion,
+                         upper ? skull : mandible, 0.0028f, 2.10f, 0.60f,
+                         upper ? CharacterSurfaceGroupId::kGumsUpper
+                               : CharacterSurfaceGroupId::kGumsLower);
+            }
             const int teethPerSide = 7;
+            const uint32_t upperArchGroup =
+                CharacterSurfaceGroupId::kUpperDentalArch;
+            const uint32_t lowerArchGroup =
+                CharacterSurfaceGroupId::kLowerDentalArch;
+            const float toothWidths[7] = {0.0031f, 0.0024f, 0.0025f,
+                                          0.0026f, 0.0028f, 0.0029f,
+                                          0.0030f};
             for (int side = -1; side <= 1; side += 2) {
                 for (int t = 0; t < teethPerSide; ++t) {
                     const float u = static_cast<float>(t) /
                                     static_cast<float>(teethPerSide - 1);
-                    const float x = side * (0.005f + u * 0.020f);
-                    const float archZ = 0.058f - u * u * 0.014f;
-                    const float toothH = 0.0054f - u * 0.0007f;
-                    const float toothW = 0.0028f + (t > 1 ? 0.0009f : 0.0f);
-                    const float toothD = 0.0028f;
-                    add(boxPrimitive(
-                        {x, mouthY + 0.0012f + toothH, archZ},
-                        {toothW, toothH, toothD}, 0.0012f,
-                        CharacterMaterialStyle::Teeth,
+                    const float x = side * (0.0034f +
+                        u * (archHalfW - 0.0034f));
+                    const float archZ = archFrontZ - u * u * 0.0115f;
+                    const float toothH = (0.0041f - 0.0009f * u) *
+                                         heightScale;
+                    const float toothW = toothWidths[t] * widthScale;
+                    const float toothD = 0.0025f;
+                    const float upperY = mouthY + 0.0008f + toothH;
+                    const float lowerY = mouthY - gap -
+                                         0.0008f - toothH;
+                    CharacterPrimitive upperTooth = boxPrimitive(
+                        {x, upperY, archZ}, {toothW, toothH, toothD},
+                        0.0011f, CharacterMaterialStyle::Teeth,
                         AnatomicalLayer::TeethGums, mouthRegion, skull, id,
-                        0.0006f));
-                    add(boxPrimitive(
-                        {x, mouthY - gap * 0.5f - 0.0012f - toothH, archZ},
-                        {toothW, toothH, toothD}, 0.0012f,
+                        0.0006f);
+                    upperTooth.surfaceGroup = upperArchGroup;
+                    add(upperTooth);
+                    CharacterPrimitive lowerTooth = boxPrimitive(
+                        {x, lowerY, archZ},
+                        {toothW, toothH, toothD}, 0.0011f,
                         CharacterMaterialStyle::Teeth,
                         AnatomicalLayer::TeethGums, mouthRegion, mandible, id,
-                        0.0006f));
+                        0.0006f);
+                    lowerTooth.surfaceGroup = lowerArchGroup;
+                    add(lowerTooth);
                 }
+            }
+
+            // Tongue as a curved muscular sweep on the oral floor.
+            {
+                std::vector<CharacterSweepSample> tongue;
+                const float tongueY = mouthY - gap * 0.35f -
+                                      0.0105f * heightScale;
+                const float tongueZ = lipZ - 0.0240f;
+                for (int k = 0; k < 7; ++k) {
+                    const float u = -1.0f +
+                        2.0f * static_cast<float>(k) / 6.0f;
+                    const float almond = std::max(0.0f, 1.0f - u * u);
+                    const float arch = 0.0015f * (1.0f - u * u);
+                    tongue.push_back(st(
+                        {u * std::max(0.012f, halfW * 0.70f),
+                         tongueY + arch, tongueZ - 0.0025f * u * u},
+                        0.0042f * (0.55f + 0.45f * std::sqrt(almond)) *
+                            heightScale * (1.0f + 0.10f * open),
+                        (0.0066f + 0.0015f * open) * widthScale *
+                            (0.55f + 0.45f * std::sqrt(almond)),
+                        glm::vec3(0.0f, 0.0f, 1.0f)));
+                }
+                addSweep(std::move(tongue), CharacterMaterialStyle::Tongue,
+                         AnatomicalLayer::TeethGums, mouthRegion, mandible,
+                         0.0025f, 2.05f, 0.55f,
+                         CharacterSurfaceGroupId::kTongue);
             }
         }
     }
+
 
     void buildStaticHandsLayer() {
         const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
@@ -4860,19 +5514,90 @@ private:
         const size_t dot = base.rfind('.');
         if (dot != std::string::npos) base = base.substr(0, dot);
         const FacialParameters& f = profile.face;
-        if (base == "frontalis") return f.frontalis;
-        if (base == "temporalis") return f.temporalis;
-        if (base == "orbicularis_oculi") return f.orbicularisOculi;
-        if (base == "zygomaticus_major") return f.zygomaticusMajor;
-        if (base == "zygomaticus_minor") return f.zygomaticusMinor;
-        if (base == "risorius") return f.risorius;
-        if (base == "buccinator") return f.buccinator;
-        if (base == "masseter") return f.masseter;
-        if (base == "orbicularis_oris") return f.orbicularisOris;
-        if (base == "mentalis") return f.mentalis;
-        if (base == "depressor_anguli_oris") return f.depressorAnguliOris;
-        if (base == "nasalis") return f.nasalis;
-        if (base == "platysma") return f.platysma;
+        const bool left = def.id.find(".left") != std::string::npos;
+        const auto a = [&](FacialAction action) { return f.facialAction(action); };
+        const auto mx = [](std::initializer_list<float> values) {
+            float v = 0.0f;
+            for (float x : values) v = std::max(v, x);
+            return clamp01(v);
+        };
+        const bool actionDriven = f.hasActiveFacialActions();
+        const auto legacy = [&](float value) {
+            return actionDriven ? 0.0f : value;
+        };
+        if (base == "frontalis")
+            return mx({legacy(f.frontalis),
+                left ? a(FacialAction::BrowRaiseLeft) : a(FacialAction::BrowRaiseRight),
+                left ? a(FacialAction::InnerBrowRaiseLeft) : a(FacialAction::InnerBrowRaiseRight),
+                left ? a(FacialAction::OuterBrowRaiseLeft) : a(FacialAction::OuterBrowRaiseRight)});
+        if (base == "temporalis")
+            return mx({legacy(f.temporalis), 0.5f * a(FacialAction::JawTension),
+                       0.4f * a(FacialAction::JawClose),
+                       0.4f * a(FacialAction::Chew)});
+        if (base == "corrugator_supercilii")
+            return mx({left ? a(FacialAction::BrowLowerLeft) : a(FacialAction::BrowLowerRight),
+                       a(FacialAction::BrowFurrow)});
+        if (base == "procerus")
+            return mx({a(FacialAction::BrowFurrow),
+                       0.8f * a(FacialAction::NoseWrinkle),
+                       0.4f * a(FacialAction::NasalCompression)});
+        if (base == "orbicularis_oculi")
+            return mx({legacy(f.orbicularisOculi),
+                       left ? a(FacialAction::BlinkLeft) : a(FacialAction::BlinkRight),
+                       left ? a(FacialAction::EyelidCloseLeft) : a(FacialAction::EyelidCloseRight),
+                       left ? a(FacialAction::SquintLeft) : a(FacialAction::SquintRight),
+                       0.6f * a(FacialAction::EyeTension),
+                       0.25f * a(FacialAction::WideEyes)});
+        if (base == "nasalis")
+            return mx({legacy(f.nasalis),
+                       left ? a(FacialAction::NostrilFlareLeft) : a(FacialAction::NostrilFlareRight),
+                       a(FacialAction::NoseWrinkle), a(FacialAction::NasalCompression)});
+        if (base == "levator_labii_superioris")
+            return mx({a(FacialAction::UpperLipRaise),
+                       0.3f * a(FacialAction::NoseWrinkle)});
+        if (base == "levator_labii_superioris_alaeque_nasi")
+            return mx({0.7f * a(FacialAction::UpperLipRaise),
+                       left ? a(FacialAction::NostrilFlareLeft) : a(FacialAction::NostrilFlareRight),
+                       a(FacialAction::NoseWrinkle)});
+        if (base == "zygomaticus_major")
+            return mx({legacy(f.zygomaticusMajor),
+                       left ? a(FacialAction::SmileLeft) : a(FacialAction::SmileRight),
+                       left ? a(FacialAction::LipCornerRaiseLeft) : a(FacialAction::LipCornerRaiseRight)});
+        if (base == "zygomaticus_minor")
+            return mx({legacy(f.zygomaticusMinor),
+                       0.6f * (left ? a(FacialAction::SmileLeft) : a(FacialAction::SmileRight)),
+                       0.6f * (left ? a(FacialAction::LipCornerRaiseLeft) : a(FacialAction::LipCornerRaiseRight)),
+                       0.5f * (left ? a(FacialAction::CheekRaiseLeft) : a(FacialAction::CheekRaiseRight))});
+        if (base == "levator_anguli_oris")
+            return mx({0.8f * (left ? a(FacialAction::SmileLeft) : a(FacialAction::SmileRight)),
+                       left ? a(FacialAction::LipCornerRaiseLeft) : a(FacialAction::LipCornerRaiseRight),
+                       0.4f * a(FacialAction::MouthWiden)});
+        if (base == "risorius")
+            return mx({legacy(f.risorius),
+                       0.5f * (left ? a(FacialAction::SmileLeft) : a(FacialAction::SmileRight)),
+                       a(FacialAction::MouthWiden)});
+        if (base == "buccinator")
+            return mx({legacy(f.buccinator), a(FacialAction::LipCompress),
+                       0.8f * a(FacialAction::LipRound),
+                       0.5f * a(FacialAction::JawTension)});
+        if (base == "orbicularis_oris")
+            return mx({legacy(f.orbicularisOris), a(FacialAction::LipCompress),
+                       a(FacialAction::LipRound), a(FacialAction::LipProtrude)});
+        if (base == "depressor_anguli_oris")
+            return mx({legacy(f.depressorAnguliOris), a(FacialAction::Frown),
+                       left ? a(FacialAction::LipCornerDepressLeft) : a(FacialAction::LipCornerDepressRight)});
+        if (base == "depressor_labii_inferioris")
+            return mx({0.6f * (left ? a(FacialAction::LipCornerDepressLeft) : a(FacialAction::LipCornerDepressRight)),
+                       a(FacialAction::LowerLipDepress), 0.5f * a(FacialAction::Frown)});
+        if (base == "mentalis")
+            return mx({legacy(f.mentalis), a(FacialAction::ChinTension),
+                       a(FacialAction::MentalisContraction)});
+        if (base == "platysma")
+            return mx({legacy(f.platysma), a(FacialAction::PlatysmaActivation),
+                       0.2f * a(FacialAction::JawTension)});
+        if (base == "masseter")
+            return mx({legacy(f.masseter), a(FacialAction::JawClose),
+                       a(FacialAction::JawTension), 0.7f * a(FacialAction::Chew)});
         return -1.0f;
     }
 
@@ -5896,9 +6621,18 @@ SkeletonPose CharacterAnatomyBuilder::effectivePose(
     // Jaw opening drives the mandible joint (positive local X opens).
     const float chewWave = profile.face.chew *
         (0.5f + 0.5f * std::sin(2.0f * kPi * 1.2f * timeSeconds));
-    const float jawAmount = clamp01(profile.face.jawOpen + chewWave * 0.18f +
-                                    profile.face.speak * 0.08f *
-                                    (0.5f + 0.5f * std::sin(6.0f * timeSeconds)));
+    const float actionJawOpen =
+        profile.face.facialAction(FacialAction::JawOpen);
+    const float actionJawClose =
+        profile.face.facialAction(FacialAction::JawClose);
+    const float actionJawTension =
+        profile.face.facialAction(FacialAction::JawTension);
+    const float jawAmount = clamp01(
+        std::max(profile.face.jawOpen, actionJawOpen) +
+        chewWave * 0.18f +
+        profile.face.speak * 0.08f *
+            (0.5f + 0.5f * std::sin(6.0f * timeSeconds)) -
+        0.15f * actionJawClose - 0.05f * actionJawTension);
     if (jawAmount > 1.0e-4f) {
         const size_t idx = static_cast<size_t>(CharacterBoneId::Mandible);
         pose.localRotations[idx] = glm::normalize(

@@ -39,6 +39,7 @@ private:
 
     HumanCharacterStudioController* controller_ = nullptr;
     int section_ = 0;
+    int faceSubPage_ = 0;
     int selectedRegion_ = 0;
     int selectedBone_ = 0;
     int selectedMuscle_ = 0;

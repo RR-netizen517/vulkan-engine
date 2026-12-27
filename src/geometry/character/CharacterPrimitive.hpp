@@ -60,5 +60,11 @@ struct CharacterPrimitive {
     // packed into GPU word 4 .w (`boundsMinGroup.w`) without changing record
     // sizes.
     uint32_t surfaceSubId = 0u;
+    // CSG subtraction flag: when true the primitive is evaluated after the
+    // additive union of its domain and subtracted with smooth-max. Used for
+    // genuine recessed anatomical openings (nostrils, oral cavity, ear
+    // canals). The zero surface of cut primitives themselves is never
+    // rendered; only the cut boundary carved into the additive surface is.
+    bool subtractive = false;
     std::vector<CharacterSweepSample> sweep;
 };

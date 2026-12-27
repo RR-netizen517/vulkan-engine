@@ -729,6 +729,7 @@ const uint RM_CHAR_STYLE_TONGUE = 22u;
 const uint RM_CHAR_STYLE_LIGAMENT = 23u;
 const uint RM_CHAR_STYLE_EYE_CORNEA = 24u;
 const uint RM_CHAR_STYLE_EYELASH = 25u;
+const uint RM_CHAR_STYLE_LIP_VERMILION = 26u;
 
 bool rmDynIsCharacterType(uint type) {
     return type == RM_DYN_CAPSULE || type == RM_DYN_ELLIPSOID ||
@@ -818,6 +819,41 @@ float rmCharSmoothMin(float a, float b, float k) {
     if (!(k > 1.0e-6)) return min(a, b);
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float rmCharSmoothMax(float a, float b, float k) {
+    return -rmCharSmoothMin(-a, -b, k);
+}
+
+// Compact evaluator for subtractive CSG primitives (ellipsoid, sphere,
+// rounded box and tapered capsule). Kept separate from rmCharSdPrimitive so
+// inlining cut handling into every combined-field evaluation site does not
+// duplicate the large swept-tube/CurvedPlate evaluators.
+float rmCharSdCutPrimitive(vec3 worldPos, vec4 centerKind, vec4 rot,
+                           vec4 radiiBlend, vec4 bevelMeta,
+                           out float blendRadius) {
+    const uint kind = uint(centerKind.w + 0.5);
+    blendRadius = radiiBlend.w;
+    vec3 q = rmDynRotateInv(rot, worldPos - centerKind.xyz);
+    if (kind == 2u) return length(q) - max(radiiBlend.x, 1.0e-4);
+    if (kind == 1u) {
+        vec3 r = max(radiiBlend.xyz, vec3(1.0e-4));
+        float minR = min(r.x, min(r.y, r.z));
+        float k0 = length(q / r);
+        float k1 = length(q / (r * r));
+        float s = k1 > 1.0e-9 ? k0 / k1 : minR;
+        float w = smoothstep(0.35, 0.85, k0);
+        return (k0 - 1.0) * mix(minR, s, w);
+    }
+    if (kind == 3u) {
+        vec3 halfExtents = max(radiiBlend.xyz, vec3(1.0e-4));
+        return rmDynSdRoundBox(q, halfExtents, bevelMeta.x);
+    }
+    float halfLength = max(radiiBlend.z, 1.0e-4);
+    return rmDynSdRoundCone(q, vec3(0.0, -halfLength, 0.0),
+                            vec3(0.0, halfLength, 0.0),
+                            max(radiiBlend.x, 1.0e-4),
+                            max(radiiBlend.y, 1.0e-4));
 }
 
 float rmCharBoxDistance(vec3 p, vec3 mn, vec3 mx) {
@@ -977,6 +1013,10 @@ float rmCharEvalGroup(vec3 p, uint groupIndex, uint primOffset,
     float minHard = 1.0e30;
     uint minRegion = 0u;
     uint minSubId = 0u;
+    vec4 g3 = rmCharWords[gBase + 3u];
+    uint packedCuts = uint(g3.w + 0.5);
+    uint cutStart = packedCuts >> 8u;
+    uint cutCount = packedCuts & 255u;
     // Single fixed left-then-right BVH traversal. Leaf primitives are folded
     // in the deterministic tree order with the ordered polynomial smooth
     // union; a subtree is skipped only when its conservative lower bound is
@@ -1045,6 +1085,42 @@ float rmCharEvalGroup(vec3 p, uint groupIndex, uint primOffset,
                 stack[sp++] = right;
                 stack[sp++] = left;
             }
+        }
+    }
+    if (current < 1.0e29 && cutCount > 0u) {
+        const uint kMaxCuts = 8u;
+        uint nCuts = min(cutCount, kMaxCuts);
+        for (uint ci = 0u; ci < kMaxCuts; ++ci) {
+            if (ci >= nCuts) break;
+            uint pi = cutStart + ci;
+            if (pi >= primCount) break;
+            uint pBase = primOffset + pi * 7u;
+            vec4 c = rmCharWords[pBase];
+            vec4 rot = rmCharWords[pBase + 1u];
+            vec4 radii = rmCharWords[pBase + 2u];
+            vec4 bevel = rmCharWords[pBase + 3u];
+            // Conservative bounding-sphere rejection: a cut can only affect
+            // the smooth-max result when dCut < blend - current. Most rays
+            // are far from a given cut, so skip its full ellipsoid/box/capsule
+            // evaluator. The bounding radius is kind-aware (box corner radius
+            // / capsule end radius) so rejection stays conservative.
+            uint cutKind = uint(c.w + 0.5);
+            vec3 cutRadii = max(radii.xyz, vec3(1.0e-4));
+            float maxCutRadius;
+            if (cutKind == 3u) {
+                maxCutRadius = length(cutRadii);
+            } else if (cutKind == 0u) {
+                maxCutRadius = cutRadii.z + max(cutRadii.x, cutRadii.y);
+            } else {
+                maxCutRadius = max(cutRadii.x,
+                    max(cutRadii.y, cutRadii.z)) * 1.15;
+            }
+            float cutBound = length(p - c.xyz) - maxCutRadius;
+            if (cutBound > radii.w - current + 1.5e-3) continue;
+            float blendOut;
+            float dCut = rmCharSdCutPrimitive(p, c, rot, radii, bevel,
+                                              blendOut);
+            current = rmCharSmoothMax(current, -dCut, blendOut);
         }
     }
     if (current >= 1.0e29) return 1.0e30;
@@ -1535,6 +1611,7 @@ vec3 rmCharacterStyleAlbedo(uint style) {
     if (style == RM_CHAR_STYLE_GUMS) return vec3(0.62, 0.18, 0.20);
     if (style == RM_CHAR_STYLE_NAIL) return vec3(0.56, 0.40, 0.34);
     if (style == RM_CHAR_STYLE_EYELASH) return vec3(0.038, 0.026, 0.017);
+    if (style == RM_CHAR_STYLE_LIP_VERMILION) return vec3(0.48, 0.20, 0.19);
     if (style == RM_CHAR_STYLE_CARTILAGE) return vec3(0.72, 0.80, 0.82);
     if (style == RM_CHAR_STYLE_EYE_SCLERA) return vec3(0.64, 0.61, 0.56);
     if (style == RM_CHAR_STYLE_EYE_IRIS) return vec3(0.12, 0.20, 0.22);
@@ -1542,7 +1619,7 @@ vec3 rmCharacterStyleAlbedo(uint style) {
     if (style == RM_CHAR_STYLE_SKIN_EPIDERMIS || style == RM_CHAR_STYLE_SKIN)
         return vec3(0.44, 0.30, 0.245);
     if (style == RM_CHAR_STYLE_SKIN_DERMIS) return vec3(0.54, 0.27, 0.23);
-    if (style == RM_CHAR_STYLE_MUCOSA) return vec3(0.43, 0.205, 0.185);
+    if (style == RM_CHAR_STYLE_MUCOSA) return vec3(0.30, 0.12, 0.11);
     if (style == RM_CHAR_STYLE_TONGUE) return vec3(0.66, 0.22, 0.24);
     if (style == RM_CHAR_STYLE_LIGAMENT) return vec3(0.72, 0.68, 0.58);
     if (style == RM_CHAR_STYLE_EYE_CORNEA) return vec3(0.62, 0.72, 0.78);

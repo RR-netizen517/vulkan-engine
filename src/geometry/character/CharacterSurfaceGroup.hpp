@@ -45,6 +45,13 @@ struct CharacterSurfaceGroupId {
     static constexpr uint32_t kHairLashLeft = 23u;
     static constexpr uint32_t kHairLashRight = 24u;
 
+    // Facial cavity linings (visible through CSG-carved nostril, oral and
+    // external auditory openings).
+    static constexpr uint32_t kNasalVestibule = 25u;
+    static constexpr uint32_t kOralCavity = 26u;
+    static constexpr uint32_t kEarCanalLeft = 27u;
+    static constexpr uint32_t kEarCanalRight = 28u;
+
     // Range bases for per-structure / per-digit domains.
     static constexpr uint32_t kBoneBase = 100u;       // + bone index (133)
     static constexpr uint32_t kMuscleBase = 300u;     // + catalogue index
