@@ -7,6 +7,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "src/core/character/CharacterBoneId.hpp"
+#include "src/core/character/CharacterRegion.hpp"
 #include "src/core/character/SkeletonBone.hpp"
 #include "src/core/character/SkeletonPose.hpp"
 
@@ -37,6 +38,16 @@ public:
         const std::array<glm::mat4, kCharacterBoneCount>& world,
         CharacterBoneId id) const;
     glm::vec3 boneRestWorldPosition(CharacterBoneId id) const;
+    glm::vec3 designBoneRestPosition(CharacterBoneId id) const;
+    // Map a legacy 1.86 m-authored rest-space point onto the calibrated 1.75 m
+    // anthropometric rest skeleton (uniform stature scale plus arm/hand and
+    // foot segment calibration). Used for skeleton rest construction and
+    // for landmark conversion so authored landmarks stay on the body surface.
+    static glm::vec3 calibratedRestPoint(CharacterBoneId bone,
+                                         const glm::vec3& point);
+    static glm::vec3 calibratedRegionPoint(CharacterRegion region,
+                                           const glm::vec3& point);
+    static constexpr float statureScale() { return 1.75f / 1.857f; }
 
 private:
     void addBoneAt(CharacterBoneId id, int parent,
@@ -45,4 +56,5 @@ private:
                    const JointConstraint& joint);
 
     std::vector<SkeletonBone> bones_;
+    std::array<glm::vec3, kCharacterBoneCount> restDesign_{};
 };

@@ -1,6 +1,9 @@
 #include "src/core/character/AnatomicalLandmarkCatalogue.hpp"
 
+#include "src/core/character/CharacterSkeleton.hpp"
+
 #include <cmath>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -21,7 +24,9 @@ void addLandmark(std::vector<AnatomicalLandmark>& out,
     landmark.key = key;
     landmark.displayName = display;
     landmark.bone = bone;
-    landmark.localPosition = toLocal(restWorld, bone, worldPoint);
+    const glm::vec3 calibratedPoint =
+        CharacterSkeleton::calibratedRestPoint(bone, worldPoint);
+    landmark.localPosition = toLocal(restWorld, bone, calibratedPoint);
     landmark.layer = layer;
     landmark.region = region;
     landmark.left = left;

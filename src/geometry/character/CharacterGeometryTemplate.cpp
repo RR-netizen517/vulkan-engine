@@ -108,11 +108,17 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
         const float x = glm::dot(v, side);
         const float y = glm::dot(v, up);
         const float z = glm::dot(v, tangent);
-        const float metric = std::sqrt((x * x) / (ra * ra) +
-                                       (y * y) / (rb * rb) +
-                                       (z * z) / (cap * cap));
-        // Conservative elliptical distance: exact along the smallest radius
-        // direction, safely under-estimated elsewhere (1-Lipschitz bound).
+        const float ux = std::abs(x) / ra;
+        const float uy = std::abs(y) / rb;
+        const float power = std::clamp(p.profilePower, 2.0f, 4.0f);
+        float cross = std::sqrt(ux * ux + uy * uy);
+        if (power > 2.001f) {
+            cross = std::pow(std::pow(ux, power) + std::pow(uy, power),
+                             1.0f / power);
+        }
+        const float capZ = std::max(cap * std::clamp(p.sweepCapScale, 0.05f,
+                                                     1.5f), 1.0e-4f);
+        const float metric = std::sqrt(cross * cross + (z / capZ) * (z / capZ));
         const float distance = (metric - 1.0f) * cap;
         best = std::min(best, distance);
     }
@@ -161,6 +167,10 @@ void CharacterGeometryTemplate::sanitizeAndComputeBounds() {
             p.bevel = clampBevel(p.bevel, p.radii);
         } else if (p.kind == CharacterPrimitiveKind::SweptTube) {
             p.bevel = 0.0f;
+            if (!std::isfinite(p.profilePower)) p.profilePower = 2.0f;
+            p.profilePower = std::clamp(p.profilePower, 2.0f, 4.0f);
+            if (!std::isfinite(p.sweepCapScale)) p.sweepCapScale = 1.0f;
+            p.sweepCapScale = std::clamp(p.sweepCapScale, 0.05f, 1.5f);
             if (p.sweep.size() > kMaxSweepSamples)
                 p.sweep.resize(kMaxSweepSamples);
             for (CharacterSweepSample& sample : p.sweep) {
@@ -184,6 +194,8 @@ void CharacterGeometryTemplate::sanitizeAndComputeBounds() {
             }
         } else {
             p.bevel = 0.0f;
+            p.profilePower = 2.0f;
+            p.sweepCapScale = 1.0f;
         }
         if (!std::isfinite(p.blendRadius) || p.blendRadius < 0.0f)
             p.blendRadius = 0.0f;
@@ -381,6 +393,8 @@ uint64_t CharacterGeometryTemplate::computeContentHash() const {
             << p.rotation.z << "," << p.rotation.w
             << "|" << p.radii.x << "," << p.radii.y << "," << p.radii.z
             << "|" << p.blendRadius << "|" << p.bevel
+            << "|" << p.profilePower
+            << "|" << p.sweepCapScale
             << "|" << p.depthLayer << "|" << p.surfaceGroup;
         if (p.kind == CharacterPrimitiveKind::SweptTube) {
             out << "|s" << p.sweep.size();

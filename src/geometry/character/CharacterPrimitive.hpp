@@ -38,6 +38,13 @@ struct CharacterPrimitive {
     // are intentionally not used as connectivity keys.
     uint32_t surfaceGroup = 0u;
     float bevel = 0.0f;
+    // Cross-section exponent for SweptTube: 2 = ellipse, >2 = boxier
+    // superellipse (used for ribcage/pelvis/palms/soles).
+    float profilePower = 2.0f;
+    // SweptTube endpoint cap radius multiplier relative to min(width,thickness).
+    // Values < 1 flatten the axial end caps so adjacent region sweeps match
+    // without long capsule-cap overlap; 1 = standard rounded capsule caps.
+    float sweepCapScale = 1.0f;
     uint32_t depthLayer = 0;  // muscle depth: 0 superficial, 1 intermediate, 2 deep
     std::vector<CharacterSweepSample> sweep;
 };

@@ -107,11 +107,23 @@ void addOne(std::vector<FasciaDefinition>& out, const std::string& id,
     def.region = region;
     def.boneA = boneA;
     def.boneB = boneB;
-    def.pointALocal = toBoneLocal(restWorld, boneA, pointAWorld);
-    def.pointBLocal = toBoneLocal(restWorld, boneB, pointBWorld);
-    def.restPath = path;
-    def.thickness = thickness;
-    def.width = width;
+    const float scale = CharacterSkeleton::statureScale();
+    const glm::vec3 calibratedA =
+        CharacterSkeleton::calibratedRestPoint(boneA, pointAWorld);
+    const glm::vec3 calibratedB =
+        CharacterSkeleton::calibratedRestPoint(boneB, pointBWorld);
+    std::vector<glm::vec3> calibratedPath = path;
+    for (glm::vec3& p : calibratedPath)
+        p = CharacterSkeleton::calibratedRegionPoint(region, p);
+    if (!calibratedPath.empty()) {
+        calibratedPath.front() = calibratedA;
+        calibratedPath.back() = calibratedB;
+    }
+    def.pointALocal = toBoneLocal(restWorld, boneA, calibratedA);
+    def.pointBLocal = toBoneLocal(restWorld, boneB, calibratedB);
+    def.restPath = std::move(calibratedPath);
+    def.thickness = thickness * scale;
+    def.width = width * scale;
     def.stiffness = stiffness;
     def.wrapsJoint = wrapsJoint;
     out.push_back(std::move(def));

@@ -37,6 +37,13 @@ glm::quat JointConstraint::clampRotation(const glm::quat& localRotation) const {
     const float clampPitch = std::clamp(pitchDeg, limitMinDeg.x, limitMaxDeg.x);
     const float clampYaw = std::clamp(yawDeg, limitMinDeg.y, limitMaxDeg.y);
     const float clampRoll = std::clamp(rollDeg, limitMinDeg.z, limitMaxDeg.z);
+    // Avoid Euler round-trip drift when the rotation already lies inside the
+    // joint limits (important for analytic IK targets and deterministic
+    // finger/toe articulation).
+    if (pitchDeg == clampPitch && yawDeg == clampYaw &&
+        rollDeg == clampRoll) {
+        return glm::normalize(localRotation);
+    }
     const glm::quat qYaw =
         glm::angleAxis(glm::radians(clampYaw), glm::vec3(0.0f, 1.0f, 0.0f));
     const glm::quat qPitch =

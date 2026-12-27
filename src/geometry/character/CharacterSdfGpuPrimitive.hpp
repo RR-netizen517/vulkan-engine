@@ -11,9 +11,10 @@
 //   radiiBlend: xyz = primitive radii, w = smooth blend radius (metres)
 //   bevelMeta:  x = rounded-box bevel, y = sweep station start index,
 //               z = sweep station count, w = packed style + 32 * layer
-//   boundsMinGroup: xyz = tight local/world AABB min, w = surfaceGroup id
+//   boundsMinGroup: x = SweptTube cap scale, y = profilePower,
+//                   z = surfaceGroup id, w = 0
 //   boundsMaxRegion: xyz = tight AABB max, w = anatomical region index
-//   meta:       x = primitive index, y = conservative cull slope, zw = 0
+//   meta:       x = primitive index, y = conservative cull slope, z = bounding-sphere radius, w = min field value
 struct CharacterSdfGpuPrimitive {
     glm::vec4 centerKind{0.0f};
     glm::vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f};

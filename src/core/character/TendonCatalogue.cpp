@@ -135,10 +135,28 @@ void addOne(std::vector<TendonDefinition>& out, const std::string& id,
     def.layer = AnatomicalLayer::Tendon;
     def.originBone = originBone;
     def.insertionBone = insertionBone;
-    def.originLocal = toBoneLocal(restWorld, originBone, originWorld);
-    def.insertionLocal = toBoneLocal(restWorld, insertionBone, insertionWorld);
-    def.restPath = path;
-    def.radius = radius;
+    const bool alreadyCalibrated =
+        id.rfind("tendon.finger_", 0) == 0;
+    const float scale = CharacterSkeleton::statureScale();
+    glm::vec3 calibratedOrigin = originWorld;
+    glm::vec3 calibratedInsertion = insertionWorld;
+    std::vector<glm::vec3> calibratedPath = path;
+    if (!alreadyCalibrated) {
+        calibratedOrigin =
+            CharacterSkeleton::calibratedRestPoint(originBone, originWorld);
+        calibratedInsertion =
+            CharacterSkeleton::calibratedRestPoint(insertionBone, insertionWorld);
+        for (glm::vec3& p : calibratedPath)
+            p = CharacterSkeleton::calibratedRegionPoint(region, p);
+        if (!calibratedPath.empty()) {
+            calibratedPath.front() = calibratedOrigin;
+            calibratedPath.back() = calibratedInsertion;
+        }
+    }
+    def.originLocal = toBoneLocal(restWorld, originBone, calibratedOrigin);
+    def.insertionLocal = toBoneLocal(restWorld, insertionBone, calibratedInsertion);
+    def.restPath = std::move(calibratedPath);
+    def.radius = radius * scale;
     def.restTension = restTension;
     def.stretchStiffness = stiffness;
     def.wrapsJoint = wrapsJoint;

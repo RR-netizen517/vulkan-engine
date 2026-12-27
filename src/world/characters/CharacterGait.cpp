@@ -34,16 +34,6 @@ float wrap01(float value) {
     return r;
 }
 
-float ellipsoidLowestY(const glm::vec3& center, const glm::vec3& radii,
-                       float theta) {
-    const float c = std::cos(theta);
-    const float s = std::sin(theta);
-    const float cy = center.y * c - center.z * s;
-    const float ry = std::sqrt((radii.y * c) * (radii.y * c) +
-                               (radii.z * s) * (radii.z * s));
-    return cy - ry;
-}
-
 float footPitchAt(float legPhase, const CharacterGaitParameters& p) {
     const float stance = p.stanceFraction;
     if (legPhase < stance) {
@@ -169,16 +159,26 @@ void applyToeFlexion(SkeletonPose& pose, bool left, float extensionRad) {
 }  // namespace
 
 float CharacterGait::footSoleClearance(float footPitchRadians) {
-    // Matches the shared "foot" geometry template sole geometry:
-    // forefoot ellipsoid center (0,-0.04,0.035) radii (0.05,0.04,0.115),
-    // heel ellipsoid center (0,-0.03,-0.035) radii (0.052,0.05,0.055).
-    // Positive footPitchRadians means toes up; world foot rotation is Rx(-pitch).
+    // Sole contact envelope of the calibrated 1.75 m foot geometry relative
+    // to the ankle joint (ankle rest height 0.0754 m): heel, arch/ball and
+    // toe-pad contact points along the sole plane. Positive pitch means toes
+    // up; world foot rotation is Rx(-pitch).
     const float theta = -footPitchRadians;
-    const float fore = ellipsoidLowestY({0.0f, -0.040f, 0.035f},
-                                        {0.050f, 0.040f, 0.115f}, theta);
-    const float heel = ellipsoidLowestY({0.0f, -0.030f, -0.035f},
-                                        {0.052f, 0.050f, 0.055f}, theta);
-    return -std::min(fore, heel);
+    const float c = std::cos(theta);
+    const float s = std::sin(theta);
+    struct SolePoint { float y, z; };
+    const SolePoint points[] = {
+        {-0.0734f, -0.062f},  // heel
+        {-0.0714f,  0.020f},  // midfoot
+        {-0.0690f,  0.100f},  // metatarsal ball
+        {-0.0670f,  0.168f},  // toe pads / toe-off pivot
+    };
+    float lowest = 1.0e9f;
+    for (const SolePoint& p : points) {
+        const float rotatedY = p.y * c - p.z * s;
+        lowest = std::min(lowest, rotatedY);
+    }
+    return -lowest;
 }
 
 bool CharacterGait::evaluate(const CharacterSkeleton& skeleton,

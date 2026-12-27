@@ -829,7 +829,8 @@ float rmCharBoxDistance(vec3 p, vec3 mn, vec3 mx) {
 // width radii, upAThick/upBThick carry the baked in-plane up frames and
 // thickness radii. Each segment evaluates the conservative elliptical metric
 // (||v_local / (width, thickness, cap)|| - 1) * cap with cap = min(ra, rb).
-float rmCharSweptTube(vec3 q, uint sweepBase, uint start, uint count) {
+float rmCharSweptTube(vec3 q, uint sweepBase, uint start, uint count,
+                      float profilePower, float sweepCapScale) {
     if (count == 0u) return length(q) - 0.001;
     float best = 1.0e30;
     for (uint i = 0u; i < count; ++i) {
@@ -859,8 +860,15 @@ float rmCharSweptTube(vec3 q, uint sweepBase, uint start, uint count) {
         float x = dot(v, side);
         float y = dot(v, up);
         float z = dot(v, tangent);
-        float metric = sqrt(x * x / (ra * ra) + y * y / (rb * rb) +
-                            z * z / (cap * cap));
+        float ux = abs(x) / ra;
+        float uy = abs(y) / rb;
+        float cross = sqrt(ux * ux + uy * uy);
+        if (profilePower > 2.001) {
+            cross = pow(pow(ux, profilePower) + pow(uy, profilePower),
+                        1.0 / profilePower);
+        }
+        float capZ = max(cap * sweepCapScale, 1.0e-4);
+        float metric = sqrt(cross * cross + (z / capZ) * (z / capZ));
         best = min(best, (metric - 1.0) * cap);
     }
     return best;
@@ -868,6 +876,7 @@ float rmCharSweptTube(vec3 q, uint sweepBase, uint start, uint count) {
 
 float rmCharSdPrimitive(vec3 worldPos, vec4 centerKind, vec4 rot,
                         vec4 radiiBlend, vec4 bevelMeta, uint sweepOffset,
+                        float profilePower, float sweepCapScale,
                         out float blendRadius) {
     const uint kind = uint(centerKind.w + 0.5);
     blendRadius = radiiBlend.w;
@@ -889,7 +898,8 @@ float rmCharSdPrimitive(vec3 worldPos, vec4 centerKind, vec4 rot,
     if (kind == 4u) {
         uint start = uint(bevelMeta.y + 0.5);
         uint count = uint(bevelMeta.z + 0.5);
-        return rmCharSweptTube(q, sweepOffset, start, count);
+        return rmCharSweptTube(q, sweepOffset, start, count, profilePower,
+                               sweepCapScale);
     }
     // Tapered capsule / round cone (kind 0).
     float halfLength = max(radiiBlend.z, 1.0e-4);
@@ -906,40 +916,35 @@ float rmCharEvalGroup(vec3 p, uint groupIndex, uint primOffset,
     vec4 g0 = rmCharWords[gBase];
     vec4 g2 = rmCharWords[gBase + 2u];
     uint root = uint(g0.w + 0.5);
-    float current = 1.0e30;
-    int stack[16];
-    int sp = 0;
-    stack[sp++] = int(root);
-    while (sp > 0) {
-        int ni = stack[--sp];
-        if (ni < 0 || uint(ni) >= primNodeCount) continue;
-        uint nBase = primNodeOffset + uint(ni) * 4u;
-        vec4 n0 = rmCharWords[nBase];
-        vec4 n1 = rmCharWords[nBase + 1u];
-        vec4 n2 = rmCharWords[nBase + 2u];
-        vec4 n3 = rmCharWords[nBase + 3u];
-        vec3 mn = n0.xyz;
-        vec3 mx = n1.xyz;
-        uint count = uint(n1.w + 0.5);
-        float maxBlend = n2.z;
-        float minCull = n2.w;
-        if (current < 1.0e29) {
-            float dbox = rmCharBoxDistance(p, mn, mx);
-            float lb = dbox > 1.0e-7 ? minCull * dbox : n3.x;
-            if (lb >= current + maxBlend) continue;
-        }
-        if (count > 0u) {
-            uint start = uint(n0.w + 0.5);
-            for (uint i = 0u; i < count; ++i) {
-                uint pi = start + i;
-                if (pi >= primCount) break;
-                uint pBase = primOffset + pi * 7u;
-                vec4 c = rmCharWords[pBase];
-                vec4 rot = rmCharWords[pBase + 1u];
-                vec4 radii = rmCharWords[pBase + 2u];
-                vec4 bevel = rmCharWords[pBase + 3u];
-                vec4 meta = rmCharWords[pBase + 6u];
-                if (current < 1.0e29) {
+    float groupMaxBlend = g2.x;
+    // Pass 1: nearest-first hard-min search for the exact minimum primitive
+    // distance (cheap reference for exact fixed-order pruning below).
+    float minDistance = 1.0e30;
+    {
+        int stack[16];
+        int sp = 0;
+        stack[sp++] = int(root);
+        while (sp > 0) {
+            int ni = stack[--sp];
+            if (ni < 0 || uint(ni) >= primNodeCount) continue;
+            uint nBase = primNodeOffset + uint(ni) * 4u;
+            vec4 n0 = rmCharWords[nBase];
+            vec4 n1 = rmCharWords[nBase + 1u];
+            vec4 n2 = rmCharWords[nBase + 2u];
+            vec4 n3 = rmCharWords[nBase + 3u];
+            uint count = uint(n1.w + 0.5);
+            float dbox = rmCharBoxDistance(p, n0.xyz, n1.xyz);
+            float nodeLb = dbox > 1.0e-7 ? n2.w * dbox : n3.x;
+            if (minDistance < 1.0e29 && nodeLb >= minDistance) continue;
+            if (count > 0u) {
+                uint start = uint(n0.w + 0.5);
+                for (uint i = 0u; i < count; ++i) {
+                    uint pi = start + i;
+                    if (pi >= primCount) break;
+                    uint pBase = primOffset + pi * 7u;
+                    vec4 c = rmCharWords[pBase];
+                    vec4 radii = rmCharWords[pBase + 2u];
+                    vec4 meta = rmCharWords[pBase + 6u];
                     float distC = length(p - c.xyz);
                     uint kind = uint(c.w + 0.5);
                     vec3 boundRadii = kind == 1u
@@ -954,36 +959,110 @@ float rmCharEvalGroup(vec3 p, uint groupIndex, uint primOffset,
                     } else {
                         lb = max(meta.w, meta.y * x);
                     }
-                    if (lb >= current + radii.w) continue;
+                    if (minDistance < 1.0e29 && lb >= minDistance) continue;
+                    // Evaluate raw primitive distance (out style is ignored).
+                    float blend;
+                    float d = rmCharSdPrimitive(p, c, rmCharWords[pBase + 1u],
+                                                radii, rmCharWords[pBase + 3u],
+                                                sweepOffset,
+                                                rmCharWords[pBase + 4u].y,
+                                                rmCharWords[pBase + 4u].x,
+                                                blend);
+                    if (d < minDistance) minDistance = d;
                 }
-                float blend;
-                float d = rmCharSdPrimitive(p, c, rot, radii, bevel, sweepOffset,
-                                            blend);
-                current = current >= 1.0e29
-                    ? d : rmCharSmoothMin(current, d, blend);
+            } else {
+                int left = int(n2.x + 0.5);
+                int right = int(n2.y + 0.5);
+                if (sp + 2 <= 16) {
+                    float dl = 1.0e30;
+                    float dr = 1.0e30;
+                    if (left >= 0 && uint(left) < primNodeCount) {
+                        uint cb = primNodeOffset + uint(left) * 4u;
+                        dl = rmCharBoxDistance(p, rmCharWords[cb].xyz,
+                                               rmCharWords[cb + 1u].xyz);
+                    }
+                    if (right >= 0 && uint(right) < primNodeCount) {
+                        uint cb = primNodeOffset + uint(right) * 4u;
+                        dr = rmCharBoxDistance(p, rmCharWords[cb].xyz,
+                                               rmCharWords[cb + 1u].xyz);
+                    }
+                    if (dl <= dr) {
+                        stack[sp++] = right;
+                        stack[sp++] = left;
+                    } else {
+                        stack[sp++] = left;
+                        stack[sp++] = right;
+                    }
+                }
             }
-        } else {
-            int left = int(n2.x + 0.5);
-            int right = int(n2.y + 0.5);
-            if (sp + 2 <= 16) {
-                float dl = 1.0e30;
-                float dr = 1.0e30;
-                if (left >= 0 && uint(left) < primNodeCount) {
-                    uint cb = primNodeOffset + uint(left) * 4u;
-                    dl = rmCharBoxDistance(p, rmCharWords[cb].xyz,
-                                           rmCharWords[cb + 1u].xyz);
+        }
+    }
+    if (minDistance >= 1.0e29) return 1.0e30;
+    // Pass 2: fixed left-then-right traversal for the exact ordered smooth
+    // union; pruning is exact via current + nodeMaxBlend and
+    // minDistance + groupMaxBlend.
+    float current = 1.0e30;
+    {
+        int stack[16];
+        int sp = 0;
+        stack[sp++] = int(root);
+        while (sp > 0) {
+            int ni = stack[--sp];
+            if (ni < 0 || uint(ni) >= primNodeCount) continue;
+            uint nBase = primNodeOffset + uint(ni) * 4u;
+            vec4 n0 = rmCharWords[nBase];
+            vec4 n1 = rmCharWords[nBase + 1u];
+            vec4 n2 = rmCharWords[nBase + 2u];
+            vec4 n3 = rmCharWords[nBase + 3u];
+            uint count = uint(n1.w + 0.5);
+            float maxBlend = n2.z;
+            float dbox = rmCharBoxDistance(p, n0.xyz, n1.xyz);
+            float lb = dbox > 1.0e-7 ? n2.w * dbox : n3.x;
+            if (lb >= minDistance + groupMaxBlend) continue;
+            if (current < 1.0e29 && lb >= current + maxBlend) continue;
+            if (count > 0u) {
+                uint start = uint(n0.w + 0.5);
+                for (uint i = 0u; i < count; ++i) {
+                    uint pi = start + i;
+                    if (pi >= primCount) break;
+                    uint pBase = primOffset + pi * 7u;
+                    vec4 c = rmCharWords[pBase];
+                    vec4 rot = rmCharWords[pBase + 1u];
+                    vec4 radii = rmCharWords[pBase + 2u];
+                    vec4 bevel = rmCharWords[pBase + 3u];
+                    vec4 profile = rmCharWords[pBase + 4u];
+                    vec4 meta = rmCharWords[pBase + 6u];
+                    float distC = length(p - c.xyz);
+                    uint kind = uint(c.w + 0.5);
+                    vec3 boundRadii = kind == 1u
+                        ? max(radii.xyz, vec3(1.0e-4)) : radii.xyz;
+                    float maxR = kind == 1u
+                        ? max(boundRadii.x, max(boundRadii.y, boundRadii.z))
+                        : meta.z;
+                    float x = distC - maxR;
+                    float primLb = meta.w;
+                    if (kind == 1u || kind == 4u) {
+                        if (x > 0.0) primLb = meta.y * x;
+                    } else {
+                        primLb = max(meta.w, meta.y * x);
+                    }
+                    float blendRadius = radii.w;
+                    if (primLb >= minDistance + groupMaxBlend) continue;
+                    if (current < 1.0e29 &&
+                        primLb >= current + blendRadius) continue;
+                    float blend;
+                    float d = rmCharSdPrimitive(p, c, rot, radii, bevel,
+                                                sweepOffset, profile.y,
+                                                profile.x, blend);
+                    current = current >= 1.0e29
+                        ? d : rmCharSmoothMin(current, d, blend);
                 }
-                if (right >= 0 && uint(right) < primNodeCount) {
-                    uint cb = primNodeOffset + uint(right) * 4u;
-                    dr = rmCharBoxDistance(p, rmCharWords[cb].xyz,
-                                           rmCharWords[cb + 1u].xyz);
-                }
-                if (dl <= dr) {
+            } else {
+                int left = int(n2.x + 0.5);
+                int right = int(n2.y + 0.5);
+                if (sp + 2 <= 16) {
                     stack[sp++] = right;
                     stack[sp++] = left;
-                } else {
-                    stack[sp++] = left;
-                    stack[sp++] = right;
                 }
             }
         }
@@ -1385,7 +1464,7 @@ vec3 rmCharacterStyleAlbedo(uint style) {
     if (style == RM_CHAR_STYLE_SHIRT) return vec3(0.12, 0.29, 0.42);
     if (style == RM_CHAR_STYLE_PANTS) return vec3(0.10, 0.12, 0.17);
     if (style == RM_CHAR_STYLE_SHOES) return vec3(0.055, 0.050, 0.045);
-    if (style == RM_CHAR_STYLE_HAIR) return vec3(0.045, 0.032, 0.022);
+    if (style == RM_CHAR_STYLE_HAIR) return vec3(0.085, 0.055, 0.035);
     if (style == RM_CHAR_STYLE_EYE) return vec3(0.070, 0.058, 0.048);
     if (style == RM_CHAR_STYLE_BONE) return vec3(0.82, 0.78, 0.66);
     if (style == RM_CHAR_STYLE_MUSCLE) return vec3(0.46, 0.085, 0.075);
@@ -1395,19 +1474,19 @@ vec3 rmCharacterStyleAlbedo(uint style) {
     if (style == RM_CHAR_STYLE_VISCERAL_FAT) return vec3(0.78, 0.56, 0.30);
     if (style == RM_CHAR_STYLE_TEETH) return vec3(0.86, 0.84, 0.76);
     if (style == RM_CHAR_STYLE_GUMS) return vec3(0.62, 0.18, 0.20);
-    if (style == RM_CHAR_STYLE_NAIL) return vec3(0.62, 0.48, 0.41);
+    if (style == RM_CHAR_STYLE_NAIL) return vec3(0.52, 0.38, 0.33);
     if (style == RM_CHAR_STYLE_CARTILAGE) return vec3(0.72, 0.80, 0.82);
-    if (style == RM_CHAR_STYLE_EYE_SCLERA) return vec3(0.88, 0.86, 0.82);
-    if (style == RM_CHAR_STYLE_EYE_IRIS) return vec3(0.20, 0.30, 0.38);
+    if (style == RM_CHAR_STYLE_EYE_SCLERA) return vec3(0.80, 0.78, 0.73);
+    if (style == RM_CHAR_STYLE_EYE_IRIS) return vec3(0.17, 0.27, 0.28);
     if (style == RM_CHAR_STYLE_EYE_PUPIL) return vec3(0.012, 0.012, 0.016);
     if (style == RM_CHAR_STYLE_SKIN_EPIDERMIS || style == RM_CHAR_STYLE_SKIN)
-        return vec3(0.55, 0.36, 0.28);
+        return vec3(0.44, 0.30, 0.245);
     if (style == RM_CHAR_STYLE_SKIN_DERMIS) return vec3(0.54, 0.27, 0.23);
-    if (style == RM_CHAR_STYLE_MUCOSA) return vec3(0.58, 0.28, 0.25);
+    if (style == RM_CHAR_STYLE_MUCOSA) return vec3(0.43, 0.205, 0.185);
     if (style == RM_CHAR_STYLE_TONGUE) return vec3(0.66, 0.22, 0.24);
     if (style == RM_CHAR_STYLE_LIGAMENT) return vec3(0.72, 0.68, 0.58);
     if (style == RM_CHAR_STYLE_EYE_CORNEA) return vec3(0.80, 0.86, 0.90);
-    return vec3(0.55, 0.36, 0.28);
+    return vec3(0.44, 0.30, 0.245);
 }
 
 // Approximate diffuse/reflection albedo of a dynamic body at a world point,

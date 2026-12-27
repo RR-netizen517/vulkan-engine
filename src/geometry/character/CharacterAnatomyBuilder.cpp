@@ -336,7 +336,8 @@ CharacterPrimitive spherePrimitive(const glm::vec3& center, float radius,
 CharacterPrimitive sweptTubePrimitive(
     std::vector<CharacterSweepSample> samples, CharacterMaterialStyle style,
     AnatomicalLayer layer, CharacterRegion region, CharacterBoneId bone,
-    float blendRadius = 0.0f) {
+    float blendRadius = 0.0f, float profilePower = 2.0f,
+    float sweepCapScale = 1.0f) {
     if (samples.size() < 2) {
         if (samples.empty()) {
             return spherePrimitive(glm::vec3(0.0f), 0.01f, style, layer, region,
@@ -352,6 +353,8 @@ CharacterPrimitive sweptTubePrimitive(
         fallback.radii = glm::vec3(samples[0].radii.x, samples[0].radii.y, r);
         samples[0].position = glm::vec3(0.0f);
         fallback.sweep = std::move(samples);
+        fallback.profilePower = std::clamp(profilePower, 2.0f, 4.0f);
+        fallback.sweepCapScale = std::clamp(sweepCapScale, 0.05f, 1.5f);
         return fallback;
     }
     glm::vec3 centroid(0.0f);
@@ -392,6 +395,8 @@ CharacterPrimitive sweptTubePrimitive(
         sample.position -= centroid;
         p.sweep.push_back(sample);
     }
+    p.profilePower = std::clamp(profilePower, 2.0f, 4.0f);
+    p.sweepCapScale = std::clamp(sweepCapScale, 0.05f, 1.5f);
     return p;
 }
 
@@ -567,11 +572,11 @@ public:
 
     std::vector<CharacterPrimitive> run() {
         staticPrimitives.clear();
+        runtimePrimitives.clear();
         buildStaticBoneLayer();
         buildStaticFatLayer();
         buildStaticSkinLayer();
         buildStaticFacialLayer();
-        buildAnatomicalFaceDetails();
         buildAnatomicalTorsoDetails();
         buildAnatomicalLimbDetails();
         buildStaticHandsLayer();
@@ -580,10 +585,14 @@ public:
         buildStaticHairLayer();
 
         // Transform static rest-space primitives through their owning bone
-        // delta and apply breathing/heartbeat soft-tissue expansion.
-        for (CharacterPrimitive p : staticPrimitives) {
-            if (!includes(p.region)) continue;
+        // delta and apply breathing/heartbeat soft-tissue expansion. Legacy
+        // design-space primitives (authored for the original 1.86 m skeleton)
+        // are first remapped onto the calibrated 1.75 m rest skeleton;
+        // runtime-authored primitives already live in calibrated space.
+        const auto emitStatic = [&](CharacterPrimitive p, bool designSpace) {
+            if (!includes(p.region)) return;
             finalizeSurfaceGroup(p);
+            if (designSpace) mapDesignPrimitiveToRuntime(p);
             const size_t bi = static_cast<size_t>(p.bone);
             const glm::mat4 delta = posedWorld[bi] *
                                     glm::inverse(restWorld[bi]);
@@ -593,7 +602,11 @@ public:
             p.rotation = glm::normalize(deltaRot * p.rotation);
             applyBreathingToPrimitive(p);
             out.push_back(std::move(p));
-        }
+        };
+        for (CharacterPrimitive& p : staticPrimitives)
+            emitStatic(std::move(p), true);
+        for (CharacterPrimitive& p : runtimePrimitives)
+            emitStatic(std::move(p), false);
 
         buildDynamicMuscles();
         buildDynamicTendons();
@@ -634,6 +647,7 @@ private:
     std::array<glm::quat, kCharacterBoneCount> posedRot{};
     SkeletonPose effective;
     std::vector<CharacterPrimitive> staticPrimitives;
+    std::vector<CharacterPrimitive> runtimePrimitives;
     std::vector<CharacterPrimitive> out;
     std::vector<MuscleDefinition> muscles;
     std::vector<TendonDefinition> tendons;
@@ -643,8 +657,34 @@ private:
         return filter == CharacterRegion::Count || filter == region;
     }
 
+    // Legacy design-space rest position (original 1.86 m authoring table).
     glm::vec3 restPos(CharacterBoneId bone) const {
+        return skeleton.designBoneRestPosition(bone);
+    }
+
+    // Calibrated 1.75 m runtime rest position.
+    glm::vec3 runtimeRestPos(CharacterBoneId bone) const {
         return glm::vec3(restWorld[static_cast<size_t>(bone)][3]);
+    }
+
+    void mapDesignPrimitiveToRuntime(CharacterPrimitive& p) const {
+        const glm::vec3 originalCenter = p.center;
+        const glm::vec3 mappedCenter =
+            CharacterSkeleton::calibratedRegionPoint(p.region, originalCenter);
+        const float scale = CharacterSkeleton::statureScale();
+        if (p.kind == CharacterPrimitiveKind::SweptTube) {
+            for (CharacterSweepSample& sample : p.sweep) {
+                const glm::vec3 worldSample = originalCenter + sample.position;
+                const glm::vec3 mappedWorld =
+                    CharacterSkeleton::calibratedRegionPoint(p.region, worldSample);
+                sample.position = mappedWorld - mappedCenter;
+                sample.radii *= scale;
+            }
+        }
+        p.center = mappedCenter;
+        p.radii *= scale;
+        p.bevel *= scale;
+        p.blendRadius *= scale;
     }
 
     glm::quat restQ(CharacterBoneId bone) const {
@@ -1206,7 +1246,7 @@ private:
             layout.dirMid = layout.dirProx;
             layout.dirDist = layout.dirProx;
             layout.lenMid = 0.0f;
-            layout.tipLen = 0.021f * scale;
+            layout.tipLen = 0.018f * scale;
         } else {
             const CharacterBoneId prox[5] = {p1, p2, p3, p4, p5};
             const CharacterBoneId mid[5] = {d1, m2, m3, m4, m5};
@@ -1297,6 +1337,153 @@ private:
                                                       : layout.dirProx;
             layout.dirDist = layout.dirMid;
             layout.tipLen = 0.022f * scale;
+        }
+        return layout;
+    }
+
+    HandDigitLayout handDigitRuntime(bool left, int digit) const {
+        HandDigitLayout layout;
+        layout.thumb = digit == 0;
+        const HandParameters& hand = left ? profile.leftHand : profile.rightHand;
+        const auto boneAt = [&](CharacterBoneId l) {
+            return left ? l : mirrorBone(l);
+        };
+        const CharacterBoneId p1 = boneAt(CharacterBoneId::LeftThumbProximal);
+        const CharacterBoneId d1 = boneAt(CharacterBoneId::LeftThumbDistal);
+        const CharacterBoneId p2 = boneAt(CharacterBoneId::LeftIndexProximal);
+        const CharacterBoneId m2 = boneAt(CharacterBoneId::LeftIndexMiddle);
+        const CharacterBoneId d2 = boneAt(CharacterBoneId::LeftIndexDistal);
+        const CharacterBoneId p3 = boneAt(CharacterBoneId::LeftMiddleProximal);
+        const CharacterBoneId m3 = boneAt(CharacterBoneId::LeftMiddleMiddle);
+        const CharacterBoneId d3 = boneAt(CharacterBoneId::LeftMiddleDistal);
+        const CharacterBoneId p4 = boneAt(CharacterBoneId::LeftRingProximal);
+        const CharacterBoneId m4 = boneAt(CharacterBoneId::LeftRingMiddle);
+        const CharacterBoneId d4 = boneAt(CharacterBoneId::LeftRingDistal);
+        const CharacterBoneId p5 = boneAt(CharacterBoneId::LeftLittleProximal);
+        const CharacterBoneId m5 = boneAt(CharacterBoneId::LeftLittleMiddle);
+        const CharacterBoneId d5 = boneAt(CharacterBoneId::LeftLittleDistal);
+        const CharacterBoneId metas[5] = {
+            boneAt(CharacterBoneId::LeftMetacarpal1),
+            boneAt(CharacterBoneId::LeftMetacarpal2),
+            boneAt(CharacterBoneId::LeftMetacarpal3),
+            boneAt(CharacterBoneId::LeftMetacarpal4),
+            boneAt(CharacterBoneId::LeftMetacarpal5)};
+        const CharacterRegion regions[5] = {
+            left ? CharacterRegion::LeftThumb : CharacterRegion::RightThumb,
+            left ? CharacterRegion::LeftIndexFinger : CharacterRegion::RightIndexFinger,
+            left ? CharacterRegion::LeftMiddleFinger : CharacterRegion::RightMiddleFinger,
+            left ? CharacterRegion::LeftRingFinger : CharacterRegion::RightRingFinger,
+            left ? CharacterRegion::LeftLittleFinger : CharacterRegion::RightLittleFinger};
+        layout.region = regions[digit];
+        layout.metacarpal = metas[digit];
+        const FingerParameters& fp = hand.fingers[static_cast<size_t>(digit)];
+        layout.parameters = &fp;
+        const float scale = fp.lengthScale;
+        if (digit == 0) {
+            layout.proximal = p1;
+            layout.middle = d1;
+            layout.distal = d1;
+            layout.mcp = runtimeRestPos(p1);
+            layout.pip = runtimeRestPos(d1);
+            layout.dip = layout.pip;
+            const glm::vec3 v = layout.pip - layout.mcp;
+            layout.lenProx = std::max(glm::length(v), 0.010f) * scale;
+            layout.dirProx = glm::length(v) > 1.0e-5f ? glm::normalize(v)
+                                                      : glm::vec3(0, -1, 0);
+            layout.dirMid = layout.dirProx;
+            layout.dirDist = layout.dirProx;
+            layout.lenMid = 0.0f;
+            layout.tipLen = 0.021f * scale;
+        } else {
+            const CharacterBoneId prox[5] = {p1, p2, p3, p4, p5};
+            const CharacterBoneId mid[5] = {d1, m2, m3, m4, m5};
+            const CharacterBoneId dist[5] = {d1, d2, d3, d4, d5};
+            layout.proximal = prox[digit];
+            layout.middle = mid[digit];
+            layout.distal = dist[digit];
+            layout.mcp = runtimeRestPos(layout.proximal);
+            layout.pip = runtimeRestPos(layout.middle);
+            layout.dip = runtimeRestPos(layout.distal);
+            const glm::vec3 vp = layout.pip - layout.mcp;
+            const glm::vec3 vm = layout.dip - layout.pip;
+            layout.lenProx = std::max(glm::length(vp), 0.014f) * scale;
+            layout.lenMid = std::max(glm::length(vm), 0.010f) * scale;
+            layout.dirProx = glm::length(vp) > 1.0e-5f ? glm::normalize(vp)
+                                                       : glm::vec3(0, -1, 0);
+            layout.dirMid = glm::length(vm) > 1.0e-5f ? glm::normalize(vm)
+                                                      : layout.dirProx;
+            layout.dirDist = layout.dirMid;
+            layout.tipLen = 0.0155f * scale;
+        }
+        return layout;
+    }
+
+    FootToeLayout footToeRuntime(bool left, int toe) const {
+        FootToeLayout layout;
+        layout.hallux = toe == 0;
+        const FootParameters& foot = left ? profile.leftFoot : profile.rightFoot;
+        const auto boneAt = [&](CharacterBoneId l) {
+            return left ? l : mirrorBone(l);
+        };
+        const CharacterBoneId metas[5] = {
+            boneAt(CharacterBoneId::LeftMetatarsal1),
+            boneAt(CharacterBoneId::LeftMetatarsal2),
+            boneAt(CharacterBoneId::LeftMetatarsal3),
+            boneAt(CharacterBoneId::LeftMetatarsal4),
+            boneAt(CharacterBoneId::LeftMetatarsal5)};
+        const CharacterBoneId h1p = boneAt(CharacterBoneId::LeftHalluxProximal);
+        const CharacterBoneId h1d = boneAt(CharacterBoneId::LeftHalluxDistal);
+        const CharacterBoneId p2 = boneAt(CharacterBoneId::LeftToe2Proximal);
+        const CharacterBoneId m2t = boneAt(CharacterBoneId::LeftToe2Middle);
+        const CharacterBoneId d2 = boneAt(CharacterBoneId::LeftToe2Distal);
+        const CharacterBoneId p3 = boneAt(CharacterBoneId::LeftToe3Proximal);
+        const CharacterBoneId m3t = boneAt(CharacterBoneId::LeftToe3Middle);
+        const CharacterBoneId d3 = boneAt(CharacterBoneId::LeftToe3Distal);
+        const CharacterBoneId p4 = boneAt(CharacterBoneId::LeftToe4Proximal);
+        const CharacterBoneId m4t = boneAt(CharacterBoneId::LeftToe4Middle);
+        const CharacterBoneId d4 = boneAt(CharacterBoneId::LeftToe4Distal);
+        const CharacterBoneId p5 = boneAt(CharacterBoneId::LeftToe5Proximal);
+        const CharacterBoneId m5t = boneAt(CharacterBoneId::LeftToe5Middle);
+        const CharacterBoneId d5 = boneAt(CharacterBoneId::LeftToe5Distal);
+        layout.metacarpal = metas[toe];
+        layout.region = left ? CharacterRegion::LeftFootToes
+                             : CharacterRegion::RightFootToes;
+        const float scale = foot.toeLengthScale[static_cast<size_t>(toe)];
+        if (toe == 0) {
+            layout.proximal = h1p;
+            layout.middle = h1d;
+            layout.distal = h1d;
+            layout.mtp = runtimeRestPos(h1p);
+            layout.pip = runtimeRestPos(h1d);
+            layout.dip = layout.pip;
+            const glm::vec3 v = layout.pip - layout.mtp;
+            layout.lenProx = std::max(glm::length(v), 0.015f) * scale;
+            layout.dirProx = glm::length(v) > 1.0e-5f ? glm::normalize(v)
+                                                      : glm::vec3(0, 0, 1);
+            layout.dirMid = layout.dirProx;
+            layout.dirDist = layout.dirProx;
+            layout.lenMid = 0.0f;
+            layout.tipLen = 0.019f * scale;
+        } else {
+            const CharacterBoneId prox[5] = {h1p, p2, p3, p4, p5};
+            const CharacterBoneId mid[5] = {h1d, m2t, m3t, m4t, m5t};
+            const CharacterBoneId dist[5] = {h1d, d2, d3, d4, d5};
+            layout.proximal = prox[toe];
+            layout.middle = mid[toe];
+            layout.distal = dist[toe];
+            layout.mtp = runtimeRestPos(layout.proximal);
+            layout.pip = runtimeRestPos(layout.middle);
+            layout.dip = runtimeRestPos(layout.distal);
+            const glm::vec3 vp = layout.pip - layout.mtp;
+            const glm::vec3 vm = layout.dip - layout.pip;
+            layout.lenProx = std::max(glm::length(vp), 0.012f) * scale;
+            layout.lenMid = std::max(glm::length(vm), 0.008f) * scale;
+            layout.dirProx = glm::length(vp) > 1.0e-5f ? glm::normalize(vp)
+                                                       : glm::vec3(0, 0, 1);
+            layout.dirMid = glm::length(vm) > 1.0e-5f ? glm::normalize(vm)
+                                                      : layout.dirProx;
+            layout.dirDist = layout.dirMid;
+            layout.tipLen = 0.015f * scale;
         }
         return layout;
     }
@@ -1487,167 +1674,171 @@ private:
     }
 
     void buildAnatomicalTorsoDetails() {
-        const BodyProportions& prop = profile.proportions;
         const FatDistribution& fat = profile.fat;
         const float torsoF = profile.morphology.torsoVolume;
-        const float shoulderF = profile.morphology.shoulderFactor();
-        const float chestHalf = prop.chestWidth * 0.52f * torsoF;
-        const float chestDepth = prop.chestDepth * 0.55f * torsoF;
-        const float waistHalf = prop.waistWidth * 0.47f * torsoF;
-        const float waistDepth = prop.waistDepth * 0.50f * torsoF;
-        const float hipHalf = prop.hipWidth * 0.49f * torsoF;
-        const float hipDepth = prop.hipDepth * 0.48f * torsoF;
-        const float tThorax = fat.silhouetteOffset(CharacterRegion::Thorax, false);
-        const float tAbd = fat.silhouetteOffset(CharacterRegion::Abdomen, false);
-        const float tPelvis = fat.silhouetteOffset(CharacterRegion::Pelvis, false);
-        const float visceral = fat.visceralExpansion();
+        const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
+        const glm::quat id(1.0f, 0.0f, 0.0f, 0.0f);
         const float thoraxTone = definitionTone(CharacterRegion::Thorax);
         const float abdomenTone = definitionTone(CharacterRegion::Abdomen);
         const float pelvisTone = definitionTone(CharacterRegion::Pelvis);
-        const float chestFront = 0.006f + chestDepth * 1.03f + tThorax * 0.95f;
-        const float chestBack = 0.006f - chestDepth * 1.03f - tThorax * 0.95f;
-        const float waistFront = 0.010f + waistDepth * 1.02f + tAbd * 0.85f +
-                                 visceral * 0.55f;
-        const float waistBack = -0.010f - waistDepth * 1.02f - tAbd * 0.85f -
-                                visceral * 0.55f;
-        const float hipBack = -0.003f - hipDepth * 1.02f - tPelvis * 0.85f;
-        const float hipFront = 0.0f + hipDepth * 0.98f + tPelvis * 0.80f;
-        const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
-        const glm::quat id(1.0f, 0.0f, 0.0f, 0.0f);
-        const auto frontZAt = [&](float y) {
-            if (y >= 1.535f) return chestFront * 0.55f;
-            if (y >= 1.470f) return chestFront * 0.78f;
-            if (y >= 1.335f) return glm::mix(chestFront * 0.94f, chestFront,
-                                             (y - 1.335f) / 0.135f);
-            if (y >= 1.270f) return chestFront * 0.95f;
-            if (y >= 1.035f) return glm::mix(waistFront, chestFront * 0.95f,
-                                             (y - 1.035f) / 0.235f);
-            if (y >= 0.90f) return glm::mix(hipFront, waistFront,
-                                            (y - 0.90f) / 0.135f);
-            return hipFront;
+        const float pScale = 0.58f + 0.42f * thoraxTone;
+        const float abScale = 0.52f + 0.48f * abdomenTone;
+        const float gScale = 0.68f + 0.32f * pelvisTone;
+        const auto add = [&](const CharacterPrimitive& p) {
+            addRuntimeSkinPrimitive(p);
         };
-        for (int s = -1; s <= 1; s += 2) {
-            // Clavicle ridge from sternal notch to acromion.
-            addSkinLobe(
-                {{s * 0.020f, 1.492f, chestFront * 0.76f},
-                 {s * 0.085f, 1.503f, chestFront * 0.58f},
-                 {s * 0.152f, 1.492f, 0.036f}},
-                0.0068f, 0.0052f, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, {0.0f, 0.15f, 0.99f}, 0.024f);
-            // Trapezius upper slope: neck base to shoulder/acromion.
-            addSkinLobe(
-                {{s * 0.026f * torsoF, 1.542f, -0.008f},
-                 {s * 0.095f * torsoF, 1.523f, -0.034f},
-                 {s * 0.170f * torsoF, 1.492f, -0.018f}},
-                0.022f * shoulderF, 0.014f, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, {s * 0.15f, 0.30f, 0.94f}, 0.038f,
-                true);
-            // Pectoralis major: clavicular + sternocostal fullness blended
-            // broadly into the chest envelope.
-            const float pScale = 0.60f + 0.40f * thoraxTone;
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * chestHalf * 0.38f, 1.410f, chestFront - 0.012f},
-                {0.060f * pScale, 0.050f * pScale,
-                 0.016f + 0.007f * pScale}, epi,
-                AnatomicalLayer::SkinEpidermis, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, rotY(s * 0.10f), 0.038f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * chestHalf * 0.34f, 1.455f, chestFront - 0.016f},
-                {0.046f * pScale, 0.025f * pScale,
-                 0.012f + 0.005f * pScale}, epi,
-                AnatomicalLayer::SkinEpidermis, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, rotY(s * 0.06f), 0.034f));
-            // Costal margin / rib arch soft contour.
-            addSkinLobe(
-                {{s * 0.018f, 1.312f, frontZAt(1.312f) - 0.010f},
-                 {s * 0.064f, 1.315f, frontZAt(1.315f) - 0.018f},
-                 {s * 0.110f, 1.322f, 0.034f},
-                 {s * 0.140f, 1.298f, -0.008f}},
-                0.0075f, 0.0058f, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, {0.0f, 0.05f, 0.99f}, 0.020f, true);
-            // Serratus anterior slips on the lateral rib cage.
-            for (int rib = 0; rib < 3; ++rib) {
-                const float y = 1.325f + rib * 0.030f;
-                addSkinPrimitive(ellipsoidPrimitive(
-                    {s * (chestHalf * 0.90f), y, 0.040f},
-                    {0.012f, 0.020f, 0.022f}, epi,
-                    AnatomicalLayer::SkinEpidermis, CharacterRegion::Thorax,
-                    CharacterBoneId::Chest, id, 0.026f));
+        const auto addSweep = [&](const std::vector<glm::vec3>& control,
+                                  int sampleCount, float width,
+                                  float thickness, const glm::vec3& normal,
+                                  CharacterRegion region, CharacterBoneId bone,
+                                  float blend, float power = 2.0f) {
+            const std::vector<glm::vec3> pts =
+                resamplePath(control, sampleCount);
+            std::vector<CharacterSweepSample> samples;
+            samples.reserve(pts.size());
+            for (const glm::vec3& p : pts) {
+                CharacterSweepSample sample;
+                sample.position = p;
+                sample.radii = glm::vec2(std::max(width, 0.001f),
+                                         std::max(thickness, 0.001f));
+                sample.normal = normal;
+                samples.push_back(sample);
             }
-            // External oblique / flank sweep.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * (waistHalf * 1.02f + tAbd * 0.8f + visceral * 0.12f),
-                 1.135f, 0.008f},
-                {0.021f, 0.078f, 0.064f + tAbd * 0.4f}, epi,
-                AnatomicalLayer::SkinEpidermis, CharacterRegion::Abdomen,
-                CharacterBoneId::Spine, id, 0.040f));
-            // Rectus abdominis columns (smooth relief, no hard blocks).
-            const float abScale = 0.62f + 0.38f * abdomenTone;
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.030f, 1.180f, frontZAt(1.18f) - 0.010f},
-                {0.025f * abScale, 0.108f, 0.010f + 0.008f * abScale}, epi,
-                AnatomicalLayer::SkinEpidermis, CharacterRegion::Abdomen,
-                CharacterBoneId::Spine, id, 0.040f));
-            // Back: erector spinae columns.
-            addSkinLobe(
-                {{s * 0.027f, 1.270f, waistBack + 0.012f},
-                 {s * 0.031f, 1.345f, waistBack + 0.010f},
-                 {s * 0.035f, 1.445f, chestBack + 0.012f}},
-                0.015f, 0.011f, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, {0.0f, 0.0f, -1.0f}, 0.036f);
-            addSkinLobe(
-                {{s * 0.026f, 0.985f, hipBack + 0.016f},
-                 {s * 0.029f, 1.085f, waistBack + 0.012f},
-                 {s * 0.028f, 1.260f, waistBack + 0.012f}},
-                0.016f, 0.011f, CharacterRegion::Abdomen,
-                CharacterBoneId::Spine, {0.0f, 0.0f, -1.0f}, 0.036f);
-            // Scapular/infraspinatus fullness.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.128f, 1.435f, chestBack + 0.014f},
-                {0.040f, 0.050f, 0.016f}, epi,
+            addRuntimeSkinPrimitive(sweptTubePrimitive(
+                std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
+                region, bone, blend, power, 1.0f));
+        };
+
+        for (int s = -1; s <= 1; s += 2) {
+            const float sign = static_cast<float>(s);
+            float front = 0.0f, back = 0.0f, side = 0.0f;
+            // Clavicle ridge: sternoclavicular joint -> acromion.
+            torsoSurfaceAt(1.408f, front, back, side);
+            std::vector<glm::vec3> clavicle = {
+                {sign * 0.020f * torsoF, 1.408f, front - 0.005f},
+                {sign * 0.080f * torsoF, 1.405f, front - 0.036f},
+                {sign * 0.136f * torsoF, 1.398f, front - 0.066f}};
+            addSweep(clavicle, 6, 0.0065f, 0.0045f,
+                     glm::vec3(sign * 0.10f, 0.25f, 0.96f),
+                     CharacterRegion::Thorax, CharacterBoneId::Chest, 0.016f);
+            // Trapezius slope: neck base -> shoulder top.
+            torsoSurfaceAt(1.455f, front, back, side);
+            std::vector<glm::vec3> trap = {
+                {sign * 0.028f * torsoF, 1.472f, -0.014f},
+                {sign * 0.090f * torsoF, 1.446f, -0.018f},
+                {sign * 0.158f * torsoF, 1.408f, -0.010f}};
+            addSweep(trap, 7, 0.020f * profile.morphology.shoulderFactor(),
+                     0.013f, glm::vec3(sign * 0.10f, 0.35f, 0.93f),
+                     CharacterRegion::Thorax, CharacterBoneId::Chest, 0.024f,
+                     2.10f);
+            // Pectoralis major: clavicular + sternocostal fan, broad blend.
+            torsoSurfaceAt(1.335f, front, back, side);
+            const float pecDepth = 0.017f + 0.003f * pScale;
+            add(ellipsoidPrimitive(
+                {sign * 0.070f * torsoF, 1.332f, front + 0.006f - pecDepth},
+                {0.052f * pScale, 0.047f * pScale, pecDepth}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, rotY(s * -0.12f), 0.036f));
-            // Scapular spine subtle ridge.
-            addSkinLobe(
-                {{s * 0.108f, 1.468f, chestBack + 0.006f},
-                 {s * 0.146f, 1.482f, chestBack + 0.004f},
-                 {s * 0.184f, 1.482f, -chestDepth * 0.45f}},
-                0.0065f, 0.0050f, CharacterRegion::Thorax,
-                CharacterBoneId::Chest, {0.0f, 0.0f, -1.0f}, 0.024f);
-            // Latissimus dorsi sweep.
-            addSkinLobe(
-                {{s * 0.060f, 1.175f, waistBack + 0.014f},
-                 {s * 0.122f, 1.288f, chestBack + 0.016f},
-                 {s * 0.176f, 1.410f, -0.026f}},
-                0.028f * (0.6f + 0.4f * thoraxTone), 0.012f,
-                CharacterRegion::Thorax, CharacterBoneId::Chest,
-                {0.0f, 0.0f, -1.0f}, 0.036f, true);
-            // Gluteus maximus/medius volumes and gluteal fold.
-            const float gluteScale = 0.70f + 0.30f * pelvisTone;
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.082f, 0.916f, hipBack + 0.044f},
-                {0.074f * gluteScale + fat.gluteal * 0.010f,
-                 0.080f * gluteScale + fat.gluteal * 0.008f,
-                 0.046f + fat.gluteal * 0.016f}, epi,
+                CharacterBoneId::Chest, rotY(sign * 0.12f), 0.024f));
+            torsoSurfaceAt(1.378f, front, back, side);
+            add(ellipsoidPrimitive(
+                {sign * 0.052f, 1.376f, front + 0.001f - 0.013f},
+                {0.046f * pScale, 0.022f * pScale, 0.013f}, epi,
+                AnatomicalLayer::SkinEpidermis, CharacterRegion::Thorax,
+                CharacterBoneId::Chest, rotY(sign * 0.08f), 0.017f));
+            // Lateral pectoral fan into the anterior axillary fold.
+            torsoSurfaceAt(1.345f, front, back, side);
+            std::vector<glm::vec3> pecFan = {
+                {sign * 0.095f * torsoF, 1.332f, front - 0.033f},
+                {sign * 0.132f * torsoF, 1.354f, front - 0.074f},
+                {sign * 0.152f * torsoF, 1.376f, 0.030f}};
+            addSweep(pecFan, 5, 0.018f, 0.010f,
+                     glm::vec3(sign * 0.55f, 0.1f, 0.83f),
+                     CharacterRegion::Thorax, CharacterBoneId::Chest, 0.022f,
+                     2.05f);
+            // Sternocleidomastoid subtle neck cord.
+            addSweep({{sign * 0.046f, 1.570f, 0.004f},
+                      {sign * 0.032f, 1.490f, 0.030f},
+                      {sign * 0.014f, 1.418f, 0.056f}},
+                     6, 0.0085f, 0.0065f,
+                     glm::vec3(sign * 0.35f, 0.15f, 0.92f),
+                     CharacterRegion::Neck, CharacterBoneId::Neck, 0.016f,
+                     2.0f);
+            // Costal arch / rib margin soft contour.
+            torsoSurfaceAt(1.255f, front, back, side);
+            addSweep({{sign * 0.024f, 1.255f, front - 0.016f},
+                      {sign * 0.085f, 1.248f, front - 0.028f},
+                      {sign * 0.132f, 1.268f, 0.030f}},
+                     6, 0.0070f, 0.0055f,
+                     glm::vec3(sign * 0.35f, 0.05f, 0.93f),
+                     CharacterRegion::Thorax, CharacterBoneId::Chest, 0.016f,
+                     2.0f);
+            // Rectus abdominis column (subtle; scales with tone).
+            torsoSurfaceAt(1.110f, front, back, side);
+            const float rectusDepth = 0.011f + 0.002f * abScale;
+            add(ellipsoidPrimitive(
+                {sign * 0.033f, 1.115f, front + 0.002f - rectusDepth},
+                {0.019f * abScale, 0.086f, rectusDepth}, epi,
+                AnatomicalLayer::SkinEpidermis, CharacterRegion::Abdomen,
+                CharacterBoneId::Spine, id, 0.016f));
+            // External oblique/flank soft fullness.
+            torsoSurfaceAt(1.075f, front, back, side);
+            add(ellipsoidPrimitive(
+                {sign * (side - 0.015f), 1.090f, 0.006f},
+                {0.017f, 0.070f, 0.050f + fat.flank * 0.020f}, epi,
+                AnatomicalLayer::SkinEpidermis, CharacterRegion::Abdomen,
+                CharacterBoneId::Spine, id, 0.020f));
+            // Back: erector spinae column along the thoracolumbar curve.
+            std::vector<glm::vec3> erector;
+            for (int k = 0; k < 6; ++k) {
+                const float y = glm::mix(0.965f, 1.300f,
+                                         static_cast<float>(k) / 5.0f);
+                torsoSurfaceAt(y, front, back, side);
+                erector.push_back(
+                    {sign * 0.030f, y, back + 0.009f});
+            }
+            addSweep(erector, 8, 0.013f, 0.010f, glm::vec3(0.0f, 0.0f, -1.0f),
+                     CharacterRegion::Thorax, CharacterBoneId::Chest, 0.020f,
+                     2.05f);
+            // Scapular/infraspinatus plane.
+            torsoSurfaceAt(1.345f, front, back, side);
+            add(ellipsoidPrimitive(
+                {sign * 0.108f, 1.340f, back + 0.010f},
+                {0.042f, 0.052f, 0.014f}, epi,
+                AnatomicalLayer::SkinEpidermis, CharacterRegion::Thorax,
+                CharacterBoneId::Chest, rotY(sign * -0.12f), 0.022f));
+            // Latissimus dorsi fan tapering into the flank.
+            torsoSurfaceAt(1.150f, front, back, side);
+            std::vector<glm::vec3> lat = {
+                {sign * 0.060f, 1.140f, back + 0.011f},
+                {sign * 0.102f, 1.235f, back + 0.013f},
+                {sign * 0.142f, 1.325f, back + 0.011f}};
+            addSweep(lat, 6, 0.025f * (0.65f + 0.35f * thoraxTone),
+                     0.012f, glm::vec3(0.0f, 0.0f, -1.0f),
+                     CharacterRegion::Thorax, CharacterBoneId::Chest, 0.022f,
+                     2.08f);
+            // Gluteus maximus/medius volume and gluteal fold.
+            torsoSurfaceAt(0.920f, front, back, side);
+            const float tPelvis = fat.silhouetteOffset(CharacterRegion::Pelvis, false);
+            add(ellipsoidPrimitive(
+                {sign * 0.079f, 0.912f, back + 0.032f},
+                {0.067f * gScale + fat.gluteal * 0.008f,
+                 0.072f * gScale + fat.gluteal * 0.006f,
+                 0.038f + fat.gluteal * 0.012f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Pelvis,
-                CharacterBoneId::Pelvis, rotY(s * 0.10f), 0.040f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * hipHalf * 0.64f, 0.986f, hipBack + 0.052f},
-                {0.043f, 0.034f, 0.030f}, epi,
+                CharacterBoneId::Pelvis, rotY(sign * 0.08f), 0.028f));
+            torsoSurfaceAt(0.985f, front, back, side);
+            add(ellipsoidPrimitive(
+                {sign * side * 0.62f, 0.982f, back + 0.036f},
+                {0.040f, 0.032f, 0.028f + tPelvis * 0.5f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Pelvis,
-                CharacterBoneId::Pelvis, id, 0.038f));
-            addSkinLobe(
-                {{s * 0.024f, 0.862f, hipBack + 0.040f},
-                 {s * 0.084f, 0.858f, hipBack + 0.046f},
-                 {s * 0.146f, 0.876f, hipBack + 0.075f}},
-                0.0080f, 0.0065f, CharacterRegion::Pelvis,
-                CharacterBoneId::Pelvis, {0.0f, -0.2f, -0.98f}, 0.026f);
+                CharacterBoneId::Pelvis, id, 0.024f));
+            addSweep({{sign * 0.024f, 0.862f, back + 0.030f},
+                      {sign * 0.080f, 0.856f, back + 0.028f},
+                      {sign * 0.138f, 0.874f, back + 0.054f}},
+                     6, 0.0075f, 0.0060f, glm::vec3(0.0f, -0.2f, -0.98f),
+                     CharacterRegion::Pelvis, CharacterBoneId::Pelvis, 0.018f,
+                     2.0f);
         }
-        // Subtle sternal plane.
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.405f, chestFront - 0.017f},
-            {0.011f, 0.060f, 0.012f}, epi, AnatomicalLayer::SkinEpidermis,
-            CharacterRegion::Thorax, CharacterBoneId::Chest, id, 0.032f));
     }
 
     void buildAnatomicalFaceDetails() {
@@ -1664,242 +1855,181 @@ private:
     }
 
     void buildAnatomicalLimbDetails() {
-        const BodyProportions& prop = profile.proportions;
         const FatDistribution& fat = profile.fat;
         const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
         const glm::quat id(1.0f, 0.0f, 0.0f, 0.0f);
+        const auto add = [&](const CharacterPrimitive& p) {
+            addRuntimeSkinPrimitive(p);
+        };
+        const auto addSweep = [&](const std::vector<glm::vec3>& control,
+                                  int sampleCount, float width,
+                                  float thickness, const glm::vec3& normal,
+                                  CharacterRegion region, CharacterBoneId bone,
+                                  float blend, float power = 2.0f) {
+            const std::vector<glm::vec3> pts =
+                resamplePath(control, sampleCount);
+            std::vector<CharacterSweepSample> samples;
+            samples.reserve(pts.size());
+            for (const glm::vec3& p : pts) {
+                CharacterSweepSample sample;
+                sample.position = p;
+                sample.radii = glm::vec2(std::max(width, 0.001f),
+                                         std::max(thickness, 0.001f));
+                sample.normal = normal;
+                samples.push_back(sample);
+            }
+            addRuntimeSkinPrimitive(sweptTubePrimitive(
+                std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
+                region, bone, blend, power, 1.0f));
+        };
         for (int side = 0; side < 2; ++side) {
             const bool left = side == 0;
             const float s = left ? 1.0f : -1.0f;
-            const float armLen = prop.armLengthForSide(left);
-            const float upperLen = 0.27f * armLen * prop.upperArmScale;
-            const float foreLen = 0.24f * armLen * prop.forearmScale;
-            const float legLen = prop.legLengthForSide(left);
-            const float thighLen = 0.45f * legLen * prop.thighScale;
-            const float calfLen = 0.42f * legLen * prop.calfScale;
-            const glm::vec3 shoulder = restPos(
-                left ? CharacterBoneId::LeftShoulder
-                     : CharacterBoneId::RightShoulder);
-            const glm::vec3 elbow = restPos(
-                left ? CharacterBoneId::LeftElbow
-                     : CharacterBoneId::RightElbow);
-            const glm::vec3 wrist = restPos(
-                left ? CharacterBoneId::LeftWrist
-                     : CharacterBoneId::RightWrist);
-            const glm::vec3 hip = restPos(
-                left ? CharacterBoneId::LeftHip : CharacterBoneId::RightHip);
-            const glm::vec3 knee = restPos(
-                left ? CharacterBoneId::LeftKnee
-                     : CharacterBoneId::RightKnee);
-            const glm::vec3 ankle = restPos(
-                left ? CharacterBoneId::LeftAnkle
-                     : CharacterBoneId::RightAnkle);
-            const CharacterRegion upperRegion =
-                left ? CharacterRegion::LeftUpperArm
-                     : CharacterRegion::RightUpperArm;
-            const CharacterRegion foreRegion =
-                left ? CharacterRegion::LeftForearm
-                     : CharacterRegion::RightForearm;
-            const CharacterRegion thighRegion =
-                left ? CharacterRegion::LeftThigh
-                     : CharacterRegion::RightThigh;
-            const CharacterRegion calfRegion =
-                left ? CharacterRegion::LeftLowerLeg
-                     : CharacterRegion::RightLowerLeg;
-            const CharacterBoneId shoulderBone =
-                left ? CharacterBoneId::LeftShoulder
-                     : CharacterBoneId::RightShoulder;
-            const CharacterBoneId elbowBone =
-                left ? CharacterBoneId::LeftElbow
-                     : CharacterBoneId::RightElbow;
-            const CharacterBoneId hipBone =
-                left ? CharacterBoneId::LeftHip : CharacterBoneId::RightHip;
-            const CharacterBoneId kneeBone =
-                left ? CharacterBoneId::LeftKnee : CharacterBoneId::RightKnee;
-            const float tUpper = fat.sideThickness(upperRegion, left);
-            const float tFore = fat.sideThickness(foreRegion, left);
-            const float tThigh = fat.sideThickness(thighRegion, left);
-            const float tCalf = fat.sideThickness(calfRegion, left);
-            const float upperDef = 0.62f + 0.38f *
-                definitionTone(upperRegion);
-            const float foreDef = 0.62f + 0.38f * definitionTone(foreRegion);
-            const float thighDef = 0.62f + 0.38f *
-                definitionTone(thighRegion);
-            const float calfDef = 0.62f + 0.38f * definitionTone(calfRegion);
+            const float heightOff =
+                profile.proportions.shoulderHeightOffsetForSide(left);
             const float limbF = profile.morphology.limbVolume;
             const float jointF = profile.morphology.jointFactor();
-            const float shoulderDef = profile.morphology.shoulderFactor();
-            (void)wrist;
+            const float shoulderF = profile.morphology.shoulderFactor();
+            const CharacterBoneId bShoulder = left ? CharacterBoneId::LeftShoulder
+                                                   : CharacterBoneId::RightShoulder;
+            const CharacterBoneId bElbow = left ? CharacterBoneId::LeftElbow
+                                                : CharacterBoneId::RightElbow;
+            const CharacterBoneId bHip = left ? CharacterBoneId::LeftHip
+                                              : CharacterBoneId::RightHip;
+            const CharacterBoneId bKnee = left ? CharacterBoneId::LeftKnee
+                                               : CharacterBoneId::RightKnee;
+            const CharacterRegion regUpper = left ? CharacterRegion::LeftUpperArm
+                                                  : CharacterRegion::RightUpperArm;
+            const CharacterRegion regFore = left ? CharacterRegion::LeftForearm
+                                                 : CharacterRegion::RightForearm;
+            const CharacterRegion regThigh = left ? CharacterRegion::LeftThigh
+                                                  : CharacterRegion::RightThigh;
+            const CharacterRegion regCalf = left ? CharacterRegion::LeftLowerLeg
+                                                 : CharacterRegion::RightLowerLeg;
+            const float tUpper = fat.sideThickness(regUpper, left);
+            const float tFore = fat.sideThickness(regFore, left);
+            const float tThigh = fat.sideThickness(regThigh, left);
+            const float tCalf = fat.sideThickness(regCalf, left);
+            const float upperDef = 0.62f + 0.38f * definitionTone(regUpper);
+            const float foreDef = 0.62f + 0.38f * definitionTone(regFore);
+            const float thighDef = 0.62f + 0.38f * definitionTone(regThigh);
+            const float calfDef = 0.62f + 0.38f * definitionTone(regCalf);
+            const glm::vec3 shoulder = runtimeRestPos(bShoulder) +
+                glm::vec3(0.0f, heightOff, 0.0f);
+            const glm::vec3 elbow = runtimeRestPos(bElbow) +
+                glm::vec3(0.0f, heightOff, 0.0f);
+            const glm::vec3 hip = runtimeRestPos(bHip);
+            const glm::vec3 knee = runtimeRestPos(bKnee);
+            const glm::vec3 ankle = runtimeRestPos(
+                left ? CharacterBoneId::LeftAnkle : CharacterBoneId::RightAnkle);
+            const float armX = shoulder.x - s * 0.004f;
 
-            // Deltoid anterior/lateral/posterior heads on the shoulder cap.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {shoulder.x + s * 0.018f, shoulder.y - 0.022f, 0.0f},
-                {(0.015f * upperDef + tUpper * 0.15f) * limbF * shoulderDef,
-                 0.038f, (0.032f * upperDef + tUpper * 0.15f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, upperRegion, shoulderBone,
-                id, 0.030f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {shoulder.x + s * 0.006f, shoulder.y - 0.018f, 0.026f},
-                {(0.021f * upperDef + tUpper * 0.15f) * limbF * shoulderDef,
-                 0.038f, (0.018f * upperDef + tUpper * 0.15f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, upperRegion, shoulderBone,
-                id, 0.030f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {shoulder.x + s * 0.004f, shoulder.y - 0.020f, -0.026f},
-                {(0.020f * upperDef + tUpper * 0.15f) * limbF * shoulderDef,
-                 0.038f, (0.017f * upperDef + tUpper * 0.15f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, upperRegion, shoulderBone,
-                id, 0.030f));
-            // Biceps and triceps bellies blended into the upper-arm sweep.
-            const float upperMidY = shoulder.y - upperLen * 0.48f;
-            addSkinPrimitive(ellipsoidPrimitive(
-                {shoulder.x, upperMidY, 0.024f},
-                {(0.028f * upperDef + tUpper * 0.15f) * limbF,
-                 upperLen * 0.23f,
-                 (0.020f * upperDef + tUpper * 0.15f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, upperRegion, shoulderBone,
-                id, 0.032f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {shoulder.x, upperMidY + upperLen * 0.02f, -0.024f},
-                {(0.029f * upperDef + tUpper * 0.15f) * limbF,
-                 upperLen * 0.25f,
-                 (0.021f * upperDef + tUpper * 0.15f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, upperRegion, shoulderBone,
-                id, 0.032f));
-
-            // Elbow landmarks: olecranon + medial/lateral epicondyles.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {elbow.x, elbow.y + 0.004f, -0.030f},
-                {0.016f * jointF, 0.019f * jointF, 0.012f * jointF}, epi,
-                AnatomicalLayer::SkinEpidermis, foreRegion, elbowBone, id,
-                0.020f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {elbow.x + s * 0.029f, elbow.y, 0.0f},
-                {0.010f * jointF, 0.015f * jointF, 0.014f * jointF}, epi,
-                AnatomicalLayer::SkinEpidermis, foreRegion, elbowBone, id,
-                0.020f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {elbow.x - s * 0.024f, elbow.y - 0.002f, 0.0f},
-                {0.009f * jointF, 0.014f * jointF, 0.013f * jointF}, epi,
-                AnatomicalLayer::SkinEpidermis, foreRegion, elbowBone, id,
-                0.020f));
-
-            // Forearm flexor/extensor groups and brachioradialis ridge.
-            addSkinLobe(
-                {{elbow.x - s * 0.006f, elbow.y - foreLen * 0.10f, 0.022f},
-                 {elbow.x - s * 0.002f, elbow.y - foreLen * 0.38f, 0.028f},
-                 {elbow.x, elbow.y - foreLen * 0.78f, 0.013f}},
-                0.019f * foreDef + tFore * 0.2f,
-                0.012f * foreDef + tFore * 0.2f, foreRegion, elbowBone,
-                {0.0f, 0.0f, 1.0f}, 0.026f);
-            addSkinLobe(
-                {{elbow.x + s * 0.016f, elbow.y - foreLen * 0.14f, 0.006f},
-                 {elbow.x + s * 0.014f, elbow.y - foreLen * 0.46f, 0.0f},
-                 {elbow.x + s * 0.007f, elbow.y - foreLen * 0.80f, -0.004f}},
-                0.016f * foreDef + tFore * 0.15f,
-                0.012f * foreDef + tFore * 0.15f, foreRegion, elbowBone,
-                {s * 0.85f, 0.0f, -0.5f}, 0.026f);
-            addSkinLobe(
-                {{elbow.x + s * 0.004f, elbow.y - foreLen * 0.16f, -0.022f},
-                 {elbow.x + s * 0.002f, elbow.y - foreLen * 0.48f, -0.026f},
-                 {elbow.x, elbow.y - foreLen * 0.80f, -0.012f}},
-                0.018f * foreDef + tFore * 0.15f,
-                0.012f * foreDef + tFore * 0.15f, foreRegion, elbowBone,
-                {0.0f, 0.0f, -1.0f}, 0.026f);
-
-            // Thigh: rectus femoris, vastus lateralis/medialis, adductors,
-            // hamstrings and sartorius blended into the thigh sweep.
-            const float thighMidY = hip.y - thighLen * 0.48f;
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.090f, thighMidY, 0.058f},
-                {(0.040f * thighDef + tThigh * 0.2f) * limbF, thighLen * 0.25f,
-                 (0.022f * thighDef + tThigh * 0.2f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, thighRegion, hipBone, id,
-                0.034f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.134f, hip.y - thighLen * 0.42f, 0.014f},
-                {(0.025f * thighDef + tThigh * 0.2f) * limbF, thighLen * 0.24f,
-                 (0.038f * thighDef + tThigh * 0.2f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, thighRegion, hipBone, id,
-                0.032f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.062f, hip.y - thighLen * 0.76f, 0.040f},
-                {(0.023f * thighDef + 0.006f + tThigh * 0.15f) * limbF,
-                 thighLen * 0.13f,
-                 (0.026f * thighDef + 0.006f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, thighRegion, hipBone, id,
-                0.030f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.082f, hip.y - thighLen * 0.44f, -0.050f},
-                {(0.038f * thighDef + tThigh * 0.2f) * limbF, thighLen * 0.24f,
-                 (0.024f * thighDef + tThigh * 0.2f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, thighRegion, hipBone, id,
-                0.034f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.045f, hip.y - thighLen * 0.36f, 0.006f},
-                {(0.022f * thighDef + tThigh * 0.15f) * limbF, thighLen * 0.20f,
-                 (0.040f * thighDef + tThigh * 0.15f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, thighRegion, hipBone, id,
-                0.034f));
-            addSkinLobe(
-                {{s * 0.112f, hip.y - thighLen * 0.07f, 0.034f},
-                 {s * 0.080f, hip.y - thighLen * 0.48f, 0.036f},
-                 {s * 0.062f, hip.y - thighLen * 0.92f, 0.026f}},
-                0.008f, 0.006f, thighRegion, hipBone,
-                {0.0f, 0.0f, 1.0f}, 0.026f);
-
-            // Knee: patella and condylar contours, blended (no sphere).
-            addSkinPrimitive(ellipsoidPrimitive(
-                {knee.x, knee.y + 0.004f, 0.050f},
-                {0.023f * jointF, 0.025f * jointF, 0.012f * jointF}, epi,
-                AnatomicalLayer::SkinEpidermis, calfRegion, kneeBone, id,
-                0.022f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {knee.x + s * 0.025f, knee.y - 0.004f, 0.034f},
-                {0.014f * jointF, 0.022f * jointF, 0.017f * jointF}, epi,
-                AnatomicalLayer::SkinEpidermis, calfRegion, kneeBone, id,
+            // Deltoid anterior/lateral transition (broad, not a ball).
+            add(ellipsoidPrimitive(
+                {shoulder.x - s * 0.002f, shoulder.y - 0.032f, 0.012f},
+                {(0.022f * upperDef + tUpper * 0.12f) * limbF * shoulderF,
+                 0.038f, 0.018f * limbF}, epi,
+                AnatomicalLayer::SkinEpidermis, regUpper, bShoulder, id,
                 0.024f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {knee.x - s * 0.023f, knee.y - 0.006f, 0.030f},
-                {0.013f * jointF, 0.021f * jointF, 0.016f * jointF}, epi,
-                AnatomicalLayer::SkinEpidermis, calfRegion, kneeBone, id,
+            // Biceps brachii belly (front) and triceps (back).
+            add(ellipsoidPrimitive(
+                {armX, shoulder.y - 0.140f, 0.031f},
+                {(0.025f * upperDef + tUpper * 0.12f) * limbF,
+                 0.058f * upperDef, 0.018f + tUpper * 0.10f}, epi,
+                AnatomicalLayer::SkinEpidermis, regUpper, bShoulder, id,
                 0.024f));
+            add(ellipsoidPrimitive(
+                {armX, shoulder.y - 0.155f, -0.031f},
+                {(0.026f * upperDef + tUpper * 0.12f) * limbF,
+                 0.062f * upperDef, 0.017f + tUpper * 0.10f}, epi,
+                AnatomicalLayer::SkinEpidermis, regUpper, bShoulder, id,
+                0.024f));
+            // Elbow: olecranon posterior landmark and epicondyles.
+            add(ellipsoidPrimitive(
+                {elbow.x, elbow.y + 0.006f, -0.020f},
+                {0.014f * jointF, 0.017f * jointF, 0.010f * jointF}, epi,
+                AnatomicalLayer::SkinEpidermis, regFore, bElbow, id, 0.016f));
+            add(ellipsoidPrimitive(
+                {elbow.x + s * 0.018f, elbow.y, 0.0f},
+                {0.0085f * jointF, 0.014f * jointF, 0.013f * jointF}, epi,
+                AnatomicalLayer::SkinEpidermis, regFore, bElbow, id, 0.016f));
+            // Forearm: brachioradialis ridge (lateral), flexors (front),
+            // extensors (back), tapering smoothly to the wrist.
+            addSweep({{armX + s * 0.006f, elbow.y - 0.025f, 0.004f},
+                      {armX + s * 0.007f, elbow.y - 0.080f, 0.006f},
+                      {armX + s * 0.003f, elbow.y - 0.165f, 0.003f}},
+                     5, 0.012f * foreDef + tFore * 0.12f,
+                     0.016f * foreDef + tFore * 0.12f,
+                     glm::vec3(s * 0.55f, 0.0f, 0.83f), regFore, bElbow,
+                     0.022f, 2.05f);
+            add(ellipsoidPrimitive(
+                {armX, elbow.y - 0.075f, 0.026f},
+                {(0.022f * foreDef + tFore * 0.12f) * limbF,
+                 0.052f * foreDef, 0.015f + tFore * 0.08f}, epi,
+                AnatomicalLayer::SkinEpidermis, regFore, bElbow, id, 0.022f));
+            add(ellipsoidPrimitive(
+                {armX, elbow.y - 0.070f, -0.026f},
+                {(0.021f * foreDef + tFore * 0.12f) * limbF,
+                 0.048f * foreDef, 0.014f + tFore * 0.08f}, epi,
+                AnatomicalLayer::SkinEpidermis, regFore, bElbow, id, 0.022f));
 
-            // Calf: gastrocnemius medial/lateral heads, soleus, tibialis
-            // anterior ridge and Achilles taper.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.074f, knee.y - calfLen * 0.33f, -0.030f},
-                {(0.025f * calfDef + tCalf * 0.2f) * limbF, calfLen * 0.18f,
-                 (0.028f * calfDef + tCalf * 0.2f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, calfRegion, kneeBone, id,
-                0.032f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.108f, knee.y - calfLen * 0.32f, -0.028f},
-                {(0.023f * calfDef + tCalf * 0.2f) * limbF, calfLen * 0.17f,
-                 (0.026f * calfDef + tCalf * 0.2f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, calfRegion, kneeBone, id,
-                0.032f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.092f, knee.y - calfLen * 0.54f, -0.024f},
-                {(0.025f * calfDef + tCalf * 0.2f) * limbF, calfLen * 0.17f,
-                 (0.022f * calfDef + tCalf * 0.2f) * limbF}, epi,
-                AnatomicalLayer::SkinEpidermis, calfRegion, kneeBone, id,
-                0.032f));
-            addSkinPrimitive(capsulePrimitive(
-                {knee.x + s * 0.010f, knee.y - 0.040f, 0.044f},
-                {ankle.x + s * 0.004f, ankle.y + 0.055f, 0.024f},
-                0.011f, 0.0085f, epi, AnatomicalLayer::SkinEpidermis,
-                calfRegion, kneeBone, 0.024f));
-            addSkinPrimitive(capsulePrimitive(
-                {s * 0.090f, knee.y - calfLen * 0.55f, -0.044f},
-                {s * 0.090f, ankle.y + 0.018f, -0.032f},
-                0.012f, 0.0085f, epi, AnatomicalLayer::SkinEpidermis,
-                calfRegion, kneeBone, 0.024f));
-            addSkinPrimitive(capsulePrimitive(
-                {s * 0.096f, knee.y - calfLen * 0.42f, 0.020f},
-                {s * 0.092f, knee.y - calfLen * 0.88f, 0.014f},
-                0.013f, 0.009f, epi, AnatomicalLayer::SkinEpidermis,
-                calfRegion, kneeBone, 0.024f));
+            // Thigh: quadriceps, vastus lateralis/medialis and hamstrings.
+            add(ellipsoidPrimitive(
+                {hip.x + s * 0.002f, hip.y - 0.190f, 0.060f},
+                {(0.036f * thighDef + tThigh * 0.15f) * limbF,
+                 0.110f * thighDef, 0.016f + tThigh * 0.10f}, epi,
+                AnatomicalLayer::SkinEpidermis, regThigh, bHip, id, 0.028f));
+            add(ellipsoidPrimitive(
+                {hip.x + s * 0.047f, hip.y - 0.185f, 0.010f},
+                {(0.026f * thighDef + tThigh * 0.12f) * limbF,
+                 0.105f * thighDef, 0.030f}, epi,
+                AnatomicalLayer::SkinEpidermis, regThigh, bHip, id, 0.026f));
+            add(ellipsoidPrimitive(
+                {hip.x - s * 0.014f, hip.y - 0.300f, 0.030f},
+                {(0.024f * thighDef + tThigh * 0.12f) * limbF,
+                 0.070f * thighDef, 0.022f}, epi,
+                AnatomicalLayer::SkinEpidermis, regThigh, bHip, id, 0.024f));
+            add(ellipsoidPrimitive(
+                {hip.x, hip.y - 0.160f, -0.060f},
+                {(0.038f * thighDef + tThigh * 0.12f) * limbF,
+                 0.105f * thighDef, 0.017f + tThigh * 0.08f}, epi,
+                AnatomicalLayer::SkinEpidermis, regThigh, bHip, rotY(0.0f),
+                0.036f));
+            // Knee: patella and condylar rim.
+            add(ellipsoidPrimitive(
+                {knee.x, knee.y + 0.010f, 0.041f},
+                {0.020f * jointF, 0.024f * jointF, 0.011f * jointF}, epi,
+                AnatomicalLayer::SkinEpidermis, regCalf, bKnee, id, 0.020f));
+            add(ellipsoidPrimitive(
+                {knee.x + s * 0.016f, knee.y - 0.004f, 0.026f},
+                {0.011f * jointF, 0.019f * jointF, 0.014f * jointF}, epi,
+                AnatomicalLayer::SkinEpidermis, regCalf, bKnee, id, 0.020f));
+            add(ellipsoidPrimitive(
+                {knee.x - s * 0.014f, knee.y - 0.006f, 0.024f},
+                {0.010f * jointF, 0.018f * jointF, 0.013f * jointF}, epi,
+                AnatomicalLayer::SkinEpidermis, regCalf, bKnee, id, 0.020f));
+            // Calf: gastrocnemius medial/lateral heads, soleus, tibial crest
+            // and Achilles taper.
+            add(ellipsoidPrimitive(
+                {knee.x - s * 0.017f, knee.y - 0.135f, -0.038f},
+                {(0.024f * calfDef + tCalf * 0.12f) * limbF,
+                 0.062f * calfDef, 0.018f + tCalf * 0.08f}, epi,
+                AnatomicalLayer::SkinEpidermis, regCalf, bKnee, id, 0.026f));
+            add(ellipsoidPrimitive(
+                {knee.x + s * 0.018f, knee.y - 0.120f, -0.036f},
+                {(0.022f * calfDef + tCalf * 0.12f) * limbF,
+                 0.056f * calfDef, 0.017f + tCalf * 0.08f}, epi,
+                AnatomicalLayer::SkinEpidermis, regCalf, bKnee, id, 0.026f));
+            addSweep({{knee.x + s * 0.006f, knee.y - 0.035f, 0.036f},
+                      {knee.x + s * 0.004f, knee.y - 0.170f, 0.022f},
+                      {ankle.x + s * 0.002f, ankle.y + 0.060f, 0.016f}},
+                     6, 0.009f, 0.007f, glm::vec3(0.0f, 0.0f, 1.0f),
+                     regCalf, bKnee, 0.020f, 2.0f);
+            addSweep({{ankle.x, knee.y - 0.220f, -0.032f},
+                      {ankle.x, ankle.y + 0.080f, -0.024f},
+                      {ankle.x, ankle.y + 0.010f, -0.016f}},
+                     5, 0.010f, 0.008f, glm::vec3(0.0f, 0.0f, -1.0f),
+                     regCalf, bKnee, 0.020f, 2.0f);
         }
     }
 
@@ -2248,25 +2378,40 @@ private:
         staticPrimitives.push_back(p);
     }
 
+    // Runtime-authored (calibrated 1.75 m) static primitives bypass the
+    // legacy design-space remap and go straight through the bone delta.
+    void addRuntimeSkinPrimitive(const CharacterPrimitive& p) {
+        if (!includes(p.region)) return;
+        runtimePrimitives.push_back(p);
+    }
+
+    void addRuntimeDermisPrimitive(const CharacterPrimitive& p) {
+        if (!includes(p.region)) return;
+        runtimePrimitives.push_back(p);
+    }
+
+    void addRuntimeFatPrimitive(const CharacterPrimitive& p) {
+        if (!includes(p.region)) return;
+        runtimePrimitives.push_back(p);
+    }
+
     void buildStaticSkinLayer() {
         const BodyProportions& prop = profile.proportions;
         const FatDistribution& fat = profile.fat;
         const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
-        const float chestHalf = prop.chestWidth * 0.52f;
-        const float chestDepth = prop.chestDepth * 0.55f;
-        const float waistHalf = prop.waistWidth * 0.47f;
-        const float waistDepth = prop.waistDepth * 0.50f;
-        const float hipHalf = prop.hipWidth * 0.49f;
-        const float hipDepth = prop.hipDepth * 0.48f;
         const float torsoF = profile.morphology.torsoVolume;
         const float limbF = profile.morphology.limbVolume;
         const float shoulderF = profile.morphology.shoulderFactor();
-        const float tNeck = fat.silhouetteOffset(CharacterRegion::Neck, false);
-        const float tThorax = fat.silhouetteOffset(CharacterRegion::Thorax, false);
-        const float tAbd = fat.silhouetteOffset(CharacterRegion::Abdomen, false);
-        const float visceral = fat.visceralExpansion();
         const float tPelvis = fat.silhouetteOffset(CharacterRegion::Pelvis, false);
-        const glm::vec3 zUp(0.0f, 0.0f, 1.0f);
+        const float tAbd = fat.silhouetteOffset(CharacterRegion::Abdomen, false);
+        const float tThorax = fat.silhouetteOffset(CharacterRegion::Thorax, false);
+        const float tNeck = fat.silhouetteOffset(CharacterRegion::Neck, false);
+        const float visceral = fat.visceralExpansion();
+        const glm::vec3 upNormal(0.0f, 0.0f, 1.0f);
+        const auto smooth = [](float e0, float e1, float x) {
+            const float t = clamp01((x - e0) / std::max(e1 - e0, 1.0e-5f));
+            return t * t * (3.0f - 2.0f * t);
+        };
         const auto st = [&](const glm::vec3& position, float width,
                             float thickness, const glm::vec3& normal) {
             CharacterSweepSample sample;
@@ -2276,275 +2421,382 @@ private:
             sample.normal = normal;
             return sample;
         };
-        const auto addSweep = [&](std::vector<CharacterSweepSample> samples,
-                                  CharacterRegion region, CharacterBoneId bone,
-                                  float blend) {
-            addSkinPrimitive(sweptTubePrimitive(
-                std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
-                region, bone, blend));
+        const auto addRuntimeSweep = [&](std::vector<CharacterSweepSample> samples,
+                                         CharacterMaterialStyle style,
+                                         AnatomicalLayer layer,
+                                         CharacterRegion region,
+                                         CharacterBoneId bone, float blend,
+                                         float power = 2.0f,
+                                         float capScale = 1.0f) {
+            addRuntimeSkinPrimitive(sweptTubePrimitive(
+                std::move(samples), style, layer, region, bone, blend, power,
+                capScale));
         };
 
-        // ── Continuous axial torso profile (pelvis -> abdomen -> thorax ->
-        // neck base). Adjacent regions overlap at matched cross-sections so
-        // the shared SkinBody surface group produces one uninterrupted
-        // silhouette under all proportions/fat/posture settings.
-        {
-            const float w0 = hipHalf * 0.86f + tPelvis * 0.75f;
-            const float d0 = hipDepth * 0.92f + tPelvis * 0.65f;
-            const float w1 = hipHalf * 1.02f + tPelvis;
-            const float d1 = hipDepth * 1.10f + tPelvis * 0.9f;
-            const float w2 = hipHalf * 1.02f + tPelvis;
-            const float d2 = hipDepth * 1.02f + tPelvis * 0.9f;
-            const float w3 = hipHalf * 0.96f + tPelvis * 0.9f;
-            const float d3 = hipDepth * 0.95f + tPelvis * 0.85f;
-            std::vector<CharacterSweepSample> pelvis;
-            pelvis.push_back(st({0.0f, 0.862f, -0.006f}, w0 * torsoF,
-                                d0 * torsoF, zUp));
-            pelvis.push_back(st({0.0f, 0.908f, -0.006f}, w1 * torsoF,
-                                d1 * torsoF, zUp));
-            pelvis.push_back(st({0.0f, 0.952f, -0.003f}, w2 * torsoF,
-                                d2 * torsoF, zUp));
-            pelvis.push_back(st({0.0f, 0.995f, 0.000f}, w3 * torsoF,
-                                d3 * torsoF, zUp));
-            pelvis.push_back(st({0.0f, 1.035f, 0.003f},
-                                (hipHalf * 0.91f + tPelvis * 0.85f) * torsoF,
-                                (hipDepth * 0.90f + tPelvis * 0.8f) * torsoF,
-                                zUp));
-            addSweep(pelvis, CharacterRegion::Pelvis, CharacterBoneId::Pelvis,
-                     0.032f);
-        }
-        {
-            const float abdoW = waistHalf + tAbd + visceral * 0.20f;
-            const float abdoD = waistDepth + tAbd * 0.85f + visceral * 0.55f;
-            std::vector<CharacterSweepSample> abdomen;
-            abdomen.push_back(st({0.0f, 0.985f, 0.003f},
-                                 (hipHalf * 0.93f + tAbd * 0.8f) * torsoF,
-                                 (hipDepth * 0.92f + tAbd * 0.8f) * torsoF, zUp));
-            abdomen.push_back(st({0.0f, 1.035f, 0.006f + visceral * 0.10f},
-                                 (waistHalf * 1.02f + tAbd + visceral * 0.25f) * torsoF,
-                                 (waistDepth * 1.04f + tAbd * 0.8f +
-                                     visceral * 0.55f) * torsoF, zUp));
-            abdomen.push_back(st({0.0f, 1.090f, 0.010f + visceral * 0.15f},
-                                 abdoW * torsoF, abdoD * torsoF, zUp));
-            abdomen.push_back(st({0.0f, 1.150f, 0.008f + visceral * 0.10f},
-                                 (waistHalf * 0.99f + tAbd + visceral * 0.22f) * torsoF,
-                                 (waistDepth * 1.00f + tAbd * 0.8f +
-                                     visceral * 0.45f) * torsoF, zUp));
-            abdomen.push_back(st({0.0f, 1.210f, 0.004f},
-                                 (waistHalf * 1.04f + tAbd * 0.85f +
-                                     visceral * 0.12f) * torsoF,
-                                 (waistDepth * 1.00f + tAbd * 0.75f +
-                                     visceral * 0.30f) * torsoF, zUp));
-            abdomen.push_back(st({0.0f, 1.270f, 0.002f},
-                                 (chestHalf * 0.95f + tThorax * 0.6f) * torsoF,
-                                 (chestDepth * 0.96f + tThorax * 0.6f) * torsoF, zUp));
-            abdomen.push_back(st({0.0f, 1.310f, 0.002f},
-                                 (chestHalf * 1.00f + tThorax * 0.6f) * torsoF,
-                                 (chestDepth * 0.99f + tThorax * 0.6f) * torsoF, zUp));
-            addSweep(abdomen, CharacterRegion::Abdomen,
-                     CharacterBoneId::Spine, 0.035f);
-        }
-        {
-            const float shoulderTorsoHalf =
-                std::max(chestHalf * 0.90f, prop.shoulderWidth * 0.36f) +
-                tThorax * 0.75f;
-            std::vector<CharacterSweepSample> thorax;
-            thorax.push_back(st({0.0f, 1.285f, 0.002f},
-                                (chestHalf * 0.98f + tThorax) * torsoF,
-                                (chestDepth * 0.97f + tThorax * 0.85f) * torsoF,
-                                zUp));
-            thorax.push_back(st({0.0f, 1.335f, 0.004f},
-                                (chestHalf * 1.045f + tThorax) * torsoF,
-                                (chestDepth * 1.03f + tThorax * 0.95f) * torsoF,
-                                zUp));
-            thorax.push_back(st({0.0f, 1.385f, 0.006f},
-                                (chestHalf * 1.055f + tThorax) * torsoF,
-                                (chestDepth * 1.06f + tThorax * 1.0f) * torsoF,
-                                zUp));
-            thorax.push_back(st({0.0f, 1.430f, 0.004f},
-                                (chestHalf * 1.03f + tThorax) * torsoF,
-                                (chestDepth * 1.02f + tThorax * 0.95f) * torsoF,
-                                zUp));
-            thorax.push_back(st({0.0f, 1.470f, 0.002f},
-                                shoulderTorsoHalf * torsoF,
-                                (chestDepth * 0.94f + tThorax * 0.85f) * torsoF,
-                                zUp));
-            thorax.push_back(st({0.0f, 1.500f, -0.002f},
-                                (0.098f + tThorax * 0.6f) * torsoF,
-                                (chestDepth * 0.74f + tThorax * 0.60f) * torsoF,
-                                zUp));
-            thorax.push_back(st({0.0f, 1.525f, -0.004f},
-                                (0.072f + tThorax * 0.45f) * shoulderF,
-                                (0.064f + tThorax * 0.40f) * torsoF, zUp));
-            thorax.push_back(st({0.0f, 1.543f, -0.005f},
-                                (0.052f + tNeck * 0.4f) * shoulderF,
-                                (0.051f + tNeck * 0.35f) * torsoF, zUp));
-            addSweep(thorax, CharacterRegion::Thorax,
-                     CharacterBoneId::Chest, 0.035f);
-        }
+        // ── Coherent torso loft ────────────────────────────────────────
+        // Shared anthropometric cross-sections from perineum to neck base.
+        // Pelvis/abdomen/thorax primitives sample the same station function
+        // and overlap by 3-5 cm with matched profiles so the rest silhouette
+        // is one continuous surface while spine/chest/pelvis bones still
+        // articulate their regions independently.
+        struct TorsoStation {
+            float y;
+            float halfWidth;
+            float halfDepth;
+            float zCenter;
+        };
+        const TorsoStation baseStations[] = {
+            {0.805f, 0.118f, 0.078f, -0.004f},
+            {0.840f, 0.148f, 0.091f, -0.002f},
+            {0.875f, 0.166f, 0.101f,  0.000f},
+            {0.905f, 0.171f, 0.104f,  0.002f},
+            {0.945f, 0.169f, 0.101f,  0.002f},
+            {0.985f, 0.162f, 0.098f,  0.002f},
+            {1.025f, 0.148f, 0.093f,  0.003f},
+            {1.065f, 0.137f, 0.090f,  0.004f},
+            {1.105f, 0.135f, 0.090f,  0.006f},
+            {1.150f, 0.139f, 0.094f,  0.006f},
+            {1.200f, 0.141f, 0.099f,  0.006f},
+            {1.250f, 0.147f, 0.104f,  0.006f},
+            {1.300f, 0.152f, 0.109f,  0.006f},
+            {1.345f, 0.153f, 0.108f,  0.006f},
+            {1.385f, 0.153f, 0.099f,  0.004f},
+            {1.415f, 0.147f, 0.086f,  0.000f},
+            {1.442f, 0.118f, 0.072f, -0.003f},
+            {1.465f, 0.084f, 0.060f, -0.004f},
+            {1.485f, 0.066f, 0.054f, -0.004f},
+        };
+        const auto torsoWidthRatio = [&](float y) {
+            const float hipR = prop.hipWidth / 0.32f;
+            const float waistR = prop.waistWidth / 0.27f;
+            const float chestR = prop.chestWidth / 0.30f;
+            if (y <= 0.96f) return hipR;
+            if (y <= 1.16f)
+                return glm::mix(hipR, waistR, smooth(0.96f, 1.04f, y));
+            if (y <= 1.30f)
+                return glm::mix(waistR, chestR, smooth(1.16f, 1.30f, y));
+            return chestR;
+        };
+        const auto torsoDepthRatio = [&](float y) {
+            const float hipR = prop.hipDepth / 0.22f;
+            const float waistR = prop.waistDepth / 0.19f;
+            const float chestR = prop.chestDepth / 0.21f;
+            if (y <= 0.96f) return hipR;
+            if (y <= 1.16f)
+                return glm::mix(hipR, waistR, smooth(0.96f, 1.04f, y));
+            if (y <= 1.30f)
+                return glm::mix(waistR, chestR, smooth(1.16f, 1.30f, y));
+            return chestR;
+        };
+        const auto torsoFatAt = [&](float y) {
+            if (y <= 0.98f) return tPelvis;
+            const float wAbd = smooth(0.98f, 1.05f, y);
+            const float wThorax = smooth(1.24f, 1.31f, y);
+            return glm::mix(glm::mix(tPelvis, tAbd, wAbd), tThorax, wThorax);
+        };
+        const auto torsoStation = [&](const TorsoStation& base,
+                                      bool abdomenRegion) {
+            const float wRatio = torsoWidthRatio(base.y);
+            const float dRatio = torsoDepthRatio(base.y);
+            const float fatOff = torsoFatAt(base.y);
+            float hw = (base.halfWidth * wRatio * torsoF) * 0.965f +
+                       fatOff * 0.72f;
+            float hd = (base.halfDepth * dRatio * torsoF) * 0.955f +
+                       fatOff * 0.62f;
+            float zc = base.zCenter;
+            if (abdomenRegion) {
+                const float belly = smooth(0.97f, 1.08f, base.y) *
+                    (1.0f - smooth(1.18f, 1.29f, base.y));
+                hw += visceral * 0.18f * belly;
+                hd += visceral * 0.48f * belly;
+                zc += visceral * 0.10f * belly;
+            }
+            if (shoulderF != 1.0f && base.y > 1.28f) {
+                const float sh = smooth(1.28f, 1.40f, base.y) *
+                    (1.0f - smooth(1.43f, 1.47f, base.y));
+                hw *= 1.0f + (shoulderF - 1.0f) * 0.30f * sh;
+            }
+            return st({0.0f, base.y, zc}, hw, hd, upNormal);
+        };
+        const auto addTorsoRegion = [&](size_t first, size_t last,
+                                        CharacterRegion region,
+                                        CharacterBoneId bone, float blend) {
+            std::vector<CharacterSweepSample> samples;
+            samples.reserve(last - first + 1);
+            for (size_t i = first; i <= last; ++i)
+                samples.push_back(torsoStation(
+                    baseStations[i], region == CharacterRegion::Abdomen));
+            addRuntimeSweep(std::move(samples), epi,
+                            AnatomicalLayer::SkinEpidermis, region, bone,
+                            blend, 2.35f, 1.0f);
+        };
+        constexpr size_t kTorsoCount =
+            sizeof(baseStations) / sizeof(baseStations[0]);
+        (void)kTorsoCount;
+        addTorsoRegion(0, 6, CharacterRegion::Pelvis,
+                       CharacterBoneId::Pelvis, 0.024f);
+        addTorsoRegion(5, 13, CharacterRegion::Abdomen,
+                       CharacterBoneId::Spine, 0.026f);
+        addTorsoRegion(12, 18, CharacterRegion::Thorax,
+                       CharacterBoneId::Chest, 0.026f);
+
+        // ── Neck ───────────────────────────────────────────────────────
         {
             std::vector<CharacterSweepSample> neck;
-            neck.push_back(st({0.0f, 1.490f, -0.004f},
-                              0.060f + tNeck * 0.5f,
-                              0.056f + tNeck * 0.45f, zUp));
-            neck.push_back(st({0.0f, 1.530f, 0.000f},
-                              0.052f + tNeck * 0.45f,
-                              0.049f + tNeck * 0.42f, zUp));
-            neck.push_back(st({0.0f, 1.575f, 0.004f},
-                              0.047f + tNeck * 0.38f,
-                              0.045f + tNeck * 0.38f, zUp));
-            neck.push_back(st({0.0f, 1.622f, 0.007f},
-                              0.044f + tNeck * 0.30f,
-                              0.043f + tNeck * 0.30f, zUp));
-            neck.push_back(st({0.0f, 1.655f, 0.004f},
-                              0.047f + tNeck * 0.22f,
-                              0.048f + tNeck * 0.22f, zUp));
-            addSweep(neck, CharacterRegion::Neck, CharacterBoneId::Neck,
-                     0.025f);
+            const float baseW = 0.063f + tNeck * 0.48f;
+            const float baseD = 0.060f + tNeck * 0.44f;
+            neck.push_back(st({0.0f, 1.405f, -0.004f}, baseW, baseD, upNormal));
+            neck.push_back(st({0.0f, 1.442f, -0.001f},
+                              (0.055f + tNeck * 0.42f) * (0.96f + 0.04f * shoulderF),
+                              (0.053f + tNeck * 0.40f), upNormal));
+            neck.push_back(st({0.0f, 1.482f, 0.002f},
+                              0.050f + tNeck * 0.36f, 0.049f + tNeck * 0.36f,
+                              upNormal));
+            neck.push_back(st({0.0f, 1.525f, 0.004f},
+                              0.048f + tNeck * 0.32f, 0.050f + tNeck * 0.34f,
+                              upNormal));
+            neck.push_back(st({0.0f, 1.565f, 0.004f},
+                              0.053f + tNeck * 0.28f, 0.056f + tNeck * 0.30f,
+                              upNormal));
+            neck.push_back(st({0.0f, 1.600f, 0.002f},
+                              0.060f + tNeck * 0.24f, 0.062f + tNeck * 0.26f,
+                              upNormal));
+            addRuntimeSweep(std::move(neck), epi,
+                            AnatomicalLayer::SkinEpidermis,
+                            CharacterRegion::Neck, CharacterBoneId::Neck,
+                            0.026f, 2.15f, 1.0f);
         }
 
-        // ── Continuous limb envelopes ──────────────────────────────────
+        // ── Limbs: matched anatomical lofts along the calibrated skeleton ──
         for (int side = 0; side < 2; ++side) {
             const bool left = side == 0;
             const float s = left ? 1.0f : -1.0f;
+            const float heightOff = prop.shoulderHeightOffsetForSide(left);
             const float muscleScale = std::sqrt(prop.muscleVolumeForSide(left));
-            const float mf = 0.90f + 0.10f * muscleScale;
-            const glm::vec3 shoulder = restPos(
-                left ? CharacterBoneId::LeftShoulder
-                     : CharacterBoneId::RightShoulder) +
-                glm::vec3(0.0f, prop.shoulderHeightOffsetForSide(left), 0.0f);
-            const glm::vec3 elbowBase = restPos(
-                left ? CharacterBoneId::LeftElbow
-                     : CharacterBoneId::RightElbow) +
-                glm::vec3(0.0f, prop.shoulderHeightOffsetForSide(left), 0.0f);
-            const glm::vec3 wristBase = restPos(
-                left ? CharacterBoneId::LeftWrist
-                     : CharacterBoneId::RightWrist) +
-                glm::vec3(0.0f, prop.shoulderHeightOffsetForSide(left), 0.0f);
-            const glm::vec3 hip = restPos(
-                left ? CharacterBoneId::LeftHip
-                     : CharacterBoneId::RightHip);
-            const glm::vec3 kneeBase = restPos(
-                left ? CharacterBoneId::LeftKnee
-                     : CharacterBoneId::RightKnee);
-            const glm::vec3 ankleBase = restPos(
-                left ? CharacterBoneId::LeftAnkle
-                     : CharacterBoneId::RightAnkle);
-            const CharacterRegion regUpper =
-                left ? CharacterRegion::LeftUpperArm
-                     : CharacterRegion::RightUpperArm;
-            const CharacterRegion regFore =
-                left ? CharacterRegion::LeftForearm
-                     : CharacterRegion::RightForearm;
-            const CharacterRegion regThigh =
-                left ? CharacterRegion::LeftThigh
-                     : CharacterRegion::RightThigh;
-            const CharacterRegion regCalf =
-                left ? CharacterRegion::LeftLowerLeg
-                     : CharacterRegion::RightLowerLeg;
-            const CharacterBoneId bShoulder =
-                left ? CharacterBoneId::LeftShoulder
-                     : CharacterBoneId::RightShoulder;
-            const CharacterBoneId bElbow =
-                left ? CharacterBoneId::LeftElbow
-                     : CharacterBoneId::RightElbow;
-            const CharacterBoneId bHip =
-                left ? CharacterBoneId::LeftHip : CharacterBoneId::RightHip;
-            const CharacterBoneId bKnee =
-                left ? CharacterBoneId::LeftKnee : CharacterBoneId::RightKnee;
+            const float mf = (0.89f + 0.11f * muscleScale) * limbF;
+            const CharacterBoneId bShoulder = left ? CharacterBoneId::LeftShoulder
+                                                   : CharacterBoneId::RightShoulder;
+            const CharacterBoneId bElbow = left ? CharacterBoneId::LeftElbow
+                                                : CharacterBoneId::RightElbow;
+            const CharacterBoneId bHip = left ? CharacterBoneId::LeftHip
+                                              : CharacterBoneId::RightHip;
+            const CharacterBoneId bKnee = left ? CharacterBoneId::LeftKnee
+                                               : CharacterBoneId::RightKnee;
+            const CharacterRegion regUpper = left ? CharacterRegion::LeftUpperArm
+                                                  : CharacterRegion::RightUpperArm;
+            const CharacterRegion regFore = left ? CharacterRegion::LeftForearm
+                                                 : CharacterRegion::RightForearm;
+            const CharacterRegion regThigh = left ? CharacterRegion::LeftThigh
+                                                  : CharacterRegion::RightThigh;
+            const CharacterRegion regCalf = left ? CharacterRegion::LeftLowerLeg
+                                                 : CharacterRegion::RightLowerLeg;
             const float tUpper = fat.sideThickness(regUpper, left);
             const float tFore = fat.sideThickness(regFore, left);
             const float tThigh = fat.sideThickness(regThigh, left);
             const float tCalf = fat.sideThickness(regCalf, left);
+            const glm::vec3 shoulder = runtimeRestPos(bShoulder) +
+                glm::vec3(0.0f, heightOff, 0.0f);
+            const glm::vec3 elbow = runtimeRestPos(bElbow) +
+                glm::vec3(0.0f, heightOff, 0.0f);
+            const glm::vec3 wrist = runtimeRestPos(left ? CharacterBoneId::LeftWrist
+                                                        : CharacterBoneId::RightWrist) +
+                glm::vec3(0.0f, heightOff, 0.0f);
+            const glm::vec3 hip = runtimeRestPos(bHip);
+            const glm::vec3 knee = runtimeRestPos(bKnee);
+            const glm::vec3 ankle = runtimeRestPos(left ? CharacterBoneId::LeftAnkle
+                                                        : CharacterBoneId::RightAnkle);
 
-            // Shoulder cap blending trapezius/clavicle into the deltoid.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {shoulder.x - s * 0.010f, shoulder.y - 0.012f, 0.0f},
-                {0.040f * shoulderF + tUpper * 0.85f, 0.046f,
-                 0.048f * shoulderF + tUpper * 0.5f}, epi,
-                AnatomicalLayer::SkinEpidermis, regUpper, bShoulder,
-                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.026f));
-
-            // Upper arm: deltoid cap -> biceps/triceps belly -> elbow.
+            // Shoulder / upper arm: deltoid slope -> biceps/triceps -> elbow.
             {
-                const float topY = shoulder.y - 0.002f;
-                const float bottomY = elbowBase.y + 0.010f;
+                struct Station { float y, dx, w, d; };
+                const Station armStations[] = {
+                    {shoulder.y - 0.012f, -0.020f, 0.030f, 0.036f},
+                    {shoulder.y - 0.030f, -0.010f, 0.036f, 0.044f},
+                    {shoulder.y - 0.052f, -0.003f, 0.040f, 0.046f},
+                    {shoulder.y - 0.090f, -0.003f, 0.040f, 0.046f},
+                    {shoulder.y - 0.150f, -0.004f, 0.041f, 0.047f},
+                    {shoulder.y - 0.225f, -0.006f, 0.036f, 0.040f},
+                    {elbow.y + 0.045f,   -0.007f, 0.033f, 0.036f},
+                    {elbow.y + 0.008f,   -0.007f, 0.031f, 0.034f},
+                };
                 std::vector<CharacterSweepSample> arm;
-                const float ts[6] = {0.0f, 0.16f, 0.38f, 0.60f, 0.82f, 1.0f};
-                const float rxs[6] = {0.039f, 0.044f, 0.041f, 0.038f, 0.033f, 0.031f};
-                const float rzs[6] = {0.043f, 0.050f, 0.048f, 0.044f, 0.038f, 0.034f};
-                for (int k = 0; k < 6; ++k) {
-                    const float t = ts[k];
-                    const float y = glm::mix(topY, bottomY, t);
-                    const float x = s * glm::mix(0.200f, 0.205f, t);
-                    const float f = (k == 0) ? 1.0f : mf;
-                    const glm::vec3 pos(x, y, 0.002f);
-                    arm.push_back(st(pos,
-                                     (rxs[k] * f + tUpper * 0.85f) * limbF,
-                                     (rzs[k] * f + tUpper * 0.85f) * limbF,
-                                     zUp));
+                for (const Station& a : armStations) {
+                    const float fatW = tUpper * 0.72f * (0.55f + 0.45f * mf);
+                    const float fatD = tUpper * 0.68f * (0.55f + 0.45f * mf);
+                    arm.push_back(st({shoulder.x + s * a.dx,
+                                      a.y, 0.001f},
+                                     (a.w + fatW) * mf,
+                                     (a.d + fatD) * mf, upNormal));
                 }
-                addSweep(arm, regUpper, bShoulder, 0.028f);
+                addRuntimeSweep(std::move(arm), epi,
+                                AnatomicalLayer::SkinEpidermis, regUpper,
+                                bShoulder, 0.030f, 2.05f, 1.0f);
             }
-            // Forearm: elbow/olecranon -> brachioradialis/flexors -> wrist.
+            // Forearm: olecranon/brachioradialis -> flexor-extensor belly ->
+            // tapered wrist.
             {
-                const float topY = elbowBase.y + 0.028f;
-                const float bottomY = wristBase.y + 0.006f;
+                struct Station { float y, dx, w, d; };
+                const Station foreStations[] = {
+                    {elbow.y + 0.020f, -0.007f, 0.031f, 0.034f},
+                    {elbow.y - 0.018f, -0.005f, 0.036f, 0.038f},
+                    {elbow.y - 0.075f, -0.004f, 0.038f, 0.040f},
+                    {elbow.y - 0.130f, -0.005f, 0.034f, 0.037f},
+                    {elbow.y - 0.190f, -0.007f, 0.028f, 0.031f},
+                    {wrist.y + 0.045f, -0.008f, 0.024f, 0.026f},
+                    {wrist.y + 0.004f, -0.008f, 0.026f, 0.025f},
+                };
                 std::vector<CharacterSweepSample> fore;
-                const float ts[7] = {0.0f, 0.12f, 0.30f, 0.50f, 0.70f, 0.88f, 1.0f};
-                const float rxs[7] = {0.034f, 0.037f, 0.041f, 0.038f, 0.032f, 0.027f, 0.026f};
-                const float rzs[7] = {0.038f, 0.041f, 0.045f, 0.042f, 0.036f, 0.026f, 0.021f};
-                for (int k = 0; k < 7; ++k) {
-                    const float t = ts[k];
-                    const float y = glm::mix(topY, bottomY, t);
-                    const glm::vec3 pos(s * 0.205f, y, 0.0f);
-                    fore.push_back(st(pos,
-                                      (rxs[k] * mf + tFore * 0.8f) * limbF,
-                                      (rzs[k] * mf + tFore * 0.75f) * limbF,
-                                      zUp));
+                for (const Station& a : foreStations) {
+                    fore.push_back(st({shoulder.x + s * a.dx, a.y, 0.001f},
+                                      (a.w + tFore * 0.65f) * mf,
+                                      (a.d + tFore * 0.60f) * mf,
+                                      upNormal));
                 }
-                addSweep(fore, regFore, bElbow, 0.022f);
+                addRuntimeSweep(std::move(fore), epi,
+                                AnatomicalLayer::SkinEpidermis, regFore,
+                                bElbow, 0.024f, 2.02f, 1.0f);
             }
-            // Thigh: hip/glute transition -> quadriceps/hamstring -> knee.
+            // Thigh: glute/hip transition -> quadriceps/hamstrings -> knee.
             {
-                const float topY = hip.y + 0.045f;
-                const float bottomY = kneeBase.y + 0.025f;
+                struct Station { float y, x, w, d; };
+                const float thighBase = std::abs(hip.x) / 0.085f;
+                const Station thighStations[] = {
+                    {hip.y + 0.056f, 0.086f * thighBase, 0.080f, 0.086f},
+                    {hip.y + 0.015f, 0.085f * thighBase, 0.083f, 0.089f},
+                    {hip.y - 0.050f, 0.084f * thighBase, 0.080f, 0.086f},
+                    {hip.y - 0.120f, 0.083f * thighBase, 0.077f, 0.082f},
+                    {hip.y - 0.200f, 0.082f * thighBase, 0.076f, 0.083f},
+                    {hip.y - 0.290f, 0.081f * thighBase, 0.068f, 0.073f},
+                    {hip.y - 0.370f, 0.082f * thighBase, 0.058f, 0.062f},
+                    {knee.y + 0.015f, 0.083f * thighBase, 0.050f, 0.053f},
+                };
                 std::vector<CharacterSweepSample> thigh;
-                const float ts[7] = {0.0f, 0.14f, 0.34f, 0.52f, 0.70f, 0.86f, 1.0f};
-                const float rxs[7] = {0.077f, 0.082f, 0.077f, 0.071f, 0.062f, 0.053f, 0.047f};
-                const float rzs[7] = {0.081f, 0.085f, 0.080f, 0.074f, 0.066f, 0.057f, 0.050f};
-                for (int k = 0; k < 7; ++k) {
-                    const float t = ts[k];
-                    const float y = glm::mix(topY, bottomY, t);
-                    const float x = s * glm::mix(0.094f, 0.090f, t);
-                    const float z = 0.002f + 0.005f * std::sin(kPi * t);
-                    thigh.push_back(st({x, y, z},
-                                       (rxs[k] * mf + tThigh * 0.85f) * limbF,
-                                       (rzs[k] * mf + tThigh * 0.8f) * limbF,
-                                       zUp));
+                for (const Station& a : thighStations) {
+                    thigh.push_back(st({s * a.x, a.y, 0.002f},
+                                       (a.w + tThigh * 0.72f) * mf,
+                                       (a.d + tThigh * 0.68f) * mf,
+                                       upNormal));
                 }
-                addSweep(thigh, regThigh, bHip, 0.030f);
+                addRuntimeSweep(std::move(thigh), epi,
+                                AnatomicalLayer::SkinEpidermis, regThigh,
+                                bHip, 0.032f, 2.12f, 1.0f);
             }
-            // Lower leg: knee -> gastrocnemius/soleus -> ankle.
+            // Lower leg: knee -> gastrocnemius/soleus -> Achilles/ankle.
             {
-                const float topY = kneeBase.y + 0.035f;
-                const float bottomY = ankleBase.y + 0.008f;
+                struct Station { float y, x, w, d; };
+                const float legBase = std::abs(knee.x) / 0.085f;
+                const Station calfStations[] = {
+                    {knee.y + 0.025f, 0.084f * legBase, 0.049f, 0.052f},
+                    {knee.y - 0.025f, 0.084f * legBase, 0.045f, 0.049f},
+                    {knee.y - 0.085f, 0.084f * legBase, 0.050f, 0.057f},
+                    {knee.y - 0.145f, 0.084f * legBase, 0.054f, 0.060f},
+                    {knee.y - 0.205f, 0.085f * legBase, 0.049f, 0.055f},
+                    {knee.y - 0.270f, 0.085f * legBase, 0.040f, 0.046f},
+                    {knee.y - 0.330f, 0.085f * legBase, 0.032f, 0.038f},
+                    {ankle.y + 0.050f, 0.085f * legBase, 0.028f, 0.033f},
+                    {ankle.y + 0.010f, 0.085f * legBase, 0.030f, 0.035f},
+                };
                 std::vector<CharacterSweepSample> calf;
-                const float ts[8] = {0.0f, 0.10f, 0.26f, 0.42f, 0.58f, 0.74f, 0.88f, 1.0f};
-                const float rxs[8] = {0.046f, 0.047f, 0.050f, 0.049f, 0.043f, 0.035f, 0.029f, 0.028f};
-                const float rzs[8] = {0.049f, 0.051f, 0.057f, 0.055f, 0.048f, 0.039f, 0.032f, 0.032f};
-                for (int k = 0; k < 8; ++k) {
-                    const float t = ts[k];
-                    const float y = glm::mix(topY, bottomY, t);
-                    const float z = 0.002f - 0.010f * std::sin(kPi * t);
-                    calf.push_back(st({s * 0.090f, y, z},
-                                      (rxs[k] * mf + tCalf * 0.8f) * limbF,
-                                      (rzs[k] * mf + tCalf * 0.75f) * limbF,
-                                      zUp));
+                for (const Station& a : calfStations) {
+                    calf.push_back(st({s * a.x, a.y, -0.002f},
+                                      (a.w + tCalf * 0.68f) * mf,
+                                      (a.d + tCalf * 0.64f) * mf,
+                                      upNormal));
                 }
-                addSweep(calf, regCalf, bKnee, 0.025f);
+                addRuntimeSweep(std::move(calf), epi,
+                                AnatomicalLayer::SkinEpidermis, regCalf,
+                                bKnee, 0.026f, 2.08f, 1.0f);
             }
         }
+    }
+
+    // Evaluate the shared calibrated torso silhouette (front/back/side) for
+    // surface-anatomy placement. Mirrors buildStaticSkinLayer's base table.
+    void torsoSurfaceAt(float y, float& frontZ, float& backZ,
+                        float& sideX) const {
+        const BodyProportions& prop = profile.proportions;
+        const FatDistribution& fat = profile.fat;
+        const float torsoF = profile.morphology.torsoVolume;
+        const float shoulderF = profile.morphology.shoulderFactor();
+        const float tPelvis = fat.silhouetteOffset(CharacterRegion::Pelvis, false);
+        const float tAbd = fat.silhouetteOffset(CharacterRegion::Abdomen, false);
+        const float tThorax = fat.silhouetteOffset(CharacterRegion::Thorax, false);
+        const float visceral = fat.visceralExpansion();
+        struct Base { float y, hw, hd, z; };
+        const Base table[] = {
+            {0.805f, 0.118f, 0.078f, -0.004f},
+            {0.840f, 0.148f, 0.091f, -0.002f},
+            {0.875f, 0.166f, 0.101f,  0.000f},
+            {0.905f, 0.171f, 0.104f,  0.002f},
+            {0.945f, 0.169f, 0.101f,  0.002f},
+            {0.985f, 0.162f, 0.098f,  0.002f},
+            {1.025f, 0.148f, 0.093f,  0.003f},
+            {1.065f, 0.137f, 0.090f,  0.004f},
+            {1.105f, 0.135f, 0.090f,  0.006f},
+            {1.150f, 0.139f, 0.094f,  0.006f},
+            {1.200f, 0.141f, 0.099f,  0.006f},
+            {1.250f, 0.147f, 0.104f,  0.006f},
+            {1.300f, 0.152f, 0.109f,  0.006f},
+            {1.345f, 0.153f, 0.108f,  0.006f},
+            {1.385f, 0.153f, 0.099f,  0.004f},
+            {1.415f, 0.147f, 0.086f,  0.000f},
+            {1.442f, 0.118f, 0.072f, -0.003f},
+            {1.465f, 0.084f, 0.060f, -0.004f},
+            {1.485f, 0.066f, 0.054f, -0.004f},
+        };
+        const size_t n = sizeof(table) / sizeof(table[0]);
+        const float yc = std::clamp(y, table[0].y, table[n - 1].y);
+        size_t i = 0;
+        while (i + 2 < n && yc > table[i + 1].y) ++i;
+        const float f = std::clamp((yc - table[i].y) /
+            std::max(table[i + 1].y - table[i].y, 1.0e-5f), 0.0f, 1.0f);
+        const float hw0 = glm::mix(table[i].hw, table[i + 1].hw, f);
+        const float hd0 = glm::mix(table[i].hd, table[i + 1].hd, f);
+        const float zc0 = glm::mix(table[i].z, table[i + 1].z, f);
+        const auto smooth = [](float e0, float e1, float x) {
+            const float t = clamp01((x - e0) / std::max(e1 - e0, 1.0e-5f));
+            return t * t * (3.0f - 2.0f * t);
+        };
+        const float hipR = prop.hipWidth / 0.32f;
+        const float waistR = prop.waistWidth / 0.27f;
+        const float chestR = prop.chestWidth / 0.30f;
+        const float hipD = prop.hipDepth / 0.22f;
+        const float waistD = prop.waistDepth / 0.19f;
+        const float chestD = prop.chestDepth / 0.21f;
+        float wRatio = hipR, dRatio = hipD;
+        if (yc > 0.96f) {
+            if (yc < 1.16f) {
+                const float t = smooth(0.96f, 1.04f, yc);
+                wRatio = glm::mix(hipR, waistR, t);
+                dRatio = glm::mix(hipD, waistD, t);
+            } else {
+                const float t = smooth(1.16f, 1.30f, yc);
+                wRatio = glm::mix(waistR, chestR, t);
+                dRatio = glm::mix(waistD, chestD, t);
+            }
+        }
+        float fatOff = tPelvis;
+        if (yc > 0.98f) {
+            const float wAbd = smooth(0.98f, 1.05f, yc);
+            const float wThorax = smooth(1.24f, 1.31f, yc);
+            fatOff = glm::mix(glm::mix(tPelvis, tAbd, wAbd), tThorax, wThorax);
+        }
+        float hw = (hw0 * wRatio * torsoF) * 0.965f + fatOff * 0.72f;
+        float hd = (hd0 * dRatio * torsoF) * 0.955f + fatOff * 0.62f;
+        float zc = zc0;
+        const float belly = smooth(0.97f, 1.08f, yc) *
+                            (1.0f - smooth(1.18f, 1.29f, yc));
+        hw += visceral * 0.18f * belly;
+        hd += visceral * 0.48f * belly;
+        zc += visceral * 0.10f * belly;
+        if (shoulderF != 1.0f && yc > 1.28f) {
+            const float sh = smooth(1.28f, 1.40f, yc) *
+                             (1.0f - smooth(1.43f, 1.47f, yc));
+            hw *= 1.0f + (shoulderF - 1.0f) * 0.30f * sh;
+        }
+        sideX = hw;
+        frontZ = zc + hd;
+        backZ = zc - hd;
     }
 
     CharacterBoneId boneAtHelper(bool left, CharacterBoneId leftBone) const {
@@ -2563,358 +2815,448 @@ private:
         const CharacterBoneId skull = CharacterBoneId::Skull;
         const CharacterBoneId mandible = CharacterBoneId::Mandible;
         const glm::quat id(1.0f, 0.0f, 0.0f, 0.0f);
+        const auto add = [&](const CharacterPrimitive& p) {
+            addRuntimeSkinPrimitive(p);
+        };
+        const auto addSweep = [&](std::vector<CharacterSweepSample> samples,
+                                  CharacterMaterialStyle style,
+                                  AnatomicalLayer layer,
+                                  CharacterRegion region,
+                                  CharacterBoneId bone, float blend,
+                                  float power = 2.0f) {
+            add(sweptTubePrimitive(std::move(samples), style, layer, region,
+                                   bone, blend, power, 1.0f));
+        };
+        const auto st = [&](const glm::vec3& pos, float w, float d,
+                            const glm::vec3& normal) {
+            CharacterSweepSample sample;
+            sample.position = pos;
+            sample.radii = glm::vec2(std::max(w, 0.0008f),
+                                     std::max(d, 0.0008f));
+            sample.normal = normal;
+            return sample;
+        };
 
-        // Cranium vault (hair covers most of it), forehead plane, midface,
-        // upper muzzle, mandible and chin: overlapping volumes with broad
-        // blend radii for a continuous facial mask plus crisp orbit/mouth.
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.765f, -0.006f}, {0.078f, 0.082f, 0.086f}, epi,
+        // ── Integrated cranium and facial mask ─────────────────────────
+        // Calibrated 1.75 m head landmarks: vertex ~1.75, eyes ~1.634,
+        // nose tip ~1.596, mouth ~1.568, chin ~1.528.
+        add(ellipsoidPrimitive(
+            {0.0f, 1.672f, -0.008f}, {0.074f, 0.079f, 0.084f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Head, skull, id,
-            0.018f));
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.790f, 0.028f}, {0.060f, 0.043f, 0.048f}, epi,
+            0.020f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.684f, 0.022f}, {0.059f * faceF, 0.036f, 0.052f * faceF},
+            epi, AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
+            id, 0.022f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.618f, 0.028f},
+            {0.056f + face.jawWidth * 0.005f, 0.054f, 0.047f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull, id,
-            0.014f));
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.712f, 0.036f},
-            {0.052f + face.jawWidth * 0.006f, 0.046f, 0.047f}, epi,
-            AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull, id,
-            0.014f));
-        const float jawHalf = 0.049f + face.jawWidth * 0.019f;
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.650f, 0.034f},
-            {jawHalf * 0.92f, 0.040f, 0.050f}, epi,
-            AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
-            id, 0.014f));
-        // Upper alveolar/muzzle fullness behind the upper lip.
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.680f, 0.058f}, {0.036f, 0.016f, 0.031f}, epi,
+            0.022f));
+        // Upper alveolar/muzzle volume carries the mouth surface forward
+        // smoothly from the cheeks to the lips.
+        add(ellipsoidPrimitive(
+            {0.0f, 1.578f, 0.037f}, {0.036f, 0.030f, 0.036f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Mouth, skull, id,
-            0.010f));
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.625f + (face.chinHeight - 0.5f) * 0.008f,
-             0.064f + face.chinProjection * 0.010f},
-            {0.026f + face.jawWidth * 0.006f, 0.019f,
-             0.019f + face.chinProjection * 0.006f}, epi,
+            0.020f));
+        const float jawHalf = 0.047f + face.jawWidth * 0.013f;
+        add(ellipsoidPrimitive(
+            {0.0f, 1.560f, 0.022f},
+            {jawHalf * 0.92f, 0.043f, 0.045f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
-            id, 0.010f));
+            id, 0.020f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.531f + (face.chinHeight - 0.5f) * 0.006f,
+             0.044f + face.chinProjection * 0.008f},
+            {0.025f + face.jawWidth * 0.004f, 0.017f,
+             0.018f + face.chinProjection * 0.003f}, epi,
+            AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
+            id, 0.021f));
+        // Submental/nape connection into the neck.
+        add(ellipsoidPrimitive(
+            {0.0f, 1.606f, -0.040f}, {0.053f, 0.048f, 0.046f}, epi,
+            AnatomicalLayer::SkinEpidermis, CharacterRegion::Head, skull, id,
+            0.020f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.548f, 0.016f}, {0.040f, 0.030f, 0.040f}, epi,
+            AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
+            id, 0.024f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.524f, 0.030f}, {0.035f, 0.025f, 0.035f}, epi,
+            AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, mandible,
+            id, 0.022f));
+
         for (int s = -1; s <= 1; s += 2) {
             const float sideAsym = 1.0f + s * asym * 0.10f;
-            const float cheekFull = (0.020f + face.cheekFullness * 0.008f +
-                                     face.buccalFat * 0.006f +
-                                     profile.fat.facialBuccal * 0.008f) * faceF;
-            const float malar = (0.015f + face.cheekboneProminence * 0.007f +
-                                 face.malarFat * 0.005f) * faceF;
-            // Temple / lateral orbital wall and parotid mass behind the jaw.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.055f * sideAsym, 1.738f, 0.020f},
-                {0.016f * faceF, 0.028f, 0.030f * faceF}, epi,
+            const float cheekFull =
+                (0.019f + face.cheekFullness * 0.007f +
+                 face.buccalFat * 0.006f + profile.fat.facialBuccal * 0.008f) *
+                faceF;
+            const float malar =
+                (0.015f + face.cheekboneProminence * 0.008f +
+                 face.malarFat * 0.005f) * faceF;
+            // Temple plane and parotid/masseter fullness.
+            add(ellipsoidPrimitive(
+                {s * 0.052f * sideAsym, 1.646f, 0.016f},
+                {0.016f * faceF, 0.030f, 0.035f * faceF}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-                id, 0.014f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.058f * sideAsym, 1.690f, 0.000f},
-                {0.016f, 0.038f, 0.032f}, epi,
+                id, 0.018f));
+            // Zygomatic/malar prominence blending broadly into the cheek.
+            add(ellipsoidPrimitive(
+                {s * (0.040f + face.cheekboneProminence * 0.003f) * sideAsym,
+                 1.611f, 0.044f},
+                {malar * 1.10f, 0.026f, 0.027f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-                id, 0.010f));
-            // Zygomatic/malar prominence and softer cheek volume below it.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.043f * sideAsym, 1.716f, 0.054f},
-                {malar, 0.015f, 0.017f}, epi,
+                id, 0.022f));
+            add(ellipsoidPrimitive(
+                {s * 0.034f * sideAsym, 1.594f, 0.046f},
+                {cheekFull * sideAsym * 0.85f, 0.028f, 0.026f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-                id, 0.014f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.034f * sideAsym, 1.694f, 0.060f},
-                {cheekFull * sideAsym * 0.82f, 0.029f, 0.025f}, epi,
-                AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-                id, 0.010f));
+                id, 0.022f));
             // Mandibular angle / jawline.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * jawHalf * 0.82f * sideAsym, 1.655f, 0.018f},
-                {0.014f, 0.023f, 0.026f}, epi,
+            add(ellipsoidPrimitive(
+                {s * jawHalf * 0.86f * sideAsym, 1.578f, 0.020f},
+                {0.014f, 0.024f, 0.026f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face,
-                mandible, id, 0.012f));
-            // Supraorbital brow ridge and infraorbital cheek rim.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.031f * sideAsym, 1.759f, 0.056f},
-                {0.026f, 0.009f, 0.022f}, epi,
+                mandible, id, 0.018f));
+            // Supraorbital brow shelf frames the recessed eye socket.
+            add(ellipsoidPrimitive(
+                {s * 0.031f * sideAsym, 1.656f, 0.052f},
+                {0.025f, 0.009f, 0.018f}, epi,
                 AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-                id, 0.010f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.030f * sideAsym, 1.709f, 0.056f},
-                {0.024f, 0.010f, 0.020f}, epi,
-                AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull,
-                id, 0.010f));
+                id, 0.016f));
+            // Zygomatic arch bridge toward the temple.
+            add(capsulePrimitive(
+                {s * 0.041f, 1.621f, 0.048f},
+                {s * 0.060f, 1.632f, 0.018f},
+                0.008f, 0.0065f, epi, AnatomicalLayer::SkinEpidermis,
+                CharacterRegion::Face, skull, 0.014f));
         }
-        // Nasal root / glabella plane between the orbits.
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.742f, 0.059f}, {0.014f, 0.021f, 0.020f}, epi,
+        // Nasal root / glabella plane.
+        add(ellipsoidPrimitive(
+            {0.0f, 1.650f, 0.058f}, {0.013f, 0.021f, 0.019f}, epi,
             AnatomicalLayer::SkinEpidermis, CharacterRegion::Face, skull, id,
-            0.010f));
-        // Zygomatic arch bridge across temple.
-        for (int s = -1; s <= 1; s += 2) {
-            addSkinPrimitive(capsulePrimitive(
-                {s * 0.043f, 1.717f, 0.050f},
-                {s * 0.064f, 1.724f, 0.018f},
-                0.010f, 0.008f, epi, AnatomicalLayer::SkinEpidermis,
-                CharacterRegion::Face, skull, 0.012f));
-        }
-        // Occipital/nape volume linking cranium to neck behind the ears.
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.690f, -0.038f}, {0.056f, 0.050f, 0.048f}, epi,
-            AnatomicalLayer::SkinEpidermis, CharacterRegion::Head, skull, id,
             0.016f));
 
-        // Eyes: recessed sclera, conformal iris/pupil/cornea caps, eyelids
-        // that meet on blink (radii preserved for contact validation), brows.
+        // ── Eyes, wrapped eyelids, brows ───────────────────────────────
         for (int s = -1; s <= 1; s += 2) {
             const bool left = s > 0;
             const CharacterRegion eyeRegion =
                 left ? CharacterRegion::LeftEye : CharacterRegion::RightEye;
-            const float eyeX = s * 0.032f * face.eyeSpacing *
+            const float eyeX = s * 0.0315f * face.eyeSpacing *
                                (1.0f + s * asym * 0.03f);
-            const float eyeY = 1.735f;
-            const float eyeZ = 0.074f - face.eyeSocketDepth * 0.006f;
-            const float R = 0.0125f * face.eyeSize;
+            const float eyeY = 1.634f;
+            const float eyeZ = 0.070f - face.eyeSocketDepth * 0.003f;
+            const float R = 0.0121f * face.eyeSize;
             const glm::vec3 eyeCenter(eyeX, eyeY, eyeZ);
             const glm::vec3 gaze = glm::normalize(face.gazeDirection());
             const glm::quat gazeRot = glm::normalize(glm::rotation(
                 glm::vec3(0.0f, 0.0f, 1.0f), gaze));
-            const float irisR = R * (0.30f + face.irisSize * 0.26f);
-            const float pupilR = irisR * (0.30f + face.pupilSize * 0.35f);
+            const float irisR = R * (0.36f + face.irisSize * 0.20f);
+            const float pupilR = irisR * (0.30f + face.pupilSize * 0.25f);
             // Orbital soft tissue bed behind the globe.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {eyeX, eyeY, eyeZ - R * 0.65f},
-                {R * 1.30f, R * 1.18f, R * 1.15f}, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.005f));
-            addSkinPrimitive(spherePrimitive(
+            add(ellipsoidPrimitive(
+                {eyeX, eyeY, eyeZ - R * 0.75f},
+                {R * 1.28f, R * 1.10f, R * 1.08f}, epi,
+                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.006f));
+            add(spherePrimitive(
                 eyeCenter, R, CharacterMaterialStyle::EyeSclera,
                 AnatomicalLayer::Eye, eyeRegion, skull, 0.0f));
             const float corneaCap = 0.0012f;
-            addSkinPrimitive(ellipsoidPrimitive(
-                eyeCenter + gaze * (R + 0.00018f - corneaCap),
+            add(ellipsoidPrimitive(
+                eyeCenter + gaze * (R + 0.00020f - corneaCap),
                 {irisR * 0.94f, irisR * 0.92f, corneaCap},
                 CharacterMaterialStyle::EyeCornea, AnatomicalLayer::Eye,
                 eyeRegion, skull, gazeRot, 0.0f));
             const float irisCap = 0.0012f;
-            addSkinPrimitive(ellipsoidPrimitive(
-                eyeCenter + gaze * (R + 0.00055f - irisCap),
+            add(ellipsoidPrimitive(
+                eyeCenter + gaze * (R + 0.00058f - irisCap),
                 {irisR, irisR, irisCap}, CharacterMaterialStyle::EyeIris,
                 AnatomicalLayer::Eye, eyeRegion, skull, gazeRot, 0.0f));
             const float pupilCap = 0.0010f;
-            addSkinPrimitive(ellipsoidPrimitive(
-                eyeCenter + gaze * (R + 0.00090f - pupilCap),
+            add(ellipsoidPrimitive(
+                eyeCenter + gaze * (R + 0.00092f - pupilCap),
                 {pupilR, pupilR, pupilCap}, CharacterMaterialStyle::EyePupil,
                 AnatomicalLayer::Eye, eyeRegion, skull, gazeRot, 0.0f));
+
             const float open = left ? face.effectiveLeftEyelidOpen()
                                     : face.effectiveRightEyelidOpen();
-            const float lidRy = R * 0.48f;
-            const float lidOffset = R * (0.45f + 0.46f * open);
-            const glm::vec3 lidRadii(R * 1.20f, lidRy, R * 0.62f);
-            addSkinPrimitive(ellipsoidPrimitive(
-                {eyeX, eyeY + lidOffset, eyeZ + R * 0.15f}, lidRadii, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.002f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {eyeX, eyeY - lidOffset, eyeZ + R * 0.11f}, lidRadii, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.002f));
-            // Lateral/medial canthus skin wedges pinch the eye opening into
-            // an almond shape (pointed corners, 18–20 mm fissure width).
-            for (int side : {-1, 1}) {
-                const float cx = eyeX + side * R * 1.02f;
-                addSkinPrimitive(ellipsoidPrimitive(
-                    {cx, eyeY + R * 0.01f, eyeZ + R * 0.22f},
-                    {R * 0.24f, R * 0.18f, R * 0.30f}, epi,
-                    AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id,
-                    0.0014f));
+            // Broad upper/lower lid skin shells (test-compatible radii.y),
+            // wrapping the globe and moving with blink.
+            const float lidRy = 0.0065f;
+            const float lidOffset = R * (0.38f + 0.56f * open);
+            const float lidRx = R * 1.12f;
+            const float lidRz = R * 0.44f;
+            const glm::vec3 lidRadii(lidRx, lidRy, lidRz);
+            add(ellipsoidPrimitive(
+                {eyeX, eyeY + lidOffset, eyeZ + R * 0.24f}, lidRadii, epi,
+                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.0045f));
+            add(ellipsoidPrimitive(
+                {eyeX, eyeY - lidOffset, eyeZ + R * 0.18f},
+                {lidRx, lidRy, lidRz * 0.94f}, epi,
+                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.0045f));
+
+            // Wrapped lid margin rolls define an almond aperture on the
+            // globe surface; they meet at blink closure.
+            const int lidSamples = 13;
+            std::vector<CharacterSweepSample> upperRoll;
+            std::vector<CharacterSweepSample> lowerRoll;
+            for (int i = 0; i < lidSamples; ++i) {
+                const float u = -1.0f + 2.0f * static_cast<float>(i) /
+                                           static_cast<float>(lidSamples - 1);
+                const float x = eyeX + u * R * 1.04f;
+                const float almond = std::max(0.0f, 1.0f - u * u);
+                const float upperMargin = eyeY +
+                    (0.0003f + open * 0.0064f * std::sqrt(almond));
+                const float lowerMargin = eyeY -
+                    (0.0002f + open * 0.0046f * std::sqrt(almond));
+                const auto globeZAt = [&](float marginY) {
+                    const float dx = x - eyeX;
+                    const float dy = marginY - eyeY;
+                    const float radial = dx * dx + dy * dy;
+                    const float zz = std::sqrt(std::max(
+                        R * R - radial, 0.0f));
+                    return eyeZ + zz * 1.02f + R * 0.02f;
+                };
+                const float rollR = R * (0.100f + 0.012f * open);
+                upperRoll.push_back(st(
+                    {x, upperMargin + rollR * 0.70f,
+                     globeZAt(upperMargin) + R * 0.20f},
+                    rollR, rollR * 0.88f, glm::vec3(0.0f, 0.0f, 1.0f)));
+                lowerRoll.push_back(st(
+                    {x, lowerMargin - rollR * 0.62f,
+                     globeZAt(lowerMargin) + R * 0.15f},
+                    rollR * 0.82f, rollR * 0.74f,
+                    glm::vec3(0.0f, 0.0f, 1.0f)));
             }
-            // Inner canthus mucosa.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {eyeX - s * R * 1.00f, eyeY - R * 0.05f, eyeZ + R * 0.38f},
-                {R * 0.14f, R * 0.10f, R * 0.12f},
+            addSweep(std::move(upperRoll), epi, AnatomicalLayer::SkinEpidermis,
+                     eyeRegion, skull, 0.0022f, 2.0f);
+            addSweep(std::move(lowerRoll), epi, AnatomicalLayer::SkinEpidermis,
+                     eyeRegion, skull, 0.0020f, 2.0f);
+            // Canthi frame the medial/lateral corners of the almond.
+            for (int side : {-1, 1}) {
+                add(ellipsoidPrimitive(
+                    {eyeX + side * R * 1.00f, eyeY, eyeZ + R * 0.52f},
+                    {R * 0.18f, R * 0.18f, R * 0.26f}, epi,
+                    AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id,
+                    0.0018f));
+            }
+            // Medial canthus mucosa.
+            add(ellipsoidPrimitive(
+                {eyeX - s * R * 0.98f, eyeY - R * 0.04f, eyeZ + R * 0.70f},
+                {R * 0.13f, R * 0.10f, R * 0.12f},
                 CharacterMaterialStyle::Mucosa, AnatomicalLayer::SkinEpidermis,
-                eyeRegion, skull, id, 0.002f));
-            const float browLift = (face.frontalis * 0.012f -
-                                    face.orbicularisOculi * 0.004f +
-                                    (face.browHeight - 0.5f) * 0.016f);
-            const float browArch = face.browArch * 0.006f;
-            const glm::vec3 browInner(
-                s * 0.014f, eyeY + R * 1.62f + browLift, eyeZ + R * 0.78f);
-            const glm::vec3 browMid(
-                s * 0.031f, eyeY + R * 1.84f + browLift + browArch,
-                eyeZ + R * 0.84f);
-            const glm::vec3 browOuter(
-                s * 0.048f, eyeY + R * 1.68f + browLift - browArch * 0.4f,
-                eyeZ + R * 0.60f);
-            const float browR = 0.0012f + face.browThickness * 0.0011f;
-            addSkinPrimitive(capsulePrimitive(
-                browInner, browMid, browR, browR * 1.04f,
-                CharacterMaterialStyle::Hair,
-                AnatomicalLayer::HairClothing, eyeRegion, skull, 0.0028f));
-            addSkinPrimitive(capsulePrimitive(
-                browMid, browOuter, browR * 1.04f, browR * 0.72f,
-                CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing,
-                eyeRegion, skull, 0.0028f));
+                eyeRegion, skull, id, 0.0018f));
+
+            // Eyebrows: thin tapered arcs following the brow ridge.
+            const float browLift = face.frontalis * 0.010f -
+                                   face.orbicularisOculi * 0.003f +
+                                   (face.browHeight - 0.5f) * 0.014f;
+            const float browArch = face.browArch * 0.0045f;
+            const float browBaseZ = 0.073f;
+            const std::vector<glm::vec3> browControls = {
+                {s * 0.010f, eyeY + R * 1.28f + browLift, browBaseZ + 0.010f},
+                {s * 0.023f, eyeY + R * 1.42f + browLift + browArch * 0.45f,
+                 browBaseZ + 0.009f},
+                {s * 0.038f, eyeY + R * 1.46f + browLift + browArch * 0.45f,
+                 browBaseZ + 0.006f},
+                {s * 0.052f, eyeY + R * 1.32f + browLift - browArch * 0.15f,
+                 browBaseZ - 0.004f}};
+            const int browN = 9;
+            std::vector<CharacterSweepSample> brow;
+            const float browHalfH = 0.0013f + face.browThickness * 0.0011f;
+            for (int i = 0; i < browN; ++i) {
+                const float u = static_cast<float>(i) /
+                                static_cast<float>(browN - 1);
+                const size_t seg = std::min<size_t>(
+                    static_cast<size_t>(u * 3.0f), 2u);
+                const float lt = u * 3.0f - static_cast<float>(seg);
+                const glm::vec3 a = browControls[seg];
+                const glm::vec3 b = browControls[seg + 1];
+                const glm::vec3 p = glm::mix(a, b, lt);
+                const float taper = std::sin(kPi * (0.08f + 0.84f * u));
+                brow.push_back(st(
+                    {p.x, p.y, p.z},
+                    browHalfH * (0.35f + 0.65f * taper),
+                    0.0016f * (0.45f + 0.55f * taper),
+                    glm::vec3(0.0f, 0.0f, 1.0f)));
+            }
+            addSweep(std::move(brow), CharacterMaterialStyle::Hair,
+                     AnatomicalLayer::HairClothing, eyeRegion, skull,
+                     0.0022f, 2.0f);
         }
 
-        // Nose: compact bridge, rounded tip and alar wings with realistic
-        // projection (no elongated wedge); internal cartilage follows.
+        // ── Nose: bridge -> tip -> alae/columella ──────────────────────
         {
             const CharacterRegion noseRegion = CharacterRegion::Nose;
-            const float bridgeW = 0.0070f + face.noseBridgeWidth * 0.0070f;
-            const float tipW = 0.0075f + face.noseTipWidth * 0.0065f;
-            const float tipProj = 0.010f + face.noseTipProjection * 0.020f;
-            const float tipY = 1.700f -
-                (face.noseTipRotationDeg / 35.0f) * 0.008f;
-            const float tipCenterZ = 0.080f + tipProj * 0.58f;
-            const float tipDepth = 0.0058f + tipProj * 0.15f;
+            const float bridgeW = 0.0047f + face.noseBridgeWidth * 0.0038f;
+            const float tipW = 0.0058f + face.noseTipWidth * 0.0038f;
+            const float tipProj = face.noseTipProjection * 0.0150f;
+            const float tipY = 1.604f -
+                (face.noseTipRotationDeg / 35.0f) * 0.005f;
+            const float tipZ = 0.080f + tipProj;
             const std::vector<glm::vec3> dorsum = {
-                {0.0f, 1.742f, 0.072f},
-                {0.0f, 1.726f, 0.080f},
-                {0.0f, tipY + 0.012f, tipCenterZ - 0.010f},
-                {0.0f, tipY, tipCenterZ}};
-            const std::vector<glm::vec3> pts = resamplePath(dorsum, 7);
+                {0.0f, 1.648f, 0.064f},
+                {0.0f, 1.632f, 0.072f},
+                {0.0f, 1.617f, 0.079f + tipProj * 0.28f},
+                {0.0f, tipY + 0.008f, tipZ - 0.006f},
+                {0.0f, tipY, tipZ}};
+            const std::vector<glm::vec3> pts = resamplePath(dorsum, 6);
             std::vector<CharacterSweepSample> skinSamples;
             std::vector<CharacterSweepSample> cartSamples;
             const float cartT = 0.55f + face.cartilageThickness * 0.45f;
             for (size_t i = 0; i < pts.size(); ++i) {
                 const float t = static_cast<float>(i) /
                                 static_cast<float>(pts.size() - 1);
-                const float width = glm::mix(bridgeW,
-                                             tipW * 0.90f, t);
-                CharacterSweepSample skin;
-                skin.position = pts[i];
-                skin.radii = glm::vec2(width,
-                                       glm::mix(0.0038f, 0.0058f, t));
-                skin.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                const float width = glm::mix(bridgeW, tipW * 0.62f, t);
+                CharacterSweepSample skin = st(
+                    pts[i], width, glm::mix(0.0030f, 0.0042f, t),
+                    glm::vec3(0.0f, 0.0f, 1.0f));
                 skinSamples.push_back(skin);
-                CharacterSweepSample cartSample = skin;
-                cartSample.position = pts[i] + glm::vec3(0.0f, 0.0f, -0.0025f);
-                cartSample.radii = glm::vec2(
-                    std::max(width * 0.68f * cartT, 0.0018f),
-                    std::max(skin.radii.y * 0.60f * cartT, 0.0012f));
-                cartSamples.push_back(cartSample);
+                CharacterSweepSample cs = skin;
+                cs.position = pts[i] + glm::vec3(0.0f, 0.0f, -0.0028f);
+                cs.radii = glm::vec2(
+                    std::max(width * 0.66f * cartT, 0.0016f),
+                    std::max(skin.radii.y * 0.56f * cartT, 0.0011f));
+                cartSamples.push_back(cs);
             }
-            addSkinPrimitive(sweptTubePrimitive(
-                std::move(skinSamples), epi, AnatomicalLayer::SkinEpidermis,
-                noseRegion, skull, 0.010f));
-            addFatPrimitive(sweptTubePrimitive(
+            addSweep(std::move(skinSamples), epi,
+                     AnatomicalLayer::SkinEpidermis, noseRegion, skull,
+                     0.015f, 2.05f);
+            addRuntimeFatPrimitive(sweptTubePrimitive(
                 std::move(cartSamples), cart,
                 AnatomicalLayer::FacialFatCartilage, noseRegion, skull,
                 0.0020f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {0.0f, tipY, tipCenterZ},
-                {tipW * 0.80f, tipW * 0.66f, tipDepth}, epi,
+            // Rounded tip lobule and soft supratip break.
+            add(ellipsoidPrimitive(
+                {0.0f, tipY, tipZ - 0.003f},
+                {tipW * 0.74f, tipW * 0.60f, 0.0044f + tipProj * 0.06f}, epi,
                 AnatomicalLayer::SkinEpidermis, noseRegion, skull, id, 0.010f));
-            addFatPrimitive(ellipsoidPrimitive(
-                {0.0f, tipY, tipCenterZ - 0.002f},
-                {tipW * 0.62f * cartT, tipW * 0.60f * cartT,
-                 tipDepth * 0.82f}, cart, AnatomicalLayer::FacialFatCartilage,
-                noseRegion, skull, id, 0.0020f));
             for (int s = -1; s <= 1; s += 2) {
-                const float wingX = s * (0.0085f +
-                    face.nostrilWidth * 0.0055f + face.nostrilFlare * 0.004f);
-                const glm::vec3 wingCenter(
-                    wingX, tipY - 0.005f,
-                    0.078f + tipProj * 0.55f);
-                addSkinPrimitive(ellipsoidPrimitive(
-                    wingCenter,
-                    {0.0055f + face.nostrilWidth * 0.003f,
-                     0.0050f + face.nostrilFlare * 0.002f,
-                     0.0065f + face.nostrilFlare * 0.002f}, epi,
+                add(ellipsoidPrimitive(
+                    {s * tipW * 0.42f, tipY + 0.001f, tipZ - 0.0065f},
+                    {tipW * 0.40f, tipW * 0.34f, 0.0040f}, epi,
                     AnatomicalLayer::SkinEpidermis, noseRegion, skull, id,
                     0.008f));
-                addFatPrimitive(ellipsoidPrimitive(
-                    wingCenter - glm::vec3(0.0f, 0.0f, 0.002f),
-                    {0.0042f, 0.0040f, 0.0052f}, cart,
+            }
+            addRuntimeFatPrimitive(ellipsoidPrimitive(
+                {0.0f, tipY, tipZ - 0.007f},
+                {tipW * 0.62f * cartT, tipW * 0.60f * cartT, 0.0048f * cartT},
+                cart, AnatomicalLayer::FacialFatCartilage, noseRegion, skull,
+                id, 0.0020f));
+            for (int s = -1; s <= 1; s += 2) {
+                const float wingX = s * (0.0070f +
+                    face.nostrilWidth * 0.0036f + face.nostrilFlare * 0.0022f);
+                const glm::vec3 wingCenter(
+                    wingX, tipY - 0.004f, tipZ - 0.009f);
+                add(ellipsoidPrimitive(
+                    wingCenter,
+                    {0.0043f + face.nostrilWidth * 0.0018f,
+                     0.0042f + face.nostrilFlare * 0.0014f,
+                     0.0048f + face.nostrilFlare * 0.0014f}, epi,
+                    AnatomicalLayer::SkinEpidermis, noseRegion, skull, id,
+                    0.011f));
+                addRuntimeFatPrimitive(ellipsoidPrimitive(
+                    wingCenter - glm::vec3(0.0f, 0.0f, 0.0018f),
+                    {0.0040f, 0.0040f, 0.0050f}, cart,
                     AnatomicalLayer::FacialFatCartilage, noseRegion, skull, id,
                     0.0018f));
             }
-            addSkinPrimitive(ellipsoidPrimitive(
-                {0.0f, tipY - 0.010f, 0.078f + tipProj * 0.48f},
-                {tipW * 0.74f, 0.0042f, 0.0052f}, epi,
-                AnatomicalLayer::SkinEpidermis, noseRegion, skull, id, 0.012f));
-            addSkinPrimitive(capsulePrimitive(
-                {0.0f, 1.692f, 0.081f}, {0.0f, 1.680f, 0.083f},
-                0.0022f + face.philtrumDepth * 0.0012f,
-                0.0026f + face.philtrumDepth * 0.0012f, epi,
-                AnatomicalLayer::SkinEpidermis, noseRegion, skull, 0.008f));
+            // Columella and philtrum ridges.
+            addSweep(curvedSamples(
+                         {{0.0f, tipY - 0.004f, tipZ - 0.012f},
+                          {0.0f, tipY - 0.011f, tipZ - 0.014f},
+                          {0.0f, 1.579f, 0.079f}},
+                         4, 0.0026f, 0.0024f, glm::vec3(0.0f, 0.0f, 1.0f),
+                         {}),
+                     epi, AnatomicalLayer::SkinEpidermis, noseRegion, skull,
+                     0.007f, 2.0f);
+            for (int s = -1; s <= 1; s += 2) {
+                addSweep(curvedSamples(
+                             {{s * 0.0030f, 1.590f, 0.076f},
+                              {s * 0.0036f, 1.582f, 0.080f},
+                              {s * 0.0040f,
+                                1.576f, 0.080f + face.philtrumDepth * 0.0025f}},
+                             4, 0.0018f,
+                             0.0015f + face.philtrumDepth * 0.0006f,
+                             glm::vec3(0.0f, 0.0f, 1.0f), {}),
+                         epi, AnatomicalLayer::SkinEpidermis,
+                         CharacterRegion::Face, skull, 0.008f, 2.0f);
+            }
         }
 
-        // Ears: pinna attached at the temporal side with helix/antihelix rim.
+        // ── Ears: helix, antihelix, concha, tragus, lobule ─────────────
         for (int s = -1; s <= 1; s += 2) {
             const CharacterRegion earRegion =
                 s > 0 ? CharacterRegion::LeftEar : CharacterRegion::RightEar;
-            const float earScale = 0.024f + face.earSize * 0.014f;
+            const float earScale = 0.023f + face.earSize * 0.008f;
             const glm::vec3 earCenter(
-                s * (0.072f + face.earSize * 0.004f),
-                1.714f + (face.earPosition - 0.5f) * 0.018f, -0.014f);
+                s * (0.069f + face.earSize * 0.003f),
+                1.613f + (face.earPosition - 0.5f) * 0.016f, -0.006f);
             const glm::quat earRot = glm::normalize(
-                rotY(s * -0.55f) * rotZ(s * -0.08f) *
+                rotY(s * -0.42f) * rotZ(s * -0.06f) *
                 rotX(glm::radians(face.earRotationDeg)));
             const auto earPoint = [&](float lx, float ly, float lz) {
                 return earCenter + earRot * glm::vec3(lx, ly, lz);
             };
-            addSkinPrimitive(ellipsoidPrimitive(
+            add(ellipsoidPrimitive(
                 earPoint(s * 0.001f, 0.0f, 0.0f),
-                {0.0062f, earScale, earScale * 0.66f}, epi,
+                {0.0058f, earScale, earScale * 0.62f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
-                0.008f));
+                0.007f));
             std::vector<glm::vec3> helix;
-            for (int i = 0; i < 8; ++i) {
+            for (int i = 0; i < 9; ++i) {
                 const float a = glm::radians(55.0f + 255.0f *
-                                             static_cast<float>(i) / 7.0f);
-                const float bulge = 0.0035f + 0.0018f * std::sin(a);
-                helix.push_back(earPoint(s * bulge,
-                                         std::sin(a) * earScale,
-                                         -std::cos(a) * earScale * 0.62f +
-                                             0.008f * earScale));
+                                             static_cast<float>(i) / 8.0f);
+                const float bulge = 0.0032f + 0.0016f * std::sin(a);
+                helix.push_back(earPoint(
+                    s * bulge, std::sin(a) * earScale,
+                    -std::cos(a) * earScale * 0.60f + 0.007f * earScale));
             }
-            addSkinPrimitive(sweptTubePrimitive(
-                curvedSamples(helix, 11, 0.0032f, 0.0026f,
-                              glm::vec3(0.0f, 0.0f, 1.0f), {}),
-                epi, AnatomicalLayer::SkinEpidermis, earRegion, skull,
-                0.005f));
+            addSweep(curvedSamples(helix, 11, 0.0029f, 0.0023f,
+                                   glm::vec3(0.0f, 0.0f, 1.0f), {}),
+                     epi, AnatomicalLayer::SkinEpidermis, earRegion, skull,
+                     0.005f);
             std::vector<glm::vec3> antihelix;
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < 7; ++i) {
                 const float a = glm::radians(80.0f + 190.0f *
-                                             static_cast<float>(i) / 5.0f);
+                                             static_cast<float>(i) / 6.0f);
                 antihelix.push_back(earPoint(
-                    s * 0.0020f, std::sin(a) * earScale * 0.58f,
-                    -std::cos(a) * earScale * 0.36f + 0.004f * earScale));
+                    s * 0.0018f, std::sin(a) * earScale * 0.56f,
+                    -std::cos(a) * earScale * 0.34f + 0.0035f * earScale));
             }
-            addSkinPrimitive(sweptTubePrimitive(
-                curvedSamples(antihelix, 9, 0.0022f, 0.0019f,
-                              glm::vec3(0.0f, 0.0f, 1.0f), {}),
-                epi, AnatomicalLayer::SkinEpidermis, earRegion, skull,
-                0.0045f));
-            addFatPrimitive(ellipsoidPrimitive(
+            addSweep(curvedSamples(antihelix, 9, 0.0020f, 0.0017f,
+                                   glm::vec3(0.0f, 0.0f, 1.0f), {}),
+                     epi, AnatomicalLayer::SkinEpidermis, earRegion, skull,
+                     0.0045f);
+            addRuntimeFatPrimitive(ellipsoidPrimitive(
                 earPoint(s * 0.0008f, -0.10f * earScale, 0.05f * earScale),
-                {0.0025f, earScale * 0.44f, earScale * 0.28f}, cart,
+                {0.0022f, earScale * 0.42f, earScale * 0.26f}, cart,
                 AnatomicalLayer::FacialFatCartilage, earRegion, skull, earRot,
                 0.0018f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                earPoint(s * 0.0042f, -0.22f * earScale, 0.55f * earScale),
-                {0.0030f, 0.0042f, 0.0042f}, epi,
+            add(ellipsoidPrimitive(
+                earPoint(s * 0.0040f, -0.22f * earScale, 0.52f * earScale),
+                {0.0028f, 0.0040f, 0.0040f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
                 0.0045f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                earPoint(s * 0.0030f, -0.44f * earScale, 0.43f * earScale),
-                {0.0028f, 0.0034f, 0.0038f}, epi,
+            add(ellipsoidPrimitive(
+                earPoint(s * 0.0028f, -0.42f * earScale, 0.42f * earScale),
+                {0.0026f, 0.0032f, 0.0036f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
                 0.0035f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                earPoint(s * 0.0018f, -0.12f * earScale, 0.28f * earScale),
-                {0.0022f, 0.0036f, 0.0026f},
+            addRuntimeDermisPrimitive(ellipsoidPrimitive(
+                earPoint(s * 0.0018f, -0.12f * earScale, 0.27f * earScale),
+                {0.0020f, 0.0034f, 0.0024f},
                 CharacterMaterialStyle::SkinDermis, AnatomicalLayer::SkinDermis,
                 earRegion, skull, earRot, 0.0018f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                earPoint(s * 0.0020f, -earScale * 0.82f, 0.05f * earScale),
-                {0.0050f, earScale * 0.30f, earScale * 0.26f}, epi,
+            add(ellipsoidPrimitive(
+                earPoint(s * 0.0018f, -earScale * 0.82f, 0.04f * earScale),
+                {0.0048f, earScale * 0.28f, earScale * 0.24f}, epi,
                 AnatomicalLayer::SkinEpidermis, earRegion, skull, earRot,
                 0.007f));
         }
 
-        // Mouth: meeting lips, recessed dental arches, gums, tongue and
-        // mucosa; teeth stay hidden behind closed lips and drop with jaw.
+        // ── Mouth: lips, corners, philtrum, dental arches, tongue ──────
         {
             const CharacterRegion mouthRegion = CharacterRegion::Mouth;
             const float cornerLift = face.zygomaticusMajor * 0.010f +
@@ -2924,80 +3266,82 @@ private:
             const float cornerPull = face.risorius * 0.004f +
                                      face.buccinator * 0.0015f;
             const float halfWidth =
-                0.017f + face.mouthWidth * 0.015f + cornerPull;
-            const float mouthY = 1.664f;
-            const float lipZ = 0.086f;
+                0.018f + face.mouthWidth * 0.010f + cornerPull;
+            const float mouthY = 1.568f;
+            const float lipZ = 0.0765f;
             const float open = face.effectiveMouthOpen();
             const float gap = open * 0.010f;
-            const float upperT = 0.0030f + face.upperLipThickness * 0.0030f;
-            const float lowerT = 0.0034f + face.lowerLipThickness * 0.0036f;
+            const float upperT = 0.0029f + face.upperLipThickness * 0.0026f;
+            const float lowerT = 0.0033f + face.lowerLipThickness * 0.0030f;
             const auto lipSamples = [&](bool upper) {
                 std::vector<CharacterSweepSample> samples;
-                const int count = 13;
+                const int count = 17;
                 for (int i = 0; i < count; ++i) {
                     const float u = -1.0f + 2.0f * static_cast<float>(i) /
                                                static_cast<float>(count - 1);
                     const float x = u * halfWidth;
+                    const float almond = std::max(0.0f, 1.0f - u * u);
+                    const float taper = 0.28f + 0.72f * std::sqrt(almond);
+                    const float baseT = upper ? upperT : lowerT;
+                    const float halfH = baseT * taper *
+                        (upper ? 0.92f + 0.16f * face.orbicularisOris : 1.0f);
                     const float centerBump = std::exp(-(u / 0.14f) *
                                                       (u / 0.14f));
                     const float cupidBumps =
-                        std::exp(-((std::abs(u) - 0.23f) / 0.12f) *
-                                 ((std::abs(u) - 0.23f) / 0.12f)) -
-                        0.55f * centerBump;
-                    const float cupid = upper ? 0.0012f * cupidBumps *
-                        (0.65f + 0.35f * face.orbicularisOris) : 0.0f;
-                    const float edge = 1.0f - 0.16f * u * u;
-                    const float thickness = upper ? upperT : lowerT;
-                    CharacterSweepSample sample;
-                    const float yBase = upper
-                        ? mouthY + gap * 0.5f + thickness * 0.60f
-                        : mouthY - gap * 0.5f - thickness * 0.60f;
-                    sample.position = glm::vec3(
-                        x,
-                        yBase + cornerLift * u * u + cupid +
-                            (upper ? 0.0f : 0.0003f * centerBump),
-                        lipZ + 0.0022f * (1.0f - u * u) +
-                            0.0012f * face.orbicularisOris *
-                                (1.0f - u * u));
-                    sample.radii = glm::vec2(
-                        std::max(thickness * 0.60f * edge, 0.0012f),
-                        std::max((0.0036f + 0.0009f * face.orbicularisOris) *
-                                     edge, 0.0018f));
-                    sample.normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                    samples.push_back(sample);
+                        std::exp(-((std::abs(u) - 0.24f) / 0.13f) *
+                                 ((std::abs(u) - 0.24f) / 0.13f)) -
+                        0.50f * centerBump;
+                    const float cupid = upper ? 0.0009f * cupidBumps *
+                        (0.55f + 0.45f * face.orbicularisOris) : 0.0f;
+                    const float lineY = mouthY +
+                        (upper ? gap * 0.5f : -gap * 0.5f) +
+                        cornerLift * u * u;
+                    const float centerY = upper
+                        ? lineY + halfH + cupid
+                        : lineY - halfH;
+                    const float z = lipZ + 0.0012f * (1.0f - u * u) +
+                        0.0008f * face.orbicularisOris * (1.0f - u * u) +
+                        (upper ? 0.0005f : 0.0009f);
+                    samples.push_back(st(
+                        {x, centerY, z},
+                        std::max(halfH, 0.0008f),
+                        std::max((0.0024f + 0.0004f * face.orbicularisOris) *
+                                     taper, 0.0009f),
+                        glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
                 return samples;
             };
-            addSkinPrimitive(sweptTubePrimitive(
-                lipSamples(true), CharacterMaterialStyle::Mucosa,
-                AnatomicalLayer::SkinEpidermis, mouthRegion, skull, 0.005f));
-            addSkinPrimitive(sweptTubePrimitive(
-                lipSamples(false), CharacterMaterialStyle::Mucosa,
-                AnatomicalLayer::SkinEpidermis, mouthRegion, mandible, 0.005f));
+            addSweep(lipSamples(true), CharacterMaterialStyle::Mucosa,
+                     AnatomicalLayer::SkinEpidermis, mouthRegion, skull,
+                     0.0045f, 2.05f);
+            addSweep(lipSamples(false), CharacterMaterialStyle::Mucosa,
+                     AnatomicalLayer::SkinEpidermis, mouthRegion, mandible,
+                     0.0045f, 2.05f);
             for (int s = -1; s <= 1; s += 2) {
-                addSkinPrimitive(ellipsoidPrimitive(
-                    {s * halfWidth, mouthY + gap * 0.5f + cornerLift,
-                     lipZ - 0.0045f},
-                    {0.0050f + cornerPull * 0.4f, 0.0038f, 0.0052f}, epi,
+                add(ellipsoidPrimitive(
+                    {s * halfWidth * 0.98f,
+                     mouthY + gap * 0.5f + cornerLift,
+                     lipZ - 0.003f},
+                    {0.0032f + cornerPull * 0.25f, 0.0026f, 0.0038f}, epi,
                     AnatomicalLayer::SkinEpidermis, mouthRegion, mandible,
-                    id, 0.0055f));
+                    id, 0.0065f));
             }
             // Thin mouth-line seam between the vermilion lips.
-            addSkinPrimitive(capsulePrimitive(
-                {-halfWidth * 0.72f, mouthY, lipZ + 0.0024f},
-                {halfWidth * 0.72f, mouthY, lipZ + 0.0024f},
+            add(capsulePrimitive(
+                {-halfWidth * 0.68f, mouthY, lipZ + 0.0032f},
+                {halfWidth * 0.68f, mouthY, lipZ + 0.0032f},
                 0.00045f, 0.00045f, CharacterMaterialStyle::Gums,
                 AnatomicalLayer::TeethGums, mouthRegion, skull, 0.0004f));
-            addSkinPrimitive(ellipsoidPrimitive(
+            add(ellipsoidPrimitive(
                 {0.0f, mouthY - gap * 0.5f - 0.008f, 0.050f},
                 {0.018f, 0.0055f, 0.018f}, CharacterMaterialStyle::Tongue,
                 AnatomicalLayer::TeethGums, mouthRegion, mandible, id, 0.0025f));
-            addSkinPrimitive(capsulePrimitive(
+            add(capsulePrimitive(
                 {-0.022f, mouthY + 0.008f, 0.052f},
                 {0.022f, mouthY + 0.008f, 0.052f},
                 0.0052f, 0.0052f, CharacterMaterialStyle::Gums,
                 AnatomicalLayer::TeethGums, mouthRegion, skull, 0.0035f));
-            addSkinPrimitive(capsulePrimitive(
+            add(capsulePrimitive(
                 {-0.020f, mouthY - gap * 0.5f - 0.013f, 0.050f},
                 {0.020f, mouthY - gap * 0.5f - 0.013f, 0.050f},
                 0.0052f, 0.0052f, CharacterMaterialStyle::Gums,
@@ -3012,13 +3356,13 @@ private:
                     const float toothH = 0.0054f - u * 0.0007f;
                     const float toothW = 0.0028f + (t > 1 ? 0.0009f : 0.0f);
                     const float toothD = 0.0028f;
-                    addSkinPrimitive(boxPrimitive(
+                    add(boxPrimitive(
                         {x, mouthY + 0.0012f + toothH, archZ},
                         {toothW, toothH, toothD}, 0.0012f,
                         CharacterMaterialStyle::Teeth,
                         AnatomicalLayer::TeethGums, mouthRegion, skull, id,
                         0.0006f));
-                    addSkinPrimitive(boxPrimitive(
+                    add(boxPrimitive(
                         {x, mouthY - gap * 0.5f - 0.0012f - toothH, archZ},
                         {toothW, toothH, toothD}, 0.0012f,
                         CharacterMaterialStyle::Teeth,
@@ -3029,10 +3373,9 @@ private:
         }
     }
 
-    // ── Hands: coherent palm, thenar/hypothenar volumes, continuous
-    // tapered elliptical finger segments and subtle palmar fascia. ─────────
     void buildStaticHandsLayer() {
         const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
+        const glm::vec3 upZ(0.0f, 0.0f, 1.0f);
         for (int side = 0; side < 2; ++side) {
             const bool left = side == 0;
             const float s = left ? 1.0f : -1.0f;
@@ -3048,213 +3391,216 @@ private:
                 boneAtHelper(left, CharacterBoneId::LeftMetacarpal1);
             const CharacterBoneId hypothenarBone =
                 boneAtHelper(left, CharacterBoneId::LeftMetacarpal5);
-            const glm::vec3 wrist = restPos(wristBone);
+            const glm::vec3 wrist = runtimeRestPos(wristBone);
             const float tHand = profile.fat.sideThickness(handRegion, left);
-            const float palmWidth = hand.palmWidth;
-            const float palmLength = hand.palmLength;
-            const float palmThickness = hand.palmThickness;
             const float handF = profile.morphology.handVolume;
+            const float pw = hand.palmWidth;
+            const float pl = hand.palmLength;
+            const float pt = hand.palmThickness;
             const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+            const auto st = [&](const glm::vec3& pos, float w, float d,
+                                const glm::vec3& normal) {
+                CharacterSweepSample sample;
+                sample.position = pos;
+                sample.radii = glm::vec2(std::max(w, 0.0015f),
+                                         std::max(d, 0.0015f));
+                sample.normal = normal;
+                return sample;
+            };
+            const auto addSweep = [&](std::vector<CharacterSweepSample> samples,
+                                      CharacterMaterialStyle style,
+                                      AnatomicalLayer layer,
+                                      CharacterRegion region,
+                                      CharacterBoneId bone, float blend,
+                                      float power = 2.0f) {
+                addRuntimeSkinPrimitive(sweptTubePrimitive(
+                    std::move(samples), style, layer, region, bone, blend,
+                    power, 1.0f));
+            };
 
-            // Wrist -> palm body -> distal metacarpal fan.
-            addSkinPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(0.0f, -0.018f * palmLength, 0.001f),
-                {(0.030f * palmWidth + tHand * 0.35f) * handF, 0.036f,
-                 (0.021f * palmThickness + tHand * 0.20f) * handF},
-                epi, AnatomicalLayer::SkinEpidermis, handRegion, wristBone,
-                identity, 0.020f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(-s * 0.003f, -0.050f * palmLength, 0.002f),
-                {(0.044f * palmWidth + tHand * 0.35f) * handF,
-                 0.056f * palmLength,
-                 (0.0155f * palmThickness + tHand * 0.22f) * handF},
-                epi, AnatomicalLayer::SkinEpidermis, handRegion, wristBone,
-                identity, 0.018f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(-s * 0.003f, -0.072f * palmLength, 0.002f),
-                {(0.046f * palmWidth + tHand * 0.30f) * handF,
-                 0.031f * palmLength,
-                 (0.0125f * palmThickness + tHand * 0.18f) * handF},
-                epi, AnatomicalLayer::SkinEpidermis, handRegion, wristBone,
-                identity, 0.015f));
-            // Thenar eminence and thumb web (thumb region for articulation).
+            // Wrist carpal transition -> mid palm -> distal metacarpal arc.
+            // Superellipse cross-sections give a flatter palm rather than a
+            // rounded mitten; the last stations span the MCP fan.
+            {
+                struct PalmStation { float y, dx, w, d; };
+                const PalmStation stations[] = {
+                    {wrist.y + 0.010f,  0.004f, 0.024f, 0.020f},
+                    {wrist.y - 0.014f,  0.000f, 0.032f, 0.019f},
+                    {wrist.y - 0.036f * pl, -0.002f, 0.038f, 0.017f},
+                    {wrist.y - 0.060f * pl, -0.005f, 0.044f, 0.015f},
+                    {wrist.y - 0.082f * pl, -0.008f, 0.045f, 0.013f},
+                    {wrist.y - 0.096f * pl, -0.010f, 0.042f, 0.011f},
+                };
+                std::vector<CharacterSweepSample> palm;
+                for (const PalmStation& a : stations) {
+                    palm.push_back(st(
+                        {wrist.x + s * a.dx, a.y, 0.001f},
+                        (a.w * pw + tHand * 0.22f) * handF,
+                        (a.d * pt + tHand * 0.14f) * handF, upZ));
+                }
+                // Tangent runs down -Y; upZ places width on X, thickness on Z.
+                addSweep(std::move(palm), epi, AnatomicalLayer::SkinEpidermis,
+                         handRegion, wristBone, 0.016f, 2.45f);
+            }
+
+            // Thenar eminence + thumb web, hypothenar pad.
             const float thenarR =
-                (0.018f + hand.thenarVolume * 0.012f + tHand * 0.28f) * handF;
-            addSkinPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(s * 0.025f, -0.036f, 0.011f),
-                {thenarR, 0.034f, thenarR * 0.86f}, epi,
+                (0.017f + hand.thenarVolume * 0.009f + tHand * 0.22f) * handF;
+            addRuntimeSkinPrimitive(ellipsoidPrimitive(
+                wrist + glm::vec3(s * 0.024f, -0.038f, 0.008f),
+                {thenarR, 0.030f * pl, thenarR * 0.78f * pt}, epi,
                 AnatomicalLayer::SkinEpidermis, thumbRegion, thenarBone,
-                rotY(s * -0.14f), 0.015f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(s * 0.029f, -0.055f, 0.008f),
-                {thenarR * 0.72f, 0.025f, thenarR * 0.66f}, epi,
-                AnatomicalLayer::SkinEpidermis, thumbRegion, thenarBone,
-                identity, 0.012f));
-            // Hypothenar eminence.
+                rotY(s * -0.16f), 0.014f));
             const float hypoR =
-                (0.015f + hand.hypothenarVolume * 0.010f + tHand * 0.24f) *
+                (0.013f + hand.hypothenarVolume * 0.007f + tHand * 0.18f) *
                 handF;
-            addSkinPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(-s * 0.026f, -0.045f, 0.006f),
-                {hypoR, 0.036f, hypoR * 0.82f}, epi,
+            addRuntimeSkinPrimitive(ellipsoidPrimitive(
+                wrist + glm::vec3(-s * 0.024f, -0.050f * pl, 0.005f),
+                {hypoR, 0.030f * pl, hypoR * 0.76f * pt}, epi,
                 AnatomicalLayer::SkinEpidermis, handRegion, hypothenarBone,
-                identity, 0.014f));
+                identity, 0.013f));
+            // Thumb base saddle bridge from carpal/thenar to the MCP pad.
+            const HandDigitLayout thumbLayout = handDigitRuntime(left, 0);
+            {
+                std::vector<CharacterSweepSample> web;
+                const glm::vec3 a = wrist + glm::vec3(s * 0.026f, -0.046f, 0.007f);
+                const glm::vec3 b = thumbLayout.mcp +
+                    glm::vec3(-s * 0.004f, 0.016f, 0.002f);
+                for (int k = 0; k < 4; ++k) {
+                    const float u = static_cast<float>(k) / 3.0f;
+                    web.push_back(st(glm::mix(a, b, u),
+                                     glm::mix(0.018f, 0.013f, u) * handF,
+                                     glm::mix(0.014f, 0.010f, u) * handF,
+                                     upZ));
+                }
+                addSweep(std::move(web), epi, AnatomicalLayer::SkinEpidermis,
+                         thumbRegion, thenarBone, 0.010f, 2.15f);
+            }
 
-            // Individual fingers: continuous tapered elliptical phalanx
-            // sweeps with subtle joint widening (no separate knuckle balls).
-            const float digitScale[5] = {1.16f, 1.02f, 1.00f, 0.95f, 0.86f};
+            // Individual digits: superellipse phalanges with subtle knuckle
+            // shape, tapered fingertips and independent thumb opposition.
+            const float digitScale[5] = {1.15f, 1.02f, 1.00f, 0.95f, 0.86f};
             for (int digit = 0; digit < 5; ++digit) {
-                const HandDigitLayout d = handDigit(left, digit);
+                const HandDigitLayout d = handDigitRuntime(left, digit);
                 const FingerParameters& fp =
                     hand.fingers[static_cast<size_t>(digit)];
-                const float scaleT = fp.thickness;
-                const float baseR = ((0.0068f * scaleT * digitScale[digit]) +
-                                     tHand * 0.05f) * handF;
-                const float widthAspect = 1.02f;
-                const float thickAspect = 0.84f;
+                const float baseR = ((0.0087f * digitScale[digit] * fp.thickness) +
+                                     tHand * 0.04f) * handF;
+                const glm::vec3 upNormal(0.0f, 0.0f, 1.0f);
                 const auto addPhalanx = [&](const glm::vec3& a,
                                             const glm::vec3& b,
-                                            const glm::vec3& dir,
                                             float ra, float rb,
                                             CharacterRegion region,
                                             CharacterBoneId bone,
                                             float blend) {
                     std::vector<CharacterSweepSample> stations;
-                    const float ts[4] = {0.0f, 0.36f, 0.74f, 1.0f};
-                    const float bulge[4] = {1.05f, 1.0f, 0.97f, 1.02f};
-                    for (int k = 0; k < 4; ++k) {
-                        const float t = ts[k];
-                        CharacterSweepSample sample;
-                        sample.position = glm::mix(a, b, t);
-                        const float r = glm::mix(ra, rb, t) * bulge[k];
-                        sample.radii = glm::vec2(r * widthAspect,
-                                                 r * thickAspect);
-                        sample.normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                        stations.push_back(sample);
+                    const float ts[5] = {0.0f, 0.22f, 0.52f, 0.80f, 1.0f};
+                    const float shape[5] = {1.02f, 1.00f, 0.98f, 0.98f, 1.00f};
+                    for (int k = 0; k < 5; ++k) {
+                        const float u = ts[k];
+                        const float r = glm::mix(ra, rb, u) * shape[k];
+                        stations.push_back(st(
+                            glm::mix(a, b, u), r * 1.04f, r * 0.86f, upNormal));
                     }
-                    (void)dir;
-                    addSkinPrimitive(sweptTubePrimitive(
-                        std::move(stations), epi,
-                        AnatomicalLayer::SkinEpidermis, region, bone, blend));
+                    addSweep(std::move(stations), epi,
+                             AnatomicalLayer::SkinEpidermis, region, bone,
+                             blend, 2.18f);
                 };
                 if (d.thumb) {
                     const glm::vec3 p1 = d.mcp + d.dirProx * d.lenProx;
                     const glm::vec3 p2 = d.dip + d.dirDist * d.tipLen;
-                    addPhalanx(d.mcp - d.dirProx * 0.003f, p1, d.dirProx,
+                    addPhalanx(d.mcp - d.dirProx * 0.006f, p1,
                                baseR * 1.08f, baseR * 0.94f, d.region,
-                               d.proximal, 0.0032f);
-                    addPhalanx(d.dip - d.dirDist * 0.001f, p2, d.dirDist,
-                               baseR * 0.94f, baseR * 0.72f, d.region,
-                               d.distal, 0.0026f);
+                               d.proximal, 0.0040f);
+                    addPhalanx(d.pip - d.dirDist * 0.002f, p2,
+                               baseR * 0.93f, baseR * 0.68f, d.region,
+                               d.distal, 0.0030f);
                 } else {
                     const glm::vec3 p1 = d.mcp + d.dirProx * d.lenProx;
                     const glm::vec3 p2 = d.pip + d.dirMid * d.lenMid;
                     const glm::vec3 p3 = d.dip + d.dirDist * d.tipLen;
-                    addPhalanx(d.mcp - d.dirProx * 0.004f, p1, d.dirProx,
-                               baseR * 1.06f, baseR * 0.92f, d.region,
-                               d.proximal, 0.0034f);
-                    addPhalanx(d.pip - d.dirMid * 0.001f, p2, d.dirMid,
-                               baseR * 0.92f, baseR * 0.86f, d.region,
-                               d.middle, 0.0028f);
-                    addPhalanx(d.dip - d.dirDist * 0.001f, p3, d.dirDist,
-                               baseR * 0.86f, baseR * 0.68f, d.region,
-                               d.distal, 0.0024f);
+                    addPhalanx(d.mcp - d.dirProx * 0.005f, p1,
+                               baseR * 1.06f, baseR * 0.93f, d.region,
+                               d.proximal, 0.0042f);
+                    addPhalanx(d.pip - d.dirMid * 0.001f, p2,
+                               baseR * 0.93f, baseR * 0.85f, d.region,
+                               d.middle, 0.0034f);
+                    addPhalanx(d.dip - d.dirDist * 0.002f, p3,
+                               baseR * 0.86f, baseR * 0.66f, d.region,
+                               d.distal, 0.0028f);
                 }
             }
 
-            // Palmar fascia/aponeurosis and arch bands (deep layer, subtle).
+            // Palmar aponeurosis, flexor tendon arches and palmar fascia
+            // remain inspectable in Hand/Tendon/Fascia modes.
             const CharacterMaterialStyle fasciaStyle =
                 CharacterMaterialStyle::Fascia;
-            const glm::vec3 palmMid = wrist + glm::vec3(
-                0.0f, -0.048f * palmLength, 0.017f * palmThickness);
-            addSkinPrimitive(sweptTubePrimitive(
-                curvedSamples({{wrist.x, wrist.y - 0.022f,
-                                wrist.z + 0.016f * palmThickness},
-                               palmMid,
-                               {wrist.x, wrist.y - 0.078f * palmLength,
-                                wrist.z + 0.014f * palmThickness}},
-                              5, 0.030f * palmWidth, 0.0018f,
-                              {0.0f, 0.0f, 1.0f}, {}),
-                fasciaStyle, AnatomicalLayer::FasciaDeep, handRegion, wristBone,
-                0.0015f));
-            for (int digit = 0; digit < 5; ++digit) {
-                const HandDigitLayout d = handDigit(left, digit);
-                const glm::vec3 base = d.mcp + glm::vec3(0.0f, 0.010f, 0.014f);
-                const glm::vec3 mid = glm::mix(palmMid, base, 0.55f) +
-                                      glm::vec3(0.0f, 0.0f, 0.002f);
-                addSkinPrimitive(sweptTubePrimitive(
-                    curvedSamples({{palmMid.x + (base.x - palmMid.x) * 0.15f,
-                                    palmMid.y - 0.010f, palmMid.z},
-                                   mid, base},
-                                  4, 0.0060f, 0.0014f,
-                                  glm::vec3(0.0f, 0.0f, 1.0f), {}),
-                    fasciaStyle, AnatomicalLayer::FasciaDeep, handRegion,
-                    wristBone, 0.0015f));
-            }
+            const glm::vec3 palmMid = wrist +
+                glm::vec3(-s * 0.002f, -0.048f * pl, 0.011f * pt);
+            addSweep(curvedSamples(
+                         {{wrist.x, wrist.y - 0.016f, 0.011f * pt},
+                          palmMid,
+                          {wrist.x - s * 0.004f, wrist.y - 0.082f * pl,
+                           0.008f * pt}},
+                         5, 0.029f * pw, 0.0018f, upZ, {}),
+                     fasciaStyle, AnatomicalLayer::FasciaDeep, handRegion,
+                     wristBone, 0.0015f, 2.2f);
             for (int arch = 0; arch < 2; ++arch) {
-                const float y = wrist.y - (arch == 0 ? 0.036f : 0.064f) *
-                                           palmLength;
-                const float halfW =
-                    (arch == 0 ? 0.036f : 0.043f) * palmWidth;
+                const float y = wrist.y - (arch == 0 ? 0.030f : 0.062f) * pl;
+                const float halfW = (arch == 0 ? 0.032f : 0.038f) * pw;
                 std::vector<CharacterSweepSample> samples;
                 for (int k = 0; k < 5; ++k) {
                     const float u = -1.0f + 0.5f * static_cast<float>(k);
-                    CharacterSweepSample sample;
-                    sample.position = glm::vec3(
-                        wrist.x + u * halfW,
-                        y - 0.005f * (1.0f - u * u),
-                        wrist.z + 0.019f * palmThickness +
-                            0.003f * (1.0f - u * u));
-                    sample.radii = glm::vec2(0.0022f, 0.0016f);
-                    sample.normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                    samples.push_back(sample);
+                    samples.push_back(st(
+                        {wrist.x + u * halfW, y - 0.004f * (1.0f - u * u),
+                         0.014f * pt + 0.002f * (1.0f - u * u)},
+                        0.0020f, 0.0015f, upZ));
                 }
-                addSkinPrimitive(sweptTubePrimitive(
+                addRuntimeSkinPrimitive(sweptTubePrimitive(
                     std::move(samples), CharacterMaterialStyle::Tendon,
                     AnatomicalLayer::Tendon, handRegion, wristBone, 0.0015f));
             }
-            // Thenar/hypothenar fat pads.
-            addFatPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(s * 0.026f, -0.040f, 0.008f),
-                {0.018f + hand.thenarVolume * 0.010f + tHand * 0.3f,
-                 0.026f, 0.013f + tHand * 0.2f},
-                CharacterMaterialStyle::Fat, AnatomicalLayer::SubcutaneousFat,
-                thumbRegion, thenarBone,
-                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.004f));
-            addFatPrimitive(ellipsoidPrimitive(
-                wrist + glm::vec3(-s * 0.026f, -0.044f, 0.005f),
-                {0.014f + hand.hypothenarVolume * 0.008f + tHand * 0.25f,
-                 0.028f, 0.011f + tHand * 0.2f},
-                CharacterMaterialStyle::Fat, AnatomicalLayer::SubcutaneousFat,
-                handRegion, hypothenarBone,
-                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.004f));
-            // Subtle dorsal metacarpal ridges (skin relief).
             for (int digit = 1; digit < 5; ++digit) {
-                const HandDigitLayout d = handDigit(left, digit);
-                const glm::vec3 origin = restPos(d.metacarpal);
+                const HandDigitLayout d = handDigitRuntime(left, digit);
+                const glm::vec3 base = d.mcp +
+                    glm::vec3(0.0f, 0.010f, 0.010f * pt);
+                const glm::vec3 mid = glm::mix(palmMid, base, 0.55f) +
+                    glm::vec3(0.0f, 0.0f, 0.0015f);
+                addSweep(curvedSamples(
+                             {{palmMid.x + (base.x - palmMid.x) * 0.15f,
+                               palmMid.y - 0.008f, palmMid.z},
+                              mid, base},
+                             4, 0.0052f, 0.0013f, upZ, {}),
+                         CharacterMaterialStyle::Tendon,
+                         AnatomicalLayer::Tendon, handRegion, wristBone,
+                         0.0015f, 2.0f);
+            }
+            // Subtle dorsal metacarpal tendon ridges (skin relief).
+            for (int digit = 1; digit < 5; ++digit) {
+                const HandDigitLayout d = handDigitRuntime(left, digit);
+                const glm::vec3 origin = runtimeRestPos(d.metacarpal);
                 const glm::vec3 mid = glm::mix(origin, d.mcp, 0.55f);
-                addSkinLobe(
-                    {{origin.x, origin.y, origin.z - 0.008f},
-                     {mid.x, mid.y, mid.z - 0.011f},
-                     {d.mcp.x, d.mcp.y + 0.004f, d.mcp.z - 0.010f}},
-                    0.0045f, 0.0035f, handRegion, d.metacarpal,
-                    glm::vec3(0.0f, 0.0f, -1.0f), 0.010f);
+                addSweep(curvedSamples(
+                             {{origin.x, origin.y, -0.008f},
+                              {mid.x, mid.y, -0.012f},
+                              {d.mcp.x, d.mcp.y + 0.006f, -0.010f}},
+                             4, 0.0042f * handF, 0.0030f * pt, upZ, {}),
+                         epi, AnatomicalLayer::SkinEpidermis, handRegion,
+                         wristBone, 0.010f, 2.0f);
             }
-            // Fingertip pads (subtle integrated skin).
-            for (int digit = 0; digit < 5; ++digit) {
-                const HandDigitLayout d = handDigit(left, digit);
-                const FingerParameters& fp =
-                    hand.fingers[static_cast<size_t>(digit)];
-                const float baseR =
-                    (0.0068f * fp.thickness * digitScale[digit]) +
-                    tHand * 0.05f;
-                const glm::vec3 tip = d.dip + d.dirDist * d.tipLen;
-                addSkinPrimitive(ellipsoidPrimitive(
-                    tip - d.dirDist * baseR * 0.30f,
-                    {baseR * 0.70f, baseR * 0.76f, baseR * 0.66f}, epi,
-                    AnatomicalLayer::SkinEpidermis, d.region, d.distal,
-                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.0024f));
-            }
+            // Thenar/hypothenar fat pads (Fat mode).
+            addRuntimeFatPrimitive(ellipsoidPrimitive(
+                wrist + glm::vec3(s * 0.024f, -0.040f, 0.006f),
+                {0.015f + hand.thenarVolume * 0.008f + tHand * 0.25f,
+                 0.023f, 0.010f + tHand * 0.18f},
+                CharacterMaterialStyle::Fat, AnatomicalLayer::SubcutaneousFat,
+                thumbRegion, thenarBone, identity, 0.004f));
+            addRuntimeFatPrimitive(ellipsoidPrimitive(
+                wrist + glm::vec3(-s * 0.024f, -0.044f, 0.004f),
+                {0.012f + hand.hypothenarVolume * 0.006f + tHand * 0.2f,
+                 0.024f, 0.009f + tHand * 0.16f},
+                CharacterMaterialStyle::Fat, AnatomicalLayer::SubcutaneousFat,
+                handRegion, hypothenarBone, identity, 0.004f));
         }
     }
 
@@ -3262,6 +3608,8 @@ private:
     // individual tapered toes and plantar fascia. ─────────────────────────
     void buildStaticFeetLayer() {
         const CharacterMaterialStyle epi = CharacterMaterialStyle::SkinEpidermis;
+        const glm::vec3 upY(0.0f, 1.0f, 0.0f);
+        const glm::vec3 upZ(0.0f, 0.0f, 1.0f);
         for (int side = 0; side < 2; ++side) {
             const bool left = side == 0;
             const float s = left ? 1.0f : -1.0f;
@@ -3271,6 +3619,11 @@ private:
                 left ? CharacterRegion::LeftFoot : CharacterRegion::RightFoot;
             const CharacterBoneId ankleBone =
                 left ? CharacterBoneId::LeftAnkle : CharacterBoneId::RightAnkle;
+            const CharacterBoneId tarsalBone =
+                left ? CharacterBoneId::LeftTarsals
+                     : CharacterBoneId::RightTarsals;
+            const glm::vec3 ankle = runtimeRestPos(ankleBone);
+            const float footX = ankle.x;
             const float tFoot = profile.fat.sideThickness(footRegion, left);
             const float len = foot.lengthScale;
             const float width = foot.widthScale;
@@ -3279,158 +3632,164 @@ private:
             const float heelProj = foot.heelProjection;
             const float footF = profile.morphology.footVolume;
             const float jointF = profile.morphology.jointFactor();
-            const glm::vec3 upY(0.0f, 1.0f, 0.0f);
-            const glm::vec3 upZ(0.0f, 0.0f, 1.0f);
-            const auto st = [&](const glm::vec3& position, float w,
-                                float h, const glm::vec3& normal) {
+            const auto st = [&](const glm::vec3& pos, float w, float h,
+                                const glm::vec3& normal) {
                 CharacterSweepSample sample;
-                sample.position = position;
-                sample.radii = glm::vec2(std::max(w, 0.002f),
-                                         std::max(h, 0.002f));
+                sample.position = pos;
+                sample.radii = glm::vec2(std::max(w, 0.0018f),
+                                         std::max(h, 0.0018f));
                 sample.normal = normal;
                 return sample;
             };
+            const auto addSweep = [&](std::vector<CharacterSweepSample> samples,
+                                      CharacterMaterialStyle style,
+                                      AnatomicalLayer layer,
+                                      CharacterRegion region,
+                                      CharacterBoneId bone, float blend,
+                                      float power = 2.0f) {
+                addRuntimeSkinPrimitive(sweptTubePrimitive(
+                    std::move(samples), style, layer, region, bone, blend,
+                    power, 1.0f));
+            };
 
-            // Heel/calcaneus volume.
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.090f, 0.037f, -0.078f * len * heelProj},
-                {(0.029f * width * heelW + tFoot * 0.30f) * footF, 0.034f * footF,
-                 0.031f * len * heelProj + tFoot * 0.20f},
-                epi, AnatomicalLayer::SkinEpidermis, footRegion, ankleBone,
-                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.024f));
-
-            // Continuous medial-to-lateral foot body from heel to ball. The
-            // midfoot cross-section rises and thins with archHeight so the
-            // medial longitudinal arch is real silhouette geometry.
+            // Heel-to-ball superellipse body. End stations are inset so the
+            // swept capsule cap ends at the intended heel/ball landmarks
+            // (back of heel ~ -0.065 m, ball ~ +0.128 m).
+            const float lift = arch * 0.016f;
+            const float midThin = arch * 0.006f;
             {
-                std::vector<CharacterSweepSample> samples;
-                const float midLift = arch * 0.016f;
-                const float midThin = arch * 0.010f;
-                samples.push_back(st({s * 0.090f, 0.036f,
-                                      -0.086f * len * heelProj},
-                                     (0.025f * width * heelW + tFoot * 0.25f) * footF,
-                                     0.032f * footF, upY));
-                samples.push_back(st({s * 0.090f, 0.038f,
-                                      -0.054f * len * heelProj},
-                                     (0.029f * width * heelW + tFoot * 0.28f) * footF,
-                                     0.034f * footF, upY));
-                samples.push_back(st({s * 0.090f, 0.039f + midLift,
-                                      -0.020f * len},
-                                     (0.033f * width + tFoot * 0.30f) * footF,
-                                     (0.034f - midThin) * footF, upY));
-                samples.push_back(st({s * 0.090f, 0.038f + midLift,
-                                      0.006f * len},
-                                     (0.037f * width + tFoot * 0.30f) * footF,
-                                     (0.032f - midThin) * footF, upY));
-                samples.push_back(st({s * 0.090f, 0.034f, 0.028f * len},
-                                     (0.040f * width + tFoot * 0.28f) * footF,
-                                     0.028f * footF, upY));
-                samples.push_back(st({s * 0.090f, 0.031f, 0.042f * len},
-                                     (0.042f * width + tFoot * 0.26f) * footF,
-                                     0.023f * footF, upY));
-                samples.push_back(st({s * 0.090f, 0.029f, 0.052f * len},
-                                     (0.041f * width + tFoot * 0.24f) * footF,
-                                     0.018f * footF, upY));
-                addSkinPrimitive(sweptTubePrimitive(
-                    std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
-                    footRegion, ankleBone, 0.025f));
+                struct Station { float z, y, w, h; };
+                const Station bodyStations[] = {
+                    {-0.052f * len * heelProj, 0.040f,
+                     0.025f * width * heelW, 0.035f},
+                    {-0.026f * len * heelProj, 0.043f,
+                     0.031f * width * heelW, 0.040f},
+                    { 0.004f * len, 0.045f + lift,
+                     0.035f * width, 0.041f - midThin},
+                    { 0.034f * len, 0.044f + lift,
+                     0.040f * width, 0.035f - midThin},
+                    { 0.060f * len, 0.037f + lift * 0.30f,
+                     0.043f * width, 0.028f},
+                    { 0.082f * len, 0.031f,
+                     0.045f * width, 0.022f},
+                    { 0.097f * len, 0.027f,
+                     0.043f * width, 0.018f},
+                };
+                std::vector<CharacterSweepSample> body;
+                for (const Station& a : bodyStations) {
+                    body.push_back(st(
+                        {footX + s * 0.001f, a.y, a.z},
+                        (a.w + tFoot * 0.25f) * footF,
+                        (a.h + tFoot * 0.18f) * footF, upY));
+                }
+                addSweep(std::move(body), epi, AnatomicalLayer::SkinEpidermis,
+                         footRegion, ankleBone, 0.022f, 2.38f);
             }
-            // Instep/dorsum volume (arch-dependent height, keeps sole clear).
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * 0.090f, 0.040f + arch * 0.014f + tFoot * 0.12f,
-                 0.010f * len},
-                {(0.034f * width + tFoot * 0.25f) * footF,
-                 (0.022f + arch * 0.007f) * footF, 0.033f * len},
+            // Rounded calcaneal heel pad (integrated, not a balloon).
+            addRuntimeSkinPrimitive(ellipsoidPrimitive(
+                {footX, 0.032f, -0.052f * len * heelProj},
+                {(0.024f * width * heelW + tFoot * 0.20f) * footF,
+                 (0.030f + tFoot * 0.12f) * footF,
+                 0.026f * len * heelProj + tFoot * 0.15f},
                 epi, AnatomicalLayer::SkinEpidermis, footRegion, ankleBone,
-                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.024f));
-            // Medial longitudinal arch fullness.
+                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.020f));
+
+            // Longitudinal medial arch and lateral column volumes.
             {
-                std::vector<CharacterSweepSample> samples;
+                std::vector<CharacterSweepSample> medial;
                 const std::vector<glm::vec3> pts = resamplePath(
-                    {{s * (0.090f - 0.020f * width), 0.032f, -0.045f * len},
-                     {s * (0.090f - 0.029f * width),
-                      0.035f + arch * 0.022f, -0.005f * len},
-                     {s * (0.090f - 0.023f * width), 0.025f, 0.040f * len}},
+                    {{footX - s * 0.016f, 0.030f,
+                      -0.038f * len * heelProj},
+                     {footX - s * 0.024f * width,
+                      0.046f + arch * 0.030f, 0.010f * len},
+                     {footX - s * 0.026f * width, 0.026f,
+                      0.082f * len}},
+                    7);
+                for (const glm::vec3& q : pts) {
+                    medial.push_back(st(
+                        q, (0.016f * width + tFoot * 0.18f) * footF,
+                        (0.019f + arch * 0.004f) * footF, upY));
+                }
+                addSweep(std::move(medial), epi,
+                         AnatomicalLayer::SkinEpidermis, footRegion, ankleBone,
+                         0.020f, 2.15f);
+            }
+            {
+                std::vector<CharacterSweepSample> lateral;
+                const std::vector<glm::vec3> pts = resamplePath(
+                    {{footX + s * 0.020f * width, 0.031f,
+                      -0.036f * len * heelProj},
+                     {footX + s * 0.026f * width, 0.029f, 0.012f * len},
+                     {footX + s * 0.030f * width, 0.024f, 0.078f * len}},
                     6);
                 for (const glm::vec3& q : pts) {
-                    samples.push_back(st(q, (0.016f * width + tFoot * 0.2f) * footF,
-                                         0.018f * footF, upY));
+                    lateral.push_back(st(
+                        q, (0.014f * width + tFoot * 0.16f) * footF,
+                        0.017f * footF, upY));
                 }
-                addSkinPrimitive(sweptTubePrimitive(
-                    std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
-                    footRegion, ankleBone, 0.022f));
-            }
-            // Lateral column.
-            {
-                std::vector<CharacterSweepSample> samples;
-                const std::vector<glm::vec3> pts = resamplePath(
-                    {{s * 0.090f + s * 0.022f * width, 0.031f, -0.050f * len},
-                     {s * 0.090f + s * 0.027f * width, 0.029f, -0.005f * len},
-                     {s * 0.090f + s * 0.027f * width, 0.023f, 0.040f * len}},
-                    5);
-                for (const glm::vec3& q : pts) {
-                    samples.push_back(st(q, (0.016f * width + tFoot * 0.2f) * footF,
-                                         0.017f * footF, upY));
-                }
-                addSkinPrimitive(sweptTubePrimitive(
-                    std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
-                    footRegion, ankleBone, 0.022f));
+                addSweep(std::move(lateral),
+                         CharacterMaterialStyle::Fascia,
+                         AnatomicalLayer::FasciaDeep, footRegion, ankleBone,
+                         0.018f, 2.10f);
             }
             // Transverse metatarsal arch across the ball.
             {
-                std::vector<CharacterSweepSample> samples;
+                std::vector<CharacterSweepSample> band;
                 for (int k = 0; k < 5; ++k) {
                     const float u = -1.0f + 0.5f * static_cast<float>(k);
-                    const float x = s * 0.090f + u * 0.043f * width * footF;
-                    const float y = 0.030f - 0.006f * (1.0f - u * u) -
-                                    arch * 0.004f +
-                                    (u < 0.0f ? 0.002f : 0.0f);
-                    samples.push_back(st({x, y, 0.044f * len},
-                                         0.0095f * width * footF,
-                                         0.0075f * width * footF, upY));
+                    const float x = footX + s * u * 0.042f * width * footF;
+                    const float y = 0.026f - 0.004f * (1.0f - u * u) -
+                                    arch * 0.003f;
+                    band.push_back(st({x, y, 0.090f * len},
+                                      0.0090f * width * footF,
+                                      0.0070f * width * footF, upY));
                 }
-                addSkinPrimitive(sweptTubePrimitive(
-                    std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
-                    footRegion, ankleBone, 0.018f));
+                addSweep(std::move(band), CharacterMaterialStyle::Fascia,
+                         AnatomicalLayer::FasciaDeep, footRegion, ankleBone,
+                         0.016f, 2.10f);
             }
-            // Ankle/instep transition from the lower leg.
+            // Ankle/instep transition from the tapered lower leg.
             {
-                std::vector<CharacterSweepSample> samples;
-                samples.push_back(st({s * 0.090f, 0.136f, -0.004f},
-                                     (0.028f * width + tFoot * 0.20f) * footF,
-                                     0.032f * footF, upZ));
-                samples.push_back(st({s * 0.090f, 0.112f, 0.002f},
-                                     (0.031f * width + tFoot * 0.24f) * footF,
-                                     0.036f * footF, upZ));
-                samples.push_back(st({s * 0.090f, 0.088f, 0.014f},
-                                     (0.034f * width + tFoot * 0.24f) * footF,
-                                     0.040f * footF, upZ));
-                addSkinPrimitive(sweptTubePrimitive(
-                    std::move(samples), epi, AnatomicalLayer::SkinEpidermis,
-                    footRegion, ankleBone, 0.024f));
+                struct Station { float y, z, w, d; };
+                const Station ankleStations[] = {
+                    {ankle.y + 0.060f, -0.004f, 0.029f, 0.033f},
+                    {ankle.y + 0.032f,  0.000f, 0.031f, 0.038f},
+                    {ankle.y + 0.010f,  0.006f, 0.034f, 0.044f},
+                    {ankle.y - 0.012f,  0.015f, 0.038f, 0.050f},
+                };
+                std::vector<CharacterSweepSample> transition;
+                for (const Station& a : ankleStations) {
+                    transition.push_back(st(
+                        {footX, a.y, a.z},
+                        (a.w * width + tFoot * 0.20f) * footF,
+                        (a.d + tFoot * 0.18f) * footF, upZ));
+                }
+                addSweep(std::move(transition), epi,
+                         AnatomicalLayer::SkinEpidermis, footRegion, ankleBone,
+                         0.028f, 2.20f);
             }
-            // Malleoli (subtle articular landmarks, not spheres).
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * (0.090f - 0.030f * width), 0.086f, -0.004f},
-                {0.009f * jointF, 0.015f * jointF, 0.014f * jointF}, epi,
+            // Medial/lateral malleoli landmarks.
+            addRuntimeSkinPrimitive(ellipsoidPrimitive(
+                {footX - s * 0.028f, ankle.y + 0.010f, -0.002f},
+                {0.0075f * jointF, 0.013f * jointF, 0.011f * jointF}, epi,
                 AnatomicalLayer::SkinEpidermis, footRegion, ankleBone,
                 glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.016f));
-            addSkinPrimitive(ellipsoidPrimitive(
-                {s * (0.090f + 0.032f * width), 0.084f, -0.008f},
-                {0.009f * jointF, 0.015f * jointF, 0.014f * jointF}, epi,
+            addRuntimeSkinPrimitive(ellipsoidPrimitive(
+                {footX + s * 0.030f * width, ankle.y + 0.006f, -0.005f},
+                {0.0070f * jointF, 0.012f * jointF, 0.010f * jointF}, epi,
                 AnatomicalLayer::SkinEpidermis, footRegion, ankleBone,
                 glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.016f));
 
-            // Toes: continuous tapered elliptical phalanx segments with a
-            // larger hallux and natural length/spread fan.
+            // Individual toes with superellipse cross-sections, hallux width
+            // and dorsal bone / plantar pad offset for ground contact.
             for (int toe = 0; toe < 5; ++toe) {
-                const FootToeLayout t = footToe(left, toe);
+                const FootToeLayout t = footToeRuntime(left, toe);
                 const float baseW =
-                    ((toe == 0 ? 0.0090f
-                               : std::max(0.0046f, 0.0062f - 0.00032f * toe)) *
-                         width +
-                     tFoot * 0.08f) * footF;
-                const float heightAspect = 0.76f;
+                    ((toe == 0 ? 0.0100f
+                               : std::max(0.0066f,
+                                          0.0074f - 0.00030f * toe)) *
+                         width + tFoot * 0.05f) * footF;
+                const float verticalR = std::max(baseW * 1.22f, 0.0078f);
                 const auto addToeSeg = [&](const glm::vec3& a,
                                            const glm::vec3& b,
                                            float wa, float wb,
@@ -3438,66 +3797,68 @@ private:
                                            CharacterBoneId bone,
                                            float blend) {
                     std::vector<CharacterSweepSample> stations;
-                    const float ts[4] = {0.0f, 0.35f, 0.75f, 1.0f};
-                    const float bulge[4] = {1.04f, 1.0f, 0.97f, 1.00f};
-                    for (int k = 0; k < 4; ++k) {
+                    const float ts[5] = {0.0f, 0.24f, 0.55f, 0.82f, 1.0f};
+                    const float bulge[5] = {1.04f, 1.00f, 0.98f, 1.00f, 1.04f};
+                    for (int k = 0; k < 5; ++k) {
                         const float u = ts[k];
                         const float w = glm::mix(wa, wb, u) * bulge[k];
-                        stations.push_back(st(glm::mix(a, b, u), w,
-                                              w * heightAspect, upY));
+                        const float h = std::max(w * 1.22f, 0.0078f);
+                        glm::vec3 pos = glm::mix(a, b, u);
+                        pos.y -= h * 0.68f;
+                        stations.push_back(st(pos, w, h, upY));
                     }
-                    addSkinPrimitive(sweptTubePrimitive(
-                        std::move(stations), epi,
-                        AnatomicalLayer::SkinEpidermis, region, bone, blend));
+                    addSweep(std::move(stations), epi,
+                             AnatomicalLayer::SkinEpidermis, region, bone,
+                             blend, 2.05f);
                 };
                 if (t.hallux) {
                     const glm::vec3 p1 = t.mtp + t.dirProx * t.lenProx;
                     const glm::vec3 p2 = t.dip + t.dirDist * t.tipLen;
-                    addToeSeg(t.mtp - t.dirProx * 0.004f, p1,
-                              baseW * 1.04f, baseW * 0.94f, t.region,
-                              t.proximal, 0.0028f);
-                    addToeSeg(t.dip - t.dirDist * 0.001f, p2,
-                              baseW * 0.94f, baseW * 0.74f, t.region,
-                              t.distal, 0.0023f);
+                    addToeSeg(t.mtp - t.dirProx * 0.008f, p1,
+                              baseW * 1.06f, baseW * 0.98f, t.region,
+                              t.proximal, 0.0036f);
+                    addToeSeg(t.dip - t.dirDist * 0.003f, p2,
+                              baseW * 0.94f, baseW * 0.84f, t.region,
+                              t.distal, 0.0032f);
                 } else {
                     const glm::vec3 p1 = t.mtp + t.dirProx * t.lenProx;
                     const glm::vec3 p2 = t.pip + t.dirMid * t.lenMid;
                     const glm::vec3 p3 = t.dip + t.dirDist * t.tipLen;
-                    addToeSeg(t.mtp - t.dirProx * 0.004f, p1,
-                              baseW * 1.02f, baseW * 0.92f, t.region,
-                              t.proximal, 0.0027f);
-                    addToeSeg(t.pip - t.dirMid * 0.001f, p2,
-                              baseW * 0.90f, baseW * 0.86f, t.region,
-                              t.middle, 0.0022f);
-                    addToeSeg(t.dip - t.dirDist * 0.001f, p3,
-                              baseW * 0.86f, baseW * 0.68f, t.region,
-                              t.distal, 0.0019f);
+                    addToeSeg(t.mtp - t.dirProx * 0.008f, p1,
+                              baseW * 1.05f, baseW * 0.97f, t.region,
+                              t.proximal, 0.0034f);
+                    addToeSeg(t.pip - t.dirMid * 0.002f, p2,
+                              baseW * 0.96f, baseW * 0.93f, t.region,
+                              t.middle, 0.0030f);
+                    addToeSeg(t.dip - t.dirDist * 0.002f, p3,
+                              baseW * 0.92f, baseW * 0.82f, t.region,
+                              t.distal, 0.0028f);
                 }
-                // Subtle toe pad at the tip.
-                const glm::vec3 tip = t.dip + t.dirDist * t.tipLen;
-                addSkinPrimitive(ellipsoidPrimitive(
-                    tip - t.dirDist * baseW * 0.30f,
-                    {baseW * 0.76f, baseW * 0.62f, baseW * 0.74f}, epi,
-                    AnatomicalLayer::SkinEpidermis, t.region, t.distal,
-                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.0024f));
+                (void)verticalR;
             }
-            // Plantar fascia band (deep tissue layer).
-            addSkinPrimitive(sweptTubePrimitive(
-                curvedSamples({{s * 0.090f, 0.018f, -0.052f * len},
-                               {s * 0.090f, 0.020f + arch * 0.010f,
-                                0.000f},
-                               {s * 0.090f, 0.018f, 0.048f * len}},
-                              6, 0.030f * width, 0.0020f, upY, {}),
-                CharacterMaterialStyle::Fascia, AnatomicalLayer::FasciaDeep,
-                footRegion, ankleBone, 0.0015f));
-            // Heel fat chamber.
-            addFatPrimitive(ellipsoidPrimitive(
-                {s * 0.090f, 0.018f, -0.058f * len * heelProj},
-                {0.030f * width * heelW + tFoot * 0.20f, 0.013f,
-                 0.030f * len * heelProj},
+            // Plantar fascia band and heel fat chamber.
+            addSweep(curvedSamples(
+                         {{footX, 0.010f, -0.040f * len * heelProj},
+                          {footX, 0.012f + arch * 0.014f, 0.012f * len},
+                          {footX, 0.010f, 0.072f * len}},
+                         6, 0.030f * width, 0.0018f, upY, {}),
+                     CharacterMaterialStyle::Fascia,
+                     AnatomicalLayer::FasciaDeep, footRegion, ankleBone,
+                     0.0015f, 2.2f);
+            addRuntimeFatPrimitive(ellipsoidPrimitive(
+                {footX, 0.016f, -0.036f * len * heelProj},
+                {(0.027f * width * heelW + tFoot * 0.18f) * footF,
+                 0.012f, 0.026f * len * heelProj},
                 CharacterMaterialStyle::Fat, AnatomicalLayer::SubcutaneousFat,
-                footRegion, ankleBone, glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-                0.006f));
+                footRegion, ankleBone,
+                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.005f));
+            addRuntimeFatPrimitive(ellipsoidPrimitive(
+                {footX, 0.014f, 0.070f * len},
+                {(0.037f * width + tFoot * 0.18f) * footF, 0.010f,
+                 0.028f * len},
+                CharacterMaterialStyle::Fat, AnatomicalLayer::SubcutaneousFat,
+                footRegion, tarsalBone,
+                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 0.005f));
         }
     }
 
@@ -3523,77 +3884,82 @@ private:
                 left ? profile.leftHand : profile.rightHand;
             const FootParameters& foot =
                 left ? profile.leftFoot : profile.rightFoot;
-            const float digitScale[5] = {1.16f, 1.02f, 1.00f, 0.95f, 0.86f};
+            const float digitScale[5] = {1.15f, 1.02f, 1.00f, 0.95f, 0.86f};
+            const float tHand =
+                profile.fat.sideThickness(left ? CharacterRegion::LeftHand
+                                               : CharacterRegion::RightHand,
+                                          left);
+            const float handF = profile.morphology.handVolume;
             for (int digit = 0; digit < 5; ++digit) {
-                const HandDigitLayout d = handDigit(left, digit);
+                const HandDigitLayout d = handDigitRuntime(left, digit);
                 const FingerParameters& fp =
                     hand.fingers[static_cast<size_t>(digit)];
-                const float tHand =
-                    profile.fat.sideThickness(left ? CharacterRegion::LeftHand
-                                                   : CharacterRegion::RightHand,
-                                              left);
                 const float baseR =
-                    (0.0068f * fp.thickness * digitScale[digit]) +
-                    tHand * 0.05f;
-                const float tipR = baseR * 0.72f;
+                    ((0.0087f * digitScale[digit] * fp.thickness) +
+                     tHand * 0.04f) * handF;
+                const float tipR = baseR * 0.68f;
                 const glm::vec3 dir = d.dirDist;
-                const glm::vec3 dorsalHint =
-                    glm::normalize(-glm::vec3(0.0f, 0.0f, 1.0f));
-                glm::vec3 dorsal = dorsalHint - dir * glm::dot(dorsalHint, dir);
-                if (glm::length(dorsal) < 1.0e-5f) dorsal = {0.0f, 0.0f, -1.0f};
-                dorsal = glm::normalize(dorsal);
+                glm::vec3 dorsal = glm::normalize(glm::vec3(0.0f, 0.0f, -1.0f) -
+                                                  dir * glm::dot(
+                                                      glm::vec3(0.0f, 0.0f, -1.0f),
+                                                      dir));
+                if (glm::length(dorsal) < 1.0e-5f)
+                    dorsal = glm::vec3(0.0f, 0.0f, -1.0f);
                 const float halfLen =
                     (0.0034f + hand.nailLength * 0.0036f) * fp.lengthScale;
                 const float halfWidth =
                     (0.0034f + hand.nailWidth * 0.0022f) *
                     (0.78f + 0.22f * fp.thickness);
                 const glm::vec3 center =
-                    d.dip + dir * (d.tipLen * 0.60f) +
+                    d.dip + dir * (d.tipLen * 0.58f) +
                     dorsal * (tipR * 0.86f);
                 const glm::quat rot = surfaceFrame(dir, dorsal);
-                addSkinPrimitive(boxPrimitive(
+                addRuntimeSkinPrimitive(boxPrimitive(
                     center, {halfWidth, halfLen, 0.0010f}, 0.0009f,
                     CharacterMaterialStyle::Nail, AnatomicalLayer::Nails,
                     d.region, d.distal, rot, 0.0006f));
-                addDermisPrimitive(boxPrimitive(
+                addRuntimeDermisPrimitive(boxPrimitive(
                     center - dorsal * 0.0010f,
                     {halfWidth * 1.06f, halfLen * 1.05f, 0.0008f}, 0.0008f,
                     CharacterMaterialStyle::SkinDermis,
                     AnatomicalLayer::SkinDermis, d.region, d.distal, rot,
                     0.0006f));
             }
+            const float tFoot =
+                profile.fat.sideThickness(left ? CharacterRegion::LeftFoot
+                                               : CharacterRegion::RightFoot,
+                                          left);
+            const float width = foot.widthScale;
+            const float footF = profile.morphology.footVolume;
             for (int toe = 0; toe < 5; ++toe) {
-                const FootToeLayout t = footToe(left, toe);
-                const float width = foot.widthScale;
-                const float tFoot = profile.fat.sideThickness(
-                    left ? CharacterRegion::LeftFoot : CharacterRegion::RightFoot,
-                    left);
+                const FootToeLayout t = footToeRuntime(left, toe);
                 const float baseW =
-                    (toe == 0 ? 0.0090f
-                              : std::max(0.0046f, 0.0062f - 0.00032f * toe)) *
-                        width +
-                    tFoot * 0.08f;
-                const float tipR = baseW * 0.70f;
+                    ((toe == 0 ? 0.0100f
+                               : std::max(0.0066f,
+                                          0.0074f - 0.00030f * toe)) *
+                         width + tFoot * 0.05f) * footF;
+                const float verticalR = std::max(baseW * 1.22f, 0.0078f);
                 const glm::vec3 dir = t.dirDist;
-                const glm::vec3 dorsalHint(0.0f, 1.0f, 0.0f);
-                glm::vec3 dorsal = dorsalHint - dir * glm::dot(dorsalHint, dir);
-                if (glm::length(dorsal) < 1.0e-5f) dorsal = {0.0f, 1.0f, 0.0f};
-                dorsal = glm::normalize(dorsal);
+                glm::vec3 dorsal = glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f) -
+                                                  dir * glm::dot(
+                                                      glm::vec3(0.0f, 1.0f, 0.0f),
+                                                      dir));
+                if (glm::length(dorsal) < 1.0e-5f)
+                    dorsal = glm::vec3(0.0f, 1.0f, 0.0f);
                 const float halfLen =
-                    (0.0038f + foot.nailLength * 0.0038f) *
+                    (0.0026f + foot.nailLength * 0.0026f) *
                     foot.toeLengthScale[static_cast<size_t>(toe)];
                 const float halfWidth =
-                    (toe == 0 ? 0.0062f : 0.0040f) +
-                    foot.nailWidth * 0.0022f;
-                const glm::vec3 center =
-                    t.dip + dir * (t.tipLen * 0.55f) +
-                    dorsal * (tipR * 0.86f);
+                    (toe == 0 ? 0.0045f : 0.0028f) +
+                    foot.nailWidth * 0.0013f;
+                glm::vec3 center = t.dip + dir * (t.tipLen * 0.52f);
+                center.y += verticalR * 0.31f;
                 const glm::quat rot = surfaceFrame(dir, dorsal);
-                addSkinPrimitive(boxPrimitive(
+                addRuntimeSkinPrimitive(boxPrimitive(
                     center, {halfWidth, halfLen, 0.0009f}, 0.0008f,
                     CharacterMaterialStyle::Nail, AnatomicalLayer::Nails,
                     t.region, t.distal, rot, 0.0006f));
-                addDermisPrimitive(boxPrimitive(
+                addRuntimeDermisPrimitive(boxPrimitive(
                     center - dorsal * 0.0009f,
                     {halfWidth * 1.05f, halfLen * 1.04f, 0.0007f}, 0.0007f,
                     CharacterMaterialStyle::SkinDermis,
@@ -3608,18 +3974,42 @@ private:
         const CharacterRegion head = CharacterRegion::Head;
         const CharacterBoneId skull = CharacterBoneId::Skull;
         const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.778f, -0.022f}, {0.0875f, 0.081f, 0.092f},
+        const auto add = [&](const CharacterPrimitive& p) {
+            addRuntimeSkinPrimitive(p);
+        };
+        // Rounded short scalp cap with a soft, slightly recessed hairline,
+        // temporal coverage and short sideburns instead of a spherical bowl.
+        add(ellipsoidPrimitive(
+            {0.0f, 1.700f, -0.016f}, {0.0745f, 0.050f, 0.078f},
             CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing, head,
-            skull, identity, 0.016f));
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.735f, -0.066f}, {0.080f, 0.082f, 0.042f},
+            skull, identity, 0.018f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.666f, -0.050f}, {0.066f, 0.050f, 0.043f},
             CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing, head,
-            skull, identity, 0.016f));
-        addSkinPrimitive(ellipsoidPrimitive(
-            {0.0f, 1.812f, 0.022f}, {0.067f, 0.034f, 0.068f},
+            skull, identity, 0.018f));
+        add(ellipsoidPrimitive(
+            {0.0f, 1.726f, 0.010f}, {0.062f, 0.022f, 0.062f},
             CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing, head,
-            skull, identity, 0.014f));
+            skull, identity, 0.018f));
+        // Soft central forelock avoids a straight bowl edge.
+        add(ellipsoidPrimitive(
+            {0.0f, 1.712f, 0.038f}, {0.032f, 0.014f, 0.026f},
+            CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing, head,
+            skull, rotX(-0.20f), 0.020f));
+        for (int s = -1; s <= 1; s += 2) {
+            add(ellipsoidPrimitive(
+                {s * 0.030f, 1.710f, 0.030f}, {0.032f, 0.022f, 0.030f},
+                CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing,
+                head, skull, rotY(s * -0.16f), 0.018f));
+            add(ellipsoidPrimitive(
+                {s * 0.064f, 1.659f, -0.008f}, {0.011f, 0.036f, 0.043f},
+                CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing,
+                head, skull, identity, 0.016f));
+            add(ellipsoidPrimitive(
+                {s * 0.066f, 1.640f, 0.006f}, {0.0065f, 0.018f, 0.014f},
+                CharacterMaterialStyle::Hair, AnatomicalLayer::HairClothing,
+                head, skull, rotY(s * 0.08f), 0.012f));
+        }
     }
 
     // ── Dynamic muscles ────────────────────────────────────────────────
@@ -3969,7 +4359,7 @@ private:
                 break;
             }
         }
-        const HandDigitLayout d = handDigit(left, digit);
+        const HandDigitLayout d = handDigitRuntime(left, digit);
         const HandParameters& hand = left ? profile.leftHand : profile.rightHand;
         const CharacterBoneId carpals = left ? CharacterBoneId::LeftCarpals
                                              : CharacterBoneId::RightCarpals;
@@ -3977,8 +4367,8 @@ private:
         const glm::quat carpalRot = posedQ(carpals);
         const glm::vec3 palmar = carpalRot * glm::vec3(0.0f, 0.0f, 1.0f);
         const glm::vec3 dorsal = -palmar;
-        const float offset = flexor ? 0.010f : -0.008f;
-        const float radius = (flexor ? 0.0030f : 0.0025f) *
+        const float offset = flexor ? 0.0085f : -0.0070f;
+        const float radius = (flexor ? 0.0024f : 0.0020f) *
             (0.75f + hand.tendonVisibility * 0.65f) *
             (digit == 0 ? 1.15f : 1.0f);
         std::vector<glm::vec3> path;
@@ -4086,129 +4476,123 @@ private:
     // articulation keeps a continuous skin surface (no open gaps or hard
     // intersection lines at large flexion angles).
     void buildDynamicJointSoftTissue() {
-        const auto addBridge = [&](const glm::vec3& a, const glm::vec3& joint,
-                                   const glm::vec3& b, float radiusA,
-                                   float radiusMid, float radiusB,
+        const auto addBridge = [&](const std::vector<glm::vec3>& pts,
+                                   const std::vector<float>& radii,
                                    CharacterRegion region,
-                                   CharacterBoneId bone) {
+                                   CharacterBoneId bone, float blend = 0.016f) {
             if (!includes(region)) return;
-            const std::vector<glm::vec3> pts =
-                resamplePath({a, joint, b}, 7);
-            const glm::vec3 pa = a - joint;
-            const glm::vec3 pb = b - joint;
-            const float bend = (glm::length(pa) > 1.0e-5f &&
-                                glm::length(pb) > 1.0e-5f)
-                ? std::acos(std::clamp(glm::dot(glm::normalize(pa),
-                                                glm::normalize(pb)),
-                                       -1.0f, 1.0f))
-                : 0.0f;
-            const float fill = 1.0f + 0.10f * bend / kPi;
+            const int sampleCount = std::max<int>(
+                static_cast<int>(radii.size()) * 2 - 1, 7);
+            const std::vector<glm::vec3> path = resamplePath(pts, sampleCount);
             std::vector<CharacterSweepSample> samples;
-            samples.reserve(pts.size());
-            for (size_t i = 0; i < pts.size(); ++i) {
+            samples.reserve(path.size());
+            for (size_t i = 0; i < path.size(); ++i) {
                 const float t = static_cast<float>(i) /
-                                static_cast<float>(pts.size() - 1);
-                const float r = t < 0.5f
-                    ? glm::mix(radiusA, radiusMid * fill, t * 2.0f)
-                    : glm::mix(radiusMid * fill, radiusB, (t - 0.5f) * 2.0f);
+                                static_cast<float>(path.size() - 1);
+                const float scaled = t * static_cast<float>(radii.size() - 1);
+                const size_t r0 = std::min<size_t>(
+                    static_cast<size_t>(scaled), radii.size() - 2);
+                const float local = scaled - static_cast<float>(r0);
+                const float r = glm::mix(radii[r0], radii[r0 + 1], local);
                 CharacterSweepSample sample;
-                sample.position = pts[i];
-                sample.radii = glm::vec2(r * 1.03f, r * 0.97f);
-                sample.normal = radialNormal(region, pts[i]);
+                sample.position = path[i];
+                sample.radii = glm::vec2(std::max(r * 1.02f, 0.004f),
+                                         std::max(r * 0.94f, 0.004f));
+                sample.normal = radialNormal(region, path[i]);
                 samples.push_back(sample);
             }
             CharacterPrimitive bridge = sweptTubePrimitive(
                 std::move(samples), CharacterMaterialStyle::SkinEpidermis,
-                AnatomicalLayer::SkinEpidermis, region, bone, 0.014f);
+                AnatomicalLayer::SkinEpidermis, region, bone, blend, 2.05f,
+                1.0f);
             bridge.surfaceGroup = CharacterSurfaceGroupId::kSkinBody;
             out.push_back(std::move(bridge));
         };
         for (int side = 0; side < 2; ++side) {
             const bool left = side == 0;
             const float s = left ? 1.0f : -1.0f;
-            const BodyProportions& prop = profile.proportions;
-            const float armLen = prop.armLengthForSide(left);
-            const float legLen = prop.legLengthForSide(left);
-            const float muscleScale = std::sqrt(prop.muscleVolumeForSide(left));
-            const CharacterBoneId shoulderBone = left ? CharacterBoneId::LeftShoulder
-                                                      : CharacterBoneId::RightShoulder;
-            const CharacterBoneId elbowBone = left ? CharacterBoneId::LeftElbow
-                                                   : CharacterBoneId::RightElbow;
-            const CharacterBoneId wristBone = left ? CharacterBoneId::LeftWrist
-                                                   : CharacterBoneId::RightWrist;
-            const CharacterBoneId hipBone = left ? CharacterBoneId::LeftHip
-                                                 : CharacterBoneId::RightHip;
-            const CharacterBoneId kneeBone = left ? CharacterBoneId::LeftKnee
-                                                  : CharacterBoneId::RightKnee;
-            const CharacterBoneId ankleBone = left ? CharacterBoneId::LeftAnkle
-                                                   : CharacterBoneId::RightAnkle;
-            const glm::vec3 shoulder = posedPos(shoulderBone);
-            const glm::vec3 elbow = posedPos(elbowBone);
-            const glm::vec3 wrist = posedPos(wristBone);
-            const glm::vec3 hip = posedPos(hipBone);
-            const glm::vec3 knee = posedPos(kneeBone);
-            const glm::vec3 ankle = posedPos(ankleBone);
-            const glm::vec3 wristDir = glm::length(wrist - elbow) > 1.0e-5f
-                ? glm::normalize(wrist - elbow) : glm::vec3(0.0f, -1.0f, 0.0f);
-            const glm::vec3 elbowDir = glm::length(elbow - shoulder) > 1.0e-5f
-                ? glm::normalize(elbow - shoulder) : glm::vec3(0.0f, -1.0f, 0.0f);
-            const glm::vec3 kneeDir = glm::length(knee - hip) > 1.0e-5f
-                ? glm::normalize(knee - hip) : glm::vec3(0.0f, -1.0f, 0.0f);
-            const glm::vec3 ankleDir = glm::length(ankle - knee) > 1.0e-5f
-                ? glm::normalize(ankle - knee) : glm::vec3(0.0f, -1.0f, 0.0f);
-            const CharacterRegion upperRegion = left ? CharacterRegion::LeftUpperArm
-                                                     : CharacterRegion::RightUpperArm;
-            const CharacterRegion foreRegion = left ? CharacterRegion::LeftForearm
-                                                    : CharacterRegion::RightForearm;
-            const CharacterRegion handRegion = left ? CharacterRegion::LeftHand
-                                                    : CharacterRegion::RightHand;
-            const CharacterRegion thighRegion = left ? CharacterRegion::LeftThigh
-                                                     : CharacterRegion::RightThigh;
-            const CharacterRegion calfRegion = left ? CharacterRegion::LeftLowerLeg
-                                                    : CharacterRegion::RightLowerLeg;
-            const CharacterRegion footRegion = left ? CharacterRegion::LeftFoot
-                                                    : CharacterRegion::RightFoot;
-            const float armScale = muscleScale * (0.85f + 0.15f * prop.upperArmScale);
-            // Shoulder bridge (deltoid root to upper arm): compact so the
-            // deltoid reads as a shoulder contour rather than a ball.
-            addBridge(shoulder + glm::vec3(-s * 0.020f, 0.005f, 0.0f),
-                      shoulder + glm::vec3(s * 0.006f, -0.012f, 0.0f),
-                      shoulder + elbowDir * (0.27f * armLen * prop.upperArmScale * 0.28f),
-                      0.042f * armScale, 0.043f * armScale, 0.040f * armScale,
-                      upperRegion, shoulderBone);
-            // Elbow bridge.
-            addBridge(elbow - elbowDir * (0.27f * armLen * prop.upperArmScale * 0.22f),
-                      elbow, elbow + wristDir * (0.24f * armLen * prop.forearmScale * 0.24f),
-                      0.035f * armScale, 0.034f * armScale, 0.033f * armScale,
-                      foreRegion, elbowBone);
-            // Wrist bridge into the palm.
-            addBridge(wrist - wristDir * (0.24f * armLen * prop.forearmScale * 0.18f),
-                      wrist, wrist + wristDir * 0.042f,
-                      0.026f, 0.024f, 0.022f, handRegion, wristBone);
-            // Hip bridge.
-            addBridge(hip + glm::vec3(0.0f, 0.060f, 0.0f), hip,
-                      hip + kneeDir * (0.45f * legLen * prop.thighScale * 0.20f),
-                      0.078f * muscleScale, 0.075f * muscleScale, 0.068f * muscleScale,
-                      thighRegion, hipBone);
-            // Knee bridge.
-            addBridge(knee - kneeDir * (0.45f * legLen * prop.thighScale * 0.16f),
-                      knee, knee + ankleDir * (0.42f * legLen * prop.calfScale * 0.20f),
-                      0.052f * muscleScale, 0.049f * muscleScale, 0.045f * muscleScale,
-                      calfRegion, kneeBone);
-            // Ankle bridge.
-            addBridge(ankle - ankleDir * (0.42f * legLen * prop.calfScale * 0.13f),
-                      ankle, ankle + glm::vec3(0.0f, -0.015f, 0.038f),
-                      0.035f, 0.033f, 0.031f, footRegion, ankleBone);
+            const glm::vec3 shoulder = posedPos(
+                left ? CharacterBoneId::LeftShoulder : CharacterBoneId::RightShoulder);
+            const glm::vec3 elbow = posedPos(
+                left ? CharacterBoneId::LeftElbow : CharacterBoneId::RightElbow);
+            const glm::vec3 wrist = posedPos(
+                left ? CharacterBoneId::LeftWrist : CharacterBoneId::RightWrist);
+            const glm::vec3 hip = posedPos(
+                left ? CharacterBoneId::LeftHip : CharacterBoneId::RightHip);
+            const glm::vec3 knee = posedPos(
+                left ? CharacterBoneId::LeftKnee : CharacterBoneId::RightKnee);
+            const glm::vec3 ankle = posedPos(
+                left ? CharacterBoneId::LeftAnkle : CharacterBoneId::RightAnkle);
+            const auto unit = [](const glm::vec3& d, const glm::vec3& fallback) {
+                return glm::length(d) > 1.0e-5f ? glm::normalize(d) : fallback;
+            };
+            const glm::vec3 upperDir = unit(elbow - shoulder, {0.0f, -1.0f, 0.0f});
+            const glm::vec3 foreDir = unit(wrist - elbow, {0.0f, -1.0f, 0.0f});
+            const glm::vec3 thighDir = unit(knee - hip, {0.0f, -1.0f, 0.0f});
+            const glm::vec3 shinDir = unit(ankle - knee, {0.0f, -1.0f, 0.0f});
+            const float upperLen = glm::length(elbow - shoulder);
+            const float foreLen = glm::length(wrist - elbow);
+            const float thighLen = glm::length(knee - hip);
+            const float shinLen = glm::length(ankle - knee);
+            const CharacterBoneId bShoulder = left ? CharacterBoneId::LeftShoulder
+                                                   : CharacterBoneId::RightShoulder;
+            const CharacterBoneId bElbow = left ? CharacterBoneId::LeftElbow
+                                                : CharacterBoneId::RightElbow;
+            const CharacterBoneId bWrist = left ? CharacterBoneId::LeftWrist
+                                                : CharacterBoneId::RightWrist;
+            const CharacterBoneId bHip = left ? CharacterBoneId::LeftHip
+                                              : CharacterBoneId::RightHip;
+            const CharacterBoneId bKnee = left ? CharacterBoneId::LeftKnee
+                                               : CharacterBoneId::RightKnee;
+            const CharacterBoneId bAnkle = left ? CharacterBoneId::LeftAnkle
+                                                : CharacterBoneId::RightAnkle;
+            const CharacterRegion regUpper = left ? CharacterRegion::LeftUpperArm
+                                                  : CharacterRegion::RightUpperArm;
+            const CharacterRegion regFore = left ? CharacterRegion::LeftForearm
+                                                 : CharacterRegion::RightForearm;
+            const CharacterRegion regHand = left ? CharacterRegion::LeftHand
+                                                 : CharacterRegion::RightHand;
+            const CharacterRegion regThigh = left ? CharacterRegion::LeftThigh
+                                                  : CharacterRegion::RightThigh;
+            const CharacterRegion regCalf = left ? CharacterRegion::LeftLowerLeg
+                                                 : CharacterRegion::RightLowerLeg;
+            const CharacterRegion regFoot = left ? CharacterRegion::LeftFoot
+                                                 : CharacterRegion::RightFoot;
+            // Shoulder sleeve: matches deltoid top and chest side.
+            addBridge({shoulder + glm::vec3(-s * 0.014f, 0.006f, 0.0f),
+                       shoulder + glm::vec3(s * 0.002f, -0.008f, 0.0f),
+                       shoulder - upperDir * (upperLen * 0.20f)},
+                      {0.032f, 0.034f, 0.033f}, regUpper, bShoulder, 0.022f);
+            // Elbow sleeve: matched upper/forearm cross-sections.
+            addBridge({elbow - upperDir * (upperLen * 0.18f), elbow,
+                       elbow + foreDir * (foreLen * 0.20f)},
+                      {0.031f, 0.030f, 0.031f}, regFore, bElbow, 0.016f);
+            // Wrist sleeve into the palm base.
+            addBridge({wrist - foreDir * (foreLen * 0.14f), wrist,
+                       wrist + foreDir * 0.022f},
+                      {0.025f, 0.024f, 0.022f}, regHand, bWrist, 0.014f);
+            // Hip sleeve.
+            addBridge({hip - thighDir * 0.020f, hip,
+                       hip + thighDir * (thighLen * 0.22f)},
+                      {0.074f, 0.072f, 0.070f}, regThigh, bHip, 0.020f);
+            // Knee sleeve.
+            addBridge({knee - thighDir * (thighLen * 0.16f), knee,
+                       knee + shinDir * (shinLen * 0.18f)},
+                      {0.049f, 0.048f, 0.046f}, regCalf, bKnee, 0.018f);
+            // Ankle sleeve matching the lower-leg taper and instep.
+            addBridge({ankle - shinDir * (shinLen * 0.10f),
+                       ankle,
+                       ankle + glm::vec3(0.0f, -0.018f, 0.014f)},
+                      {0.029f, 0.030f, 0.033f}, regFoot, bAnkle, 0.022f);
         }
-        // Neck bridge between thorax and head.
         if (includes(CharacterRegion::Neck)) {
             const glm::vec3 neck = posedPos(CharacterBoneId::Neck);
             const glm::vec3 head = posedPos(CharacterBoneId::Head);
             const glm::vec3 up = glm::length(head - neck) > 1.0e-5f
                 ? glm::normalize(head - neck) : glm::vec3(0.0f, 1.0f, 0.0f);
-            addBridge(neck - up * 0.035f, neck, neck + up * 0.060f,
-                      0.047f, 0.044f, 0.041f, CharacterRegion::Neck,
-                      CharacterBoneId::Neck);
+            addBridge({neck - up * 0.030f, neck, neck + up * 0.050f},
+                      {0.050f, 0.049f, 0.052f}, CharacterRegion::Neck,
+                      CharacterBoneId::Neck, 0.020f);
         }
     }
 

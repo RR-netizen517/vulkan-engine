@@ -81,6 +81,14 @@ void sanitizePrimitive(CharacterPrimitive& p, float blendScale) {
     } else {
         p.bevel = 0.0f;
     }
+    if (!std::isfinite(p.profilePower)) p.profilePower = 2.0f;
+    p.profilePower = std::clamp(p.profilePower, 2.0f, 4.0f);
+    if (!std::isfinite(p.sweepCapScale)) p.sweepCapScale = 1.0f;
+    p.sweepCapScale = std::clamp(p.sweepCapScale, 0.05f, 1.5f);
+    if (p.kind != CharacterPrimitiveKind::SweptTube) {
+        p.profilePower = 2.0f;
+        p.sweepCapScale = 1.0f;
+    }
     if (!std::isfinite(p.blendRadius) || p.blendRadius < 0.0f)
         p.blendRadius = 0.0f;
     if (!std::isfinite(blendScale) || blendScale < 0.0f) blendScale = 1.0f;
@@ -139,6 +147,8 @@ struct RawPrimitive {
     glm::vec3 radii{0.1f, 0.1f, 0.1f};
     float blendRadius = 0.0f;
     float bevel = 0.0f;
+    float profilePower = 2.0f;
+    float sweepCapScale = 1.0f;
     uint32_t sweepOffset = 0u;
     uint32_t sweepCount = 0u;
     glm::vec3 boundsMin{0.0f};
@@ -150,7 +160,8 @@ struct RawPrimitive {
 };
 
 float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
-                               const glm::vec3& q) {
+                               const glm::vec3& q, float profilePower,
+                               float sweepCapScale) {
     if (count == 0u) return glm::length(q) - 0.001f;
     float best = kInf;
     for (uint32_t i = 0u; i < count; ++i) {
@@ -183,9 +194,16 @@ float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
         const float x = glm::dot(v, side);
         const float y = glm::dot(v, up);
         const float z = glm::dot(v, tangent);
-        const float metric = std::sqrt((x * x) / (ra * ra) +
-                                       (y * y) / (rb * rb) +
-                                       (z * z) / (cap * cap));
+        const float ux = std::abs(x) / ra;
+        const float uy = std::abs(y) / rb;
+        float cross = std::sqrt(ux * ux + uy * uy);
+        if (profilePower > 2.001f) {
+            cross = std::pow(std::pow(ux, profilePower) +
+                             std::pow(uy, profilePower),
+                             1.0f / profilePower);
+        }
+        const float capZ = std::max(cap * sweepCapScale, 1.0e-4f);
+        const float metric = std::sqrt(cross * cross + (z / capZ) * (z / capZ));
         const float d = (metric - 1.0f) * cap;
         best = best >= 1.0e29f ? d : std::min(best, d);
     }
@@ -284,7 +302,7 @@ float evaluatePrimitiveRaw(const RawPrimitive& p, const RawSegment* segments,
                std::min(std::max(d.x, std::max(d.y, d.z)), 0.0f) - bevel;
     }
     if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::SweptTube))
-        return evaluateSweptSegmentsRaw(segments, p.sweepCount, q);
+        return evaluateSweptSegmentsRaw(segments, p.sweepCount, q, p.profilePower, p.sweepCapScale);
     // TaperedCapsule / round cone (exact Inigo Quilez distance).
     const float halfLength = std::max(p.radii.z, 1.0e-4f);
     const float r1 = p.radii.x;
@@ -335,6 +353,11 @@ float cullSlopeFor(const CharacterPrimitive& p) {
             const float lo = std::min(s.radii.x, s.radii.y);
             const float hi = std::max(s.radii.x, s.radii.y);
             slope = std::min(slope, lo / std::max(hi, 1.0e-5f));
+        }
+        const float power = std::clamp(p.profilePower, 2.0f, 4.0f);
+        if (power > 2.001f) {
+            // ||z||_2 <= 2^(1/2 - 1/p) ||z||_p for 2D cross-sections.
+            slope /= std::pow(2.0f, 0.5f - 1.0f / power);
         }
         return std::max(slope, 1.0e-4f);
     }
@@ -513,6 +536,106 @@ struct CharacterSdfModel::Impl {
     float evaluateGroup(const CharacterSdfGpuGroup& group,
                         const glm::vec3& point,
                         CharacterSdfQueryStats* stats) const {
+        const float groupMaxBlend = group.stats.x;
+        const auto primitiveLowerBound = [&](const RawPrimitive& p,
+                                             float& outLb) {
+            const float distC = glm::length(point - p.center);
+            float lb = p.minValue;
+            if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::Ellipsoid) ||
+                p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::SweptTube)) {
+                const float x = distC - p.boundRadius;
+                if (x > 0.0f) lb = p.cullSlope * x;
+            } else {
+                const float x = distC - p.boundRadius;
+                lb = std::max(p.minValue, p.cullSlope * x);
+            }
+            outLb = lb;
+            return lb;
+        };
+        const auto nodeLowerBound = [&](const CharacterSdfGpuBvhNode& node,
+                                        float& outLb) {
+            const glm::vec3 mn = glm::vec3(node.minStart);
+            const glm::vec3 mx = glm::vec3(node.maxCount);
+            const float dbox = pointBoxDistance(point, mn, mx);
+            outLb = dbox > 1.0e-7f
+                ? node.childrenStats.w * dbox : node.minValueReserved.x;
+            return outLb;
+        };
+        const auto primitiveSegments = [&](const RawPrimitive& p) {
+            return (p.sweepCount > 0u &&
+                    static_cast<size_t>(p.sweepOffset) + p.sweepCount <=
+                        segments.size())
+                ? &segments[p.sweepOffset] : nullptr;
+        };
+        // Pass 1: nearest-first hard-min search for the smallest primitive
+        // distance. This is cheap (the same pruning as a hard-min BVH query)
+        // and gives an exact reference for the fixed-order smooth-union pass.
+        float minDistance = kInf;
+        {
+            int stack[kTraversalStack];
+            int sp = 0;
+            stack[sp++] = static_cast<int>(group.minRoot.w + 0.5f);
+            while (sp > 0) {
+                const int ni = stack[--sp];
+                if (ni < 0 || static_cast<size_t>(ni) >= primitiveNodes.size())
+                    continue;
+                const CharacterSdfGpuBvhNode& node =
+                    primitiveNodes[static_cast<size_t>(ni)];
+                if (stats) ++stats->primitiveNodesVisited;
+                float nodeLb = 0.0f;
+                nodeLowerBound(node, nodeLb);
+                if (minDistance < 1.0e29f && nodeLb >= minDistance) continue;
+                const uint32_t count =
+                    static_cast<uint32_t>(node.maxCount.w + 0.5f);
+                if (count > 0u) {
+                    const uint32_t first =
+                        static_cast<uint32_t>(node.minStart.w + 0.5f);
+                    for (uint32_t i = 0u; i < count; ++i) {
+                        const uint32_t pi = first + i;
+                        if (pi >= primitives.size()) break;
+                        const RawPrimitive& p = primitives[pi];
+                        float lb = 0.0f;
+                        primitiveLowerBound(p, lb);
+                        if (minDistance < 1.0e29f && lb >= minDistance) continue;
+                        if (stats) ++stats->primitivesEvaluated;
+                        const float d = evaluatePrimitiveRaw(
+                            p, primitiveSegments(p), point);
+                        if (d < minDistance) minDistance = d;
+                    }
+                } else {
+                    const int left =
+                        static_cast<int>(node.childrenStats.x + 0.5f);
+                    const int right =
+                        static_cast<int>(node.childrenStats.y + 0.5f);
+                    if (sp + 2 <= kTraversalStack) {
+                        auto childBoxDistance = [&](int child) {
+                            if (child < 0 ||
+                                static_cast<size_t>(child) >= primitiveNodes.size())
+                                return kInf;
+                            const CharacterSdfGpuBvhNode& c =
+                                primitiveNodes[static_cast<size_t>(child)];
+                            return pointBoxDistance(point,
+                                                    glm::vec3(c.minStart),
+                                                    glm::vec3(c.maxCount));
+                        };
+                        const float dl = childBoxDistance(left);
+                        const float dr = childBoxDistance(right);
+                        if (dl <= dr) {
+                            stack[sp++] = right;
+                            stack[sp++] = left;
+                        } else {
+                            stack[sp++] = left;
+                            stack[sp++] = right;
+                        }
+                    }
+                }
+            }
+        }
+        if (minDistance >= 1.0e29f) return kInf;
+        // Pass 2: fixed left-then-right traversal reproducing the exact
+        // ordered smooth union. Pruning is exact: a subtree is skipped when
+        // it lies beyond current + nodeMaxBlend (no-op at this fixed order) or
+        // beyond minDistance + groupMaxBlend (cannot affect any order).
         float current = kInf;
         int stack[kTraversalStack];
         int sp = 0;
@@ -524,46 +647,28 @@ struct CharacterSdfModel::Impl {
             const CharacterSdfGpuBvhNode& node =
                 primitiveNodes[static_cast<size_t>(ni)];
             if (stats) ++stats->primitiveNodesVisited;
-            const glm::vec3 mn = glm::vec3(node.minStart);
-            const glm::vec3 mx = glm::vec3(node.maxCount);
-            const float nodeMaxBlend = node.childrenStats.z;
-            const float minCull = node.childrenStats.w;
-            const float nodeMinValue = node.minValueReserved.x;
-            if (current < 1.0e29f) {
-                const float dbox = pointBoxDistance(point, mn, mx);
-                const float lb = dbox > 1.0e-7f
-                    ? minCull * dbox : nodeMinValue;
-                if (lb >= current + nodeMaxBlend) continue;
-            }
+            float lb = 0.0f;
+            nodeLowerBound(node, lb);
+            if (lb >= minDistance + groupMaxBlend) continue;
+            if (current < 1.0e29f &&
+                lb >= current + node.childrenStats.z) continue;
             const uint32_t count =
                 static_cast<uint32_t>(node.maxCount.w + 0.5f);
             if (count > 0u) {
-                const uint32_t start =
+                const uint32_t first =
                     static_cast<uint32_t>(node.minStart.w + 0.5f);
                 for (uint32_t i = 0u; i < count; ++i) {
-                    const uint32_t pi = start + i;
+                    const uint32_t pi = first + i;
                     if (pi >= primitives.size()) break;
                     const RawPrimitive& p = primitives[pi];
-                    const RawSegment* segmentsPtr =
-                        (p.sweepCount > 0u &&
-                         static_cast<size_t>(p.sweepOffset) + p.sweepCount <=
-                             segments.size())
-                        ? &segments[p.sweepOffset] : nullptr;
-                    if (current < 1.0e29f) {
-                        const float distC = glm::length(point - p.center);
-                        float lb = p.minValue;
-                        if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::Ellipsoid) ||
-                            p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::SweptTube)) {
-                            const float x = distC - p.boundRadius;
-                            if (x > 0.0f) lb = p.cullSlope * x;
-                        } else {
-                            const float x = distC - p.boundRadius;
-                            lb = std::max(p.minValue, p.cullSlope * x);
-                        }
-                        if (lb >= current + p.blendRadius) continue;
-                    }
+                    float primLb = 0.0f;
+                    primitiveLowerBound(p, primLb);
+                    if (primLb >= minDistance + groupMaxBlend) continue;
+                    if (current < 1.0e29f &&
+                        primLb >= current + p.blendRadius) continue;
                     if (stats) ++stats->primitivesEvaluated;
-                    const float d = evaluatePrimitiveRaw(p, segmentsPtr, point);
+                    const float d = evaluatePrimitiveRaw(
+                        p, primitiveSegments(p), point);
                     current = current >= 1.0e29f
                         ? d : smoothMinDistance(current, d, p.blendRadius);
                 }
@@ -573,28 +678,8 @@ struct CharacterSdfModel::Impl {
                 const int right =
                     static_cast<int>(node.childrenStats.y + 0.5f);
                 if (sp + 2 <= kTraversalStack) {
-                    auto childBoxDistance = [&](int child) {
-                        if (child < 0 ||
-                            static_cast<size_t>(child) >= primitiveNodes.size())
-                            return kInf;
-                        const CharacterSdfGpuBvhNode& c =
-                            primitiveNodes[static_cast<size_t>(child)];
-                        return pointBoxDistance(point,
-                                                glm::vec3(c.minStart),
-                                                glm::vec3(c.maxCount));
-                    };
-                    const float dl = childBoxDistance(left);
-                    const float dr = childBoxDistance(right);
-                    // Push farther child first so the nearest subtree is
-                    // visited first; the initial distant leaf cannot keep the
-                    // running field large and defeat pruning.
-                    if (dl <= dr) {
-                        stack[sp++] = right;
-                        stack[sp++] = left;
-                    } else {
-                        stack[sp++] = left;
-                        stack[sp++] = right;
-                    }
+                    stack[sp++] = right;
+                    stack[sp++] = left;
                 }
             }
         }
@@ -719,6 +804,8 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
         raw.radii = p.radii;
         raw.blendRadius = p.blendRadius;
         raw.bevel = p.bevel;
+        raw.profilePower = p.profilePower;
+        raw.sweepCapScale = p.sweepCapScale;
         raw.originalIndex = static_cast<uint32_t>(inputIndex);
         if (p.kind == CharacterPrimitiveKind::SweptTube) {
             raw.sweepOffset = static_cast<uint32_t>(impl->segments.size());
@@ -949,8 +1036,9 @@ void CharacterSdfModel::packGpuWords(std::vector<glm::vec4>& outWords,
         rec.bevelMeta = glm::vec4(p.bevel, static_cast<float>(p.sweepOffset),
                                   static_cast<float>(p.sweepCount),
                                   packedStyleLayer);
-        rec.boundsMinGroup = glm::vec4(p.boundsMin,
-                                       static_cast<float>(p.surfaceGroup));
+        rec.boundsMinGroup = glm::vec4(
+            p.sweepCapScale, p.profilePower,
+            static_cast<float>(p.surfaceGroup), 0.0f);
         rec.boundsMaxRegion = glm::vec4(p.boundsMax,
                                         static_cast<float>(p.region));
         rec.meta = glm::vec4(static_cast<float>(p.originalIndex), p.cullSlope,
@@ -1012,10 +1100,13 @@ float CharacterSdfModel::evaluatePackedWords(
         const uint32_t packed = static_cast<uint32_t>(rec.bevelMeta.w + 0.5f);
         p.style = packed % 32u;
         p.layer = packed / 32u;
-        p.surfaceGroup = static_cast<uint32_t>(rec.boundsMinGroup.w + 0.5f);
+        p.surfaceGroup =
+            static_cast<uint32_t>(rec.boundsMinGroup.z + 0.5f);
+        p.sweepCapScale = rec.boundsMinGroup.x;
+        p.profilePower = rec.boundsMinGroup.y;
         p.region = static_cast<uint32_t>(rec.boundsMaxRegion.w + 0.5f);
-        p.boundsMin = glm::vec3(rec.boundsMinGroup);
-        p.boundsMax = glm::vec3(rec.boundsMaxRegion);
+        p.boundsMin = glm::vec3(0.0f);
+        p.boundsMax = glm::vec3(0.0f);
         p.originalIndex = static_cast<uint32_t>(rec.meta.x + 0.5f);
         p.cullSlope = rec.meta.y;
         p.boundRadius = rec.meta.z;

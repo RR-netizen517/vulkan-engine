@@ -172,14 +172,19 @@ void addOne(std::vector<MuscleDefinition>& out, const std::string& id,
     def.depthLayer = depth;
     def.originBone = originBone;
     def.insertionBone = insertionBone;
-    def.originLocal = toBoneLocal(restWorld, originBone, originWorld);
-    def.insertionLocal = toBoneLocal(restWorld, insertionBone, insertionWorld);
-    def.restPath = makePath(originWorld, insertionWorld, bow);
+    const glm::vec3 calibratedOrigin =
+        CharacterSkeleton::calibratedRestPoint(originBone, originWorld);
+    const glm::vec3 calibratedInsertion =
+        CharacterSkeleton::calibratedRestPoint(insertionBone, insertionWorld);
+    def.originLocal = toBoneLocal(restWorld, originBone, calibratedOrigin);
+    def.insertionLocal = toBoneLocal(restWorld, insertionBone, calibratedInsertion);
+    def.restPath = makePath(calibratedOrigin, calibratedInsertion,
+                            bow * CharacterSkeleton::statureScale());
     def.bellyProfile = profileFor(profile);
-    const glm::vec3 fiber = insertionWorld - originWorld;
+    const glm::vec3 fiber = calibratedInsertion - calibratedOrigin;
     def.fiberDirection = glm::length(fiber) > 1.0e-5f
         ? glm::normalize(fiber) : glm::vec3(0.0f, 1.0f, 0.0f);
-    def.baseRadius = radius;
+    def.baseRadius = radius * CharacterSkeleton::statureScale();
     def.volumeM3 = estimateVolume(def.restPath, radius, def.bellyProfile);
     def.contractionRange = contraction;
     def.stretchRange = contraction > 0.27f ? 0.18f : 0.12f;

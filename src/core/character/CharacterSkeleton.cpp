@@ -1,6 +1,7 @@
 #include "src/core/character/CharacterSkeleton.hpp"
 
 #include <cmath>
+#include <algorithm>
 
 namespace {
 
@@ -51,6 +52,184 @@ struct RestBone {
 };
 
 }  // namespace
+
+namespace {
+
+bool boneIsArm(CharacterBoneId bone) {
+    switch (bone) {
+        case CharacterBoneId::LeftShoulder:
+        case CharacterBoneId::RightShoulder:
+        case CharacterBoneId::LeftElbow:
+        case CharacterBoneId::RightElbow:
+        case CharacterBoneId::LeftWrist:
+        case CharacterBoneId::RightWrist:
+        case CharacterBoneId::LeftHumerus:
+        case CharacterBoneId::RightHumerus:
+        case CharacterBoneId::LeftRadius:
+        case CharacterBoneId::RightRadius:
+        case CharacterBoneId::LeftUlna:
+        case CharacterBoneId::RightUlna:
+            return true;
+        default: return false;
+    }
+}
+
+bool boneIsHand(CharacterBoneId bone) {
+    if (characterBoneIsFinger(bone)) return true;
+    if (bone == CharacterBoneId::LeftCarpals ||
+        bone == CharacterBoneId::RightCarpals) return true;
+    const uint32_t v = static_cast<uint32_t>(bone);
+    return v >= static_cast<uint32_t>(CharacterBoneId::LeftMetacarpal1) &&
+           v <= static_cast<uint32_t>(CharacterBoneId::RightMetacarpal5);
+}
+
+bool boneIsFoot(CharacterBoneId bone) {
+    if (characterBoneIsToe(bone)) return true;
+    if (bone == CharacterBoneId::LeftTarsals ||
+        bone == CharacterBoneId::RightTarsals) return true;
+    const uint32_t v = static_cast<uint32_t>(bone);
+    return v >= static_cast<uint32_t>(CharacterBoneId::LeftMetatarsal1) &&
+           v <= static_cast<uint32_t>(CharacterBoneId::RightMetatarsal5);
+}
+
+float armCalibratedY(float y) {
+    constexpr float s = CharacterSkeleton::statureScale();
+    const float oldShoulder = 1.48f * s;
+    const float oldElbow = 1.21f * s;
+    const float oldWrist = 0.97f * s;
+    const float newShoulder = oldShoulder;
+    const float newElbow = newShoulder - 0.305f;
+    const float newWrist = newElbow - 0.255f;
+    if (y >= oldElbow) {
+        const float t = (y - oldElbow) / std::max(oldShoulder - oldElbow, 1.0e-4f);
+        return newElbow + std::clamp(t, -0.20f, 1.35f) *
+                              (newShoulder - newElbow);
+    }
+    const float t = (y - oldWrist) / std::max(oldElbow - oldWrist, 1.0e-4f);
+    return newWrist + std::clamp(t, -0.85f, 1.25f) * (newElbow - newWrist);
+}
+
+float handCalibratedY(float y) {
+    constexpr float s = CharacterSkeleton::statureScale();
+    const float oldWrist = 0.97f * s;
+    const float newWrist = (1.48f * s) - 0.305f - 0.255f;
+    return newWrist + (y - oldWrist) * 1.24f;
+}
+
+float handCalibratedX(float x) {
+    constexpr float s = CharacterSkeleton::statureScale();
+    const float wristX = (x >= 0.0f ? 1.0f : -1.0f) * 0.205f * s;
+    return wristX + (x - wristX) * 1.34f;
+}
+
+float footCalibratedZ(float z) {
+    return z >= 0.0f ? z * 1.90f : z * 0.62f;
+}
+
+float toeCalibratedZFactor(CharacterBoneId bone) {
+    switch (bone) {
+        case CharacterBoneId::LeftHalluxProximal:
+        case CharacterBoneId::RightHalluxProximal:
+        case CharacterBoneId::LeftToe2Proximal:
+        case CharacterBoneId::RightToe2Proximal:
+        case CharacterBoneId::LeftToe3Proximal:
+        case CharacterBoneId::RightToe3Proximal:
+        case CharacterBoneId::LeftToe4Proximal:
+        case CharacterBoneId::RightToe4Proximal:
+        case CharacterBoneId::LeftToe5Proximal:
+        case CharacterBoneId::RightToe5Proximal:
+            return 2.32f;
+        case CharacterBoneId::LeftToe2Middle:
+        case CharacterBoneId::RightToe2Middle:
+        case CharacterBoneId::LeftToe3Middle:
+        case CharacterBoneId::RightToe3Middle:
+        case CharacterBoneId::LeftToe4Middle:
+        case CharacterBoneId::RightToe4Middle:
+        case CharacterBoneId::LeftToe5Middle:
+        case CharacterBoneId::RightToe5Middle:
+            return 1.98f;
+        case CharacterBoneId::LeftHalluxDistal:
+        case CharacterBoneId::RightHalluxDistal:
+        case CharacterBoneId::LeftToe2Distal:
+        case CharacterBoneId::RightToe2Distal:
+        case CharacterBoneId::LeftToe3Distal:
+        case CharacterBoneId::RightToe3Distal:
+        case CharacterBoneId::LeftToe4Distal:
+        case CharacterBoneId::RightToe4Distal:
+        case CharacterBoneId::LeftToe5Distal:
+        case CharacterBoneId::RightToe5Distal:
+            return 1.86f;
+        default:
+            return 1.90f;
+    }
+}
+
+float footCalibratedX(float x) {
+    constexpr float s = CharacterSkeleton::statureScale();
+    const float center = (x >= 0.0f ? 1.0f : -1.0f) * 0.09f * s;
+    return center + (x - center) * 1.12f;
+}
+
+}  // namespace
+
+glm::vec3 CharacterSkeleton::calibratedRestPoint(CharacterBoneId bone,
+                                                  const glm::vec3& point) {
+    constexpr float s = statureScale();
+    glm::vec3 q = point * s;
+    if (boneIsHand(bone)) {
+        q.y = handCalibratedY(q.y);
+        q.x = handCalibratedX(q.x);
+    } else if (boneIsArm(bone)) {
+        q.y = armCalibratedY(q.y);
+    } else if (boneIsFoot(bone)) {
+        if (characterBoneIsToe(bone)) {
+            q.z *= toeCalibratedZFactor(bone);
+        } else {
+            q.z = footCalibratedZ(q.z);
+        }
+        q.x = footCalibratedX(q.x);
+    }
+    return q;
+}
+
+glm::vec3 CharacterSkeleton::calibratedRegionPoint(CharacterRegion region,
+                                                    const glm::vec3& point) {
+    constexpr float s = statureScale();
+    glm::vec3 q = point * s;
+    switch (region) {
+        case CharacterRegion::LeftUpperArm:
+        case CharacterRegion::LeftForearm:
+        case CharacterRegion::RightUpperArm:
+        case CharacterRegion::RightForearm:
+            q.y = armCalibratedY(q.y);
+            break;
+        case CharacterRegion::LeftHand:
+        case CharacterRegion::RightHand:
+        case CharacterRegion::LeftThumb:
+        case CharacterRegion::LeftIndexFinger:
+        case CharacterRegion::LeftMiddleFinger:
+        case CharacterRegion::LeftRingFinger:
+        case CharacterRegion::LeftLittleFinger:
+        case CharacterRegion::RightThumb:
+        case CharacterRegion::RightIndexFinger:
+        case CharacterRegion::RightMiddleFinger:
+        case CharacterRegion::RightRingFinger:
+        case CharacterRegion::RightLittleFinger:
+            q.y = handCalibratedY(q.y);
+            q.x = handCalibratedX(q.x);
+            break;
+        case CharacterRegion::LeftFoot:
+        case CharacterRegion::RightFoot:
+        case CharacterRegion::LeftFootToes:
+        case CharacterRegion::RightFootToes:
+            q.z = footCalibratedZ(q.z);
+            q.x = footCalibratedX(q.x);
+            break;
+        default:
+            break;
+    }
+    return q;
+}
 
 CharacterSkeleton::CharacterSkeleton() {
     // Primary hierarchy (original 18 bones) keeps exact legacy rest offsets.
@@ -555,9 +734,12 @@ CharacterSkeleton::CharacterSkeleton() {
         const glm::vec3 parentPos = entry.parentEnum >= 0
             ? worldRest[static_cast<size_t>(entry.parentEnum)]
             : glm::vec3(0.0f);
-        addBoneAt(entry.id, entry.parentEnum, entry.worldRest, parentPos,
+        const glm::vec3 calibrated =
+            calibratedRestPoint(entry.id, entry.worldRest);
+        addBoneAt(entry.id, entry.parentEnum, calibrated, parentPos,
                   entry.joint);
-        worldRest[index] = entry.worldRest;
+        worldRest[index] = calibrated;
+        restDesign_[index] = entry.worldRest;
     }
 }
 
@@ -675,4 +857,8 @@ glm::vec3 CharacterSkeleton::boneRestWorldPosition(CharacterBoneId id) const {
     if (index >= kCharacterBoneCount) return glm::vec3(0.0f);
     const auto world = restWorld();
     return glm::vec3(world[index][3]);
+}
+
+glm::vec3 CharacterSkeleton::designBoneRestPosition(CharacterBoneId id) const {
+    return restDesign_[static_cast<size_t>(id)];
 }
