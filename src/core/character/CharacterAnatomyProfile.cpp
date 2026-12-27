@@ -225,6 +225,7 @@ void CharacterAnatomyProfile::sanitize() {
     leftFoot.sanitize();
     rightFoot.sanitize();
     posture.sanitize();
+    morphology.sanitize();
     auto clampFinite = [](float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     };
@@ -292,6 +293,10 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
     }
     if (!posture.valid()) {
         if (error) *error = "posture parameters out of range";
+        return false;
+    }
+    if (!morphology.valid()) {
+        if (error) *error = "morphology parameters out of range";
         return false;
     }
     if (copy.muscleVolumeOverrides != muscleVolumeOverrides ||
@@ -496,6 +501,18 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     writeHand(out, "rightHand", rightHand);
     writeFoot(out, "leftFoot", leftFoot);
     writeFoot(out, "rightFoot", rightFoot);
+
+    geojson::Value mo = object();
+    setN(mo, "surfaceBlendScale", morphology.surfaceBlendScale);
+    setN(mo, "surfaceContinuity", morphology.surfaceContinuity);
+    setN(mo, "torsoVolume", morphology.torsoVolume);
+    setN(mo, "shoulderMorphology", morphology.shoulderMorphology);
+    setN(mo, "limbVolume", morphology.limbVolume);
+    setN(mo, "jointDefinition", morphology.jointDefinition);
+    setN(mo, "facialSoftness", morphology.facialSoftness);
+    setN(mo, "handVolume", morphology.handVolume);
+    setN(mo, "footVolume", morphology.footVolume);
+    documentJsonSetMember(out, "morphology", std::move(mo));
 
     geojson::Value po = object();
     setN(po, "forwardHeadDeg", posture.forwardHeadDeg);
@@ -704,6 +721,19 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*po, "kneeValgusDeg", q.kneeValgusDeg);
         readN(*po, "footRotationDeg", q.footRotationDeg);
         readN(*po, "shoulderDropAsymmetryDeg", q.shoulderDropAsymmetryDeg);
+    }
+    if (const geojson::Value* mo = documentJsonMember(node, "morphology");
+        mo && mo->isObject()) {
+        auto& q = loaded.morphology;
+        readN(*mo, "surfaceBlendScale", q.surfaceBlendScale);
+        readN(*mo, "surfaceContinuity", q.surfaceContinuity);
+        readN(*mo, "torsoVolume", q.torsoVolume);
+        readN(*mo, "shoulderMorphology", q.shoulderMorphology);
+        readN(*mo, "limbVolume", q.limbVolume);
+        readN(*mo, "jointDefinition", q.jointDefinition);
+        readN(*mo, "facialSoftness", q.facialSoftness);
+        readN(*mo, "handVolume", q.handVolume);
+        readN(*mo, "footVolume", q.footVolume);
     }
     auto readMap = [&](const char* key, std::map<std::string, float>& map) {
         const geojson::Value* obj = documentJsonMember(node, key);

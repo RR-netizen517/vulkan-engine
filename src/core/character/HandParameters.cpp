@@ -95,11 +95,11 @@ void HandParameters::setGesture(HandGesture newGesture) {
             thumbRotationDeg = 25.0f;
             break;
         case HandGesture::Relaxed:
-            setDigit(0, 0.20f, 0.18f, 0.12f, 3.0f);
-            setDigit(1, 0.28f, 0.34f, 0.20f, 3.0f);
-            setDigit(2, 0.32f, 0.38f, 0.22f, 1.0f);
-            setDigit(3, 0.36f, 0.42f, 0.25f, -1.0f);
-            setDigit(4, 0.40f, 0.46f, 0.27f, -3.0f);
+            setDigit(0, 0.14f, 0.12f, 0.08f, 4.0f);
+            setDigit(1, 0.14f, 0.18f, 0.10f, 4.0f);
+            setDigit(2, 0.16f, 0.20f, 0.11f, 2.0f);
+            setDigit(3, 0.18f, 0.23f, 0.12f, -1.0f);
+            setDigit(4, 0.20f, 0.26f, 0.14f, -4.0f);
             thumbOpposition = 0.15f;
             thumbRotationDeg = 0.0f;
             break;
