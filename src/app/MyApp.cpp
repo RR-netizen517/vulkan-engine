@@ -3990,7 +3990,14 @@ enum ValidationSweepField : uint32_t {
     kSweepBlinkLeft = 1u << 8,
     kSweepBlinkRight = 1u << 9,
     kSweepSquint = 1u << 10,
-    kSweepToeCurl = 1u << 11
+    kSweepToeCurl = 1u << 11,
+    kSweepPoreFrequency = 1u << 12,
+    kSweepPoreIntensity = 1u << 13,
+    kSweepMicroNormal = 1u << 14,
+    kSweepFineDetail = 1u << 15,
+    kSweepMacroColour = 1u << 16,
+    kSweepFollicle = 1u << 17,
+    kSweepFreckle = 1u << 18
 };
 
 struct ValidationSweepFrame {
@@ -4003,6 +4010,13 @@ struct ValidationSweepFrame {
     float sss = 0.0f;
     float oiliness = 0.0f;
     float wrinkle = 0.0f;
+    float poreFrequency = 0.0f;
+    float poreIntensity = 0.0f;
+    float microNormal = 0.0f;
+    float fineDetail = 0.0f;
+    float macroColour = 0.0f;
+    float follicle = 0.0f;
+    float freckle = 0.0f;
     float upperLash = 0.0f;
     float lowerLash = 0.0f;
     float blinkLeft = 0.0f;
@@ -4152,6 +4166,58 @@ const std::vector<ValidationSweepFrame>& humanAnatomySweepFrames() {
         addKeyDir("keydir_top", "closeup-face", {0.0f, -0.95f, -0.2f});
         addKeyDir("keydir_cheek_side", "closeup-skin-cheek",
                   {0.9f, -0.25f, -0.2f});
+        auto addDetail = [&](const char* name, uint32_t flag, float value) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = "closeup-skin-cheek";
+            frame.flags = flag;
+            if (flag == kSweepPoreFrequency) frame.poreFrequency = value;
+            else if (flag == kSweepPoreIntensity) frame.poreIntensity = value;
+            else if (flag == kSweepMicroNormal) frame.microNormal = value;
+            else if (flag == kSweepFineDetail) frame.fineDetail = value;
+            else if (flag == kSweepMacroColour) frame.macroColour = value;
+            else if (flag == kSweepFollicle) frame.follicle = value;
+            else if (flag == kSweepFreckle) frame.freckle = value;
+            add(frame);
+        };
+        addDetail("pore_frequency_low", kSweepPoreFrequency, 0.05f);
+        addDetail("pore_frequency_high", kSweepPoreFrequency, 0.95f);
+        addDetail("pore_intensity_low", kSweepPoreIntensity, 0.05f);
+        addDetail("pore_intensity_high", kSweepPoreIntensity, 0.95f);
+        addDetail("micro_normal_low", kSweepMicroNormal, 0.05f);
+        addDetail("micro_normal_high", kSweepMicroNormal, 0.95f);
+        addDetail("fine_detail_low", kSweepFineDetail, 0.05f);
+        addDetail("fine_detail_high", kSweepFineDetail, 0.95f);
+        addDetail("macro_colour_low", kSweepMacroColour, 0.05f);
+        addDetail("macro_colour_high", kSweepMacroColour, 0.95f);
+        addDetail("follicle_low", kSweepFollicle, 0.05f);
+        addDetail("follicle_high", kSweepFollicle, 0.95f);
+        addDetail("freckle_low", kSweepFreckle, 0.05f);
+        addDetail("freckle_high", kSweepFreckle, 0.95f);
+        const struct {
+            const char* name;
+            const char* viewKey;
+            const char* mode;
+        } inspectionFrames[] = {
+            {"skin_albedo", "closeup-skin-cheek", "skin-albedo"},
+            {"skin_pores", "closeup-skin-cheek", "skin-pores"},
+            {"skin_normals_material", "closeup-skin-cheek", "skin-normals"},
+            {"skin_roughness", "closeup-skin-cheek", "skin-roughness"},
+            {"skin_pigmentation", "closeup-skin-cheek", "skin-pigmentation"},
+            {"skin_sss", "closeup-skin-cheek", "skin-sss"},
+            {"skin_regions", "front", "skin-regions"},
+        };
+        for (const auto& entry : inspectionFrames) {
+            ValidationSweepFrame frame;
+            frame.name = entry.name;
+            frame.viewKey = entry.viewKey;
+            frame.mode = entry.mode;
+            add(frame);
+        }
+        addKeyDir("keydir_grazing_cheek", "closeup-skin-cheek",
+                  {0.95f, -0.12f, -0.02f});
+        addKeyDir("keydir_backlight_eyelid", "closeup-skin-eyelid",
+                  {0.10f, -0.25f, 0.92f});
         return f;
     }();
     return frames;
@@ -4188,6 +4254,13 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             edit.skin.sssStrength = base.skin.sssStrength;
             edit.skin.oiliness = base.skin.oiliness;
             edit.skin.wrinkleDepth = base.skin.wrinkleDepth;
+            edit.skin.poreFrequency = base.skin.poreFrequency;
+            edit.skin.poreIntensity = base.skin.poreIntensity;
+            edit.skin.microNormalStrength = base.skin.microNormalStrength;
+            edit.skin.fineDetailScale = base.skin.fineDetailScale;
+            edit.skin.macroColourVariation = base.skin.macroColourVariation;
+            edit.skin.follicleIntensity = base.skin.follicleIntensity;
+            edit.skin.freckleIntensity = base.skin.freckleIntensity;
             edit.face.upperEyelashDensity = base.face.upperEyelashDensity;
             edit.face.lowerEyelashDensity = base.face.lowerEyelashDensity;
             edit.face.blinkLeft = base.face.blinkLeft;
@@ -4197,7 +4270,10 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             edit.rightFoot.toeCurl = base.rightFoot.toeCurl;
             const uint32_t flags = sweepFrame->flags;
             const bool skinChanged = (flags & (kSweepMelanin | kSweepRoughness |
-                kSweepPore | kSweepSss | kSweepOiliness | kSweepWrinkle)) != 0u;
+                kSweepPore | kSweepSss | kSweepOiliness | kSweepWrinkle |
+                kSweepPoreFrequency | kSweepPoreIntensity | kSweepMicroNormal |
+                kSweepFineDetail | kSweepMacroColour | kSweepFollicle |
+                kSweepFreckle)) != 0u;
             const bool faceChanged = (flags & (kSweepUpperLash |
                 kSweepLowerLash | kSweepBlinkLeft | kSweepBlinkRight |
                 kSweepSquint)) != 0u;
@@ -4208,6 +4284,20 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             if (flags & kSweepSss) edit.skin.sssStrength = sweepFrame->sss;
             if (flags & kSweepOiliness) edit.skin.oiliness = sweepFrame->oiliness;
             if (flags & kSweepWrinkle) edit.skin.wrinkleDepth = sweepFrame->wrinkle;
+            if (flags & kSweepPoreFrequency)
+                edit.skin.poreFrequency = sweepFrame->poreFrequency;
+            if (flags & kSweepPoreIntensity)
+                edit.skin.poreIntensity = sweepFrame->poreIntensity;
+            if (flags & kSweepMicroNormal)
+                edit.skin.microNormalStrength = sweepFrame->microNormal;
+            if (flags & kSweepFineDetail)
+                edit.skin.fineDetailScale = sweepFrame->fineDetail;
+            if (flags & kSweepMacroColour)
+                edit.skin.macroColourVariation = sweepFrame->macroColour;
+            if (flags & kSweepFollicle)
+                edit.skin.follicleIntensity = sweepFrame->follicle;
+            if (flags & kSweepFreckle)
+                edit.skin.freckleIntensity = sweepFrame->freckle;
             if (flags & kSweepUpperLash)
                 edit.face.upperEyelashDensity = sweepFrame->upperLash;
             if (flags & kSweepLowerLash)
@@ -4300,6 +4390,13 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             "VULKAN_HUMAN_ANATOMY_SSS",
             "VULKAN_HUMAN_ANATOMY_OILINESS",
             "VULKAN_HUMAN_ANATOMY_WRINKLE",
+            "VULKAN_HUMAN_ANATOMY_PORE_FREQUENCY",
+            "VULKAN_HUMAN_ANATOMY_PORE_INTENSITY",
+            "VULKAN_HUMAN_ANATOMY_MICRO_NORMAL",
+            "VULKAN_HUMAN_ANATOMY_FINE_DETAIL",
+            "VULKAN_HUMAN_ANATOMY_MACRO_COLOUR",
+            "VULKAN_HUMAN_ANATOMY_FOLLICLE",
+            "VULKAN_HUMAN_ANATOMY_FRECKLE",
             "VULKAN_HUMAN_ANATOMY_UPPER_LASH",
             "VULKAN_HUMAN_ANATOMY_LOWER_LASH",
             "VULKAN_HUMAN_ANATOMY_BLINK_LEFT",
@@ -4356,6 +4453,48 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             if (envValue("VULKAN_HUMAN_ANATOMY_WRINKLE")) {
                 edit.skin.wrinkleDepth = parse("VULKAN_HUMAN_ANATOMY_WRINKLE",
                                                edit.skin.wrinkleDepth);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_PORE_FREQUENCY")) {
+                edit.skin.poreFrequency =
+                    parse("VULKAN_HUMAN_ANATOMY_PORE_FREQUENCY",
+                          edit.skin.poreFrequency);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_PORE_INTENSITY")) {
+                edit.skin.poreIntensity =
+                    parse("VULKAN_HUMAN_ANATOMY_PORE_INTENSITY",
+                          edit.skin.poreIntensity);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_MICRO_NORMAL")) {
+                edit.skin.microNormalStrength =
+                    parse("VULKAN_HUMAN_ANATOMY_MICRO_NORMAL",
+                          edit.skin.microNormalStrength);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_FINE_DETAIL")) {
+                edit.skin.fineDetailScale =
+                    parse("VULKAN_HUMAN_ANATOMY_FINE_DETAIL",
+                          edit.skin.fineDetailScale);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_MACRO_COLOUR")) {
+                edit.skin.macroColourVariation =
+                    parse("VULKAN_HUMAN_ANATOMY_MACRO_COLOUR",
+                          edit.skin.macroColourVariation);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_FOLLICLE")) {
+                edit.skin.follicleIntensity =
+                    parse("VULKAN_HUMAN_ANATOMY_FOLLICLE",
+                          edit.skin.follicleIntensity);
+                skinChanged = true;
+            }
+            if (envValue("VULKAN_HUMAN_ANATOMY_FRECKLE")) {
+                edit.skin.freckleIntensity =
+                    parse("VULKAN_HUMAN_ANATOMY_FRECKLE",
+                          edit.skin.freckleIntensity);
                 skinChanged = true;
             }
             if (envValue("VULKAN_HUMAN_ANATOMY_UPPER_LASH")) {
