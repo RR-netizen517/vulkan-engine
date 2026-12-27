@@ -676,11 +676,81 @@ static void testFatSkinFaceHandsFeetPosture() {
               skin.wrinkleDepthAt(CharacterRegion::LeftForearm, samplePoint, 1.4f,
                                   0.0f, 0.0f, 0.0f) < 0.01f,
           "wrinkle indentation depth is bounded in metres");
+    check(skin.regionPoreIntensity(CharacterRegion::Nose) >
+              skin.regionPoreIntensity(CharacterRegion::LeftForearm) &&
+              skin.regionFineDetail(CharacterRegion::LeftHand) >
+                  skin.regionFineDetail(CharacterRegion::Thorax) &&
+              skin.regionFollicle(CharacterRegion::Head) >
+                  skin.regionFollicle(CharacterRegion::Mouth) &&
+              skin.regionFreckle(CharacterRegion::Face) >
+                  skin.regionFreckle(CharacterRegion::Mouth) &&
+              skin.regionMicroNormal(CharacterRegion::LeftHand) >
+                  skin.regionMicroNormal(CharacterRegion::Face) &&
+              skin.totalThicknessMm(CharacterRegion::LeftEye) <
+                  skin.totalThicknessMm(CharacterRegion::Thorax),
+          "new skin detail/thickness modifiers differentiate anatomy regions");
+    check(closef(skin.regionPoreFrequency(CharacterRegion::Nose),
+                 skin.poreFrequency *
+                     skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+                         .poreFrequency) &&
+              closef(skin.regionMacroColour(CharacterRegion::Face),
+                     skin.macroColourVariation *
+                         skin.region[static_cast<size_t>(CharacterRegion::Face)]
+                             .macroColour),
+          "new skin effective getters combine global and regional controls");
+    SkinParameters tensionLow = skin;
+    tensionLow.tension = 0.0f;
+    SkinParameters tensionHigh = skin;
+    tensionHigh.tension = 1.0f;
+    const float wrinkleTensionLow = tensionLow.wrinkleField(
+        CharacterRegion::Face, {0.02f, 1.70f, 0.09f}, 0.9f, 0.0f, 0.0f, 0.0f);
+    const float wrinkleTensionHigh = tensionHigh.wrinkleField(
+        CharacterRegion::Face, {0.02f, 1.70f, 0.09f}, 0.9f, 0.0f, 0.0f, 0.0f);
+    check(wrinkleTensionHigh > wrinkleTensionLow && wrinkleTensionLow > 0.0f,
+          "skin tension participates in wrinkle fields");
+    check(skin.wrinkleField(CharacterRegion::Face, {0.02f, 1.70f, 0.09f},
+                            0.0f, 0.0f, 0.0f, 0.0f) == 0.0f &&
+              skin.wrinkleField(CharacterRegion::Mouth, {0.0f, 1.568f, 0.09f},
+                                0.0f, 0.9f, 0.0f, 0.0f) >
+                  skin.wrinkleField(CharacterRegion::Mouth,
+                                    {0.22f, 1.10f, -0.05f}, 0.0f, 0.9f, 0.0f,
+                                    0.0f),
+          "neutral face stays smooth and perioral creases localize to mouth");
     SkinParameters invalidSkin = skin;
     invalidSkin.elasticity = 5.0f;
     check(!invalidSkin.valid(), "invalid skin parameter rejected by valid()");
     invalidSkin.sanitize();
     check(invalidSkin.valid(), "skin sanitize restores valid ranges");
+    invalidSkin = skin;
+    invalidSkin.poreFrequency = 4.0f;
+    check(!invalidSkin.valid(), "out-of-range pore frequency rejected");
+    invalidSkin = skin;
+    invalidSkin.region[static_cast<size_t>(CharacterRegion::Nose)].follicle =
+        9.0f;
+    check(!invalidSkin.valid(), "out-of-range regional follicle modifier rejected");
+    invalidSkin.sanitize();
+    check(invalidSkin.valid() &&
+              closef(invalidSkin.region[static_cast<size_t>(
+                         CharacterRegion::Nose)].follicle, 2.5f),
+          "new skin controls sanitize to valid ranges");
+    SkinParameters editedSkin = skin;
+    editedSkin.poreFrequency = 0.85f;
+    editedSkin.poreIntensity = 0.73f;
+    editedSkin.microNormalStrength = 0.66f;
+    editedSkin.fineDetailScale = 0.41f;
+    editedSkin.macroColourVariation = 0.77f;
+    editedSkin.follicleIntensity = 0.62f;
+    editedSkin.freckleIntensity = 0.58f;
+    editedSkin.region[static_cast<size_t>(CharacterRegion::Face)].poreFrequency =
+        1.7f;
+    editedSkin.region[static_cast<size_t>(CharacterRegion::Face)].thickness =
+        1.4f;
+    check(editedSkin.valid() &&
+              closef(editedSkin.regionPoreFrequency(CharacterRegion::Face),
+                     editedSkin.poreFrequency * 1.7f) &&
+              editedSkin.totalThicknessMm(CharacterRegion::Face) >
+                  skin.totalThicknessMm(CharacterRegion::Face),
+          "edited global/regional skin detail controls remain valid");
 
     // Facial parameters / expressions / eyelids / gaze / jaw / teeth.
     FacialParameters face = base.face;
@@ -1065,6 +1135,29 @@ static void testProfileVisualizationAndPresets() {
     edited.fat.overallBodyFat = 0.42f;
     edited.fat.abdominal = 0.7f;
     edited.skin.wrinkleDepth = 0.6f;
+    edited.skin.poreFrequency = 0.78f;
+    edited.skin.poreIntensity = 0.64f;
+    edited.skin.microNormalStrength = 0.71f;
+    edited.skin.fineDetailScale = 0.43f;
+    edited.skin.macroColourVariation = 0.82f;
+    edited.skin.follicleIntensity = 0.57f;
+    edited.skin.freckleIntensity = 0.39f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)].thickness =
+        1.35f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::LeftHand)]
+        .poreIntensity = 1.45f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)]
+        .poreFrequency = 1.25f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)].microNormal =
+        1.15f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)].fineDetail =
+        0.85f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)].macroColour =
+        1.10f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)].follicle =
+        0.65f;
+    edited.skin.region[static_cast<size_t>(CharacterRegion::Face)].freckle =
+        1.40f;
     edited.face.noseTipProjection = 0.85f;
     edited.face.setExpression(FacialExpression::Smile, 0.7f);
     edited.leftHand.setGesture(HandGesture::Pinch);
@@ -1088,6 +1181,37 @@ static void testProfileVisualizationAndPresets() {
     check(closef(editedRoundtrip.fat.overallBodyFat, 0.42f) &&
               closef(editedRoundtrip.fat.abdominal, 0.7f) &&
               closef(editedRoundtrip.skin.wrinkleDepth, 0.6f) &&
+              closef(editedRoundtrip.skin.poreFrequency, 0.78f) &&
+              closef(editedRoundtrip.skin.poreIntensity, 0.64f) &&
+              closef(editedRoundtrip.skin.microNormalStrength, 0.71f) &&
+              closef(editedRoundtrip.skin.fineDetailScale, 0.43f) &&
+              closef(editedRoundtrip.skin.macroColourVariation, 0.82f) &&
+              closef(editedRoundtrip.skin.follicleIntensity, 0.57f) &&
+              closef(editedRoundtrip.skin.freckleIntensity, 0.39f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .thickness, 1.35f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::LeftHand)]
+                         .poreIntensity, 1.45f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .poreFrequency, 1.25f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .microNormal, 1.15f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .fineDetail, 0.85f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .macroColour, 1.10f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .follicle, 0.65f) &&
+              closef(editedRoundtrip.skin
+                         .region[static_cast<size_t>(CharacterRegion::Face)]
+                         .freckle, 1.40f) &&
               closef(editedRoundtrip.face.noseTipProjection, 0.85f) &&
               closef(editedRoundtrip.face.zygomaticusMajor,
                      edited.face.zygomaticusMajor) &&
@@ -1118,8 +1242,19 @@ static void testProfileVisualizationAndPresets() {
     check(geojson::parse("{}", minimal, parseError),
           "parse empty JSON for profile defaults");
     CharacterAnatomyProfile defaults;
-    check(defaults.fromJson(minimal, &error),
-          "profile fromJson defaults missing fields");
+    check(defaults.fromJson(minimal, &error) &&
+              closef(defaults.skin.poreFrequency, 0.50f) &&
+              closef(defaults.skin.poreIntensity, 0.55f) &&
+              closef(defaults.skin.microNormalStrength, 0.55f) &&
+              closef(defaults.skin.fineDetailScale, 0.50f) &&
+              closef(defaults.skin.macroColourVariation, 0.45f) &&
+              closef(defaults.skin.follicleIntensity, 0.40f) &&
+              closef(defaults.skin.freckleIntensity, 0.25f) &&
+              closef(defaults.skin.region[static_cast<size_t>(
+                         CharacterRegion::Face)].thickness, 0.80f) &&
+              closef(defaults.skin.region[static_cast<size_t>(
+                         CharacterRegion::Nose)].poreIntensity, 1.35f),
+          "profile fromJson defaults missing fields including v2 skin detail");
     geojson::Value badNode;
     check(geojson::parse("{\"fat\":{\"overallBodyFat\":2.0}}", badNode,
                          parseError),
@@ -1215,6 +1350,43 @@ static void testProfileVisualizationAndPresets() {
                                                AnatomicalLayer::Tendon),
           "fascia/fat/facial/hand/foot modes include required layers");
     (void)complete;
+    const std::pair<CharacterVisualizationMode, const char*> skinModes[] = {
+        {CharacterVisualizationMode::SkinAlbedo, "skin-albedo"},
+        {CharacterVisualizationMode::SkinPores, "skin-pores"},
+        {CharacterVisualizationMode::SkinNormals, "skin-normals"},
+        {CharacterVisualizationMode::SkinRoughness, "skin-roughness"},
+        {CharacterVisualizationMode::SkinPigmentation, "skin-pigmentation"},
+        {CharacterVisualizationMode::SkinSss, "skin-sss"},
+        {CharacterVisualizationMode::SkinRegions, "skin-regions"},
+    };
+    bool skinModesValid = true;
+    uint32_t expectedInspection = 1u;
+    for (const auto& [mode, key] : skinModes) {
+        CharacterVisualizationMode parsed;
+        const uint32_t mask = characterVisualizationLayerMask(mode);
+        if (std::string(characterVisualizationModeKey(mode)) != key ||
+            !characterVisualizationModeFromKey(key, parsed) ||
+            parsed != mode ||
+            characterVisualizationSkinInspectionMode(mode) !=
+                expectedInspection ||
+            mask != (anatomicalLayerBit(AnatomicalLayer::SkinEpidermis) |
+                     anatomicalLayerBit(AnatomicalLayer::SkinDermis)) ||
+            characterVisualizationModeDisplayName(mode) == std::string("Unknown"))
+            skinModesValid = false;
+        ++expectedInspection;
+    }
+    check(skinModesValid &&
+              characterVisualizationSkinInspectionMode(
+                  CharacterVisualizationMode::Complete) == 0u,
+          "seven appended skin inspection modes have keys/masks/ids");
+    CharacterAnatomyProfile skinModeProfile = profile;
+    skinModeProfile.visualizationMode = CharacterVisualizationMode::SkinPores;
+    std::string skinModeError;
+    CharacterAnatomyProfile skinModeRoundtrip;
+    check(skinModeRoundtrip.fromJson(skinModeProfile.toJson(), &skinModeError) &&
+              skinModeRoundtrip.visualizationMode ==
+                  CharacterVisualizationMode::SkinPores,
+          "skin inspection mode round-trips through profile JSON");
     CharacterAnatomyProfile maskProfile = profile;
     maskProfile.visualizationMode = CharacterVisualizationMode::Muscles;
     maskProfile.setLayerVisible(AnatomicalLayer::Muscle, false);
@@ -3567,20 +3739,40 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
                 ? 0.8f : 0.0f,
             (r == CharacterRegion::Abdomen) ? 0.03f : 0.0f, 0.25f);
     }
+    check(CharacterSkinGpuSidecar::kVersion == 2u &&
+              CharacterSkinGpuSidecar::kHeaderWords == 8u &&
+              CharacterSkinGpuSidecar::kRegionWords == 4u &&
+              CharacterSkinGpuSidecar::kNailFrameWords == 3u &&
+              CharacterSkinGpuSidecar::kNailFrameCount == 20u &&
+              CharacterSkinGpuSidecar::kRegionOffset == 8u &&
+              CharacterSkinGpuSidecar::kNailFrameOffset == 152u &&
+              CharacterSkinGpuSidecar::kTotalWords == 212u,
+          "skin sidecar v2 constants expose 212-word 8/144/60 layout");
     std::vector<glm::vec4> words(17u, glm::vec4(0.125f));
     const uint32_t sidecarOffset = CharacterSkinGpuSidecar::append(
-        words, skin, drivers, frames);
+        words, skin, drivers, frames, 5u);
     check(sidecarOffset == 17u &&
               words.size() == 17u + CharacterSkinGpuSidecar::kTotalWords &&
-              CharacterSkinGpuSidecar::kTotalWords == 140u &&
               words[0u] == glm::vec4(0.125f),
-          "skin sidecar appends compact 140-word block without touching field words");
-    check(words[sidecarOffset].x == 1.0f &&
+          "skin sidecar appends compact v2 block without touching field words");
+    check(words[sidecarOffset].x == 2.0f &&
               words[sidecarOffset].y ==
                   static_cast<float>(kCharacterRegionCount) &&
-              words[sidecarOffset].z == 20.0f,
-          "skin sidecar header carries version/region/nail counts");
+              words[sidecarOffset].z == 20.0f &&
+              words[sidecarOffset + 4u] ==
+                  glm::vec4(skin.poreFrequency, skin.poreIntensity,
+                            skin.microNormalStrength, skin.fineDetailScale) &&
+              glm::vec3(words[sidecarOffset + 5u]) ==
+                  glm::vec3(skin.macroColourVariation, skin.follicleIntensity,
+                            skin.freckleIntensity),
+          "skin sidecar header carries version/counts and new global controls");
+    uint32_t decodedInspection = 0u;
+    check(CharacterSkinGpuSidecar::decodeInspectionMode(
+              words, sidecarOffset, decodedInspection) &&
+              decodedInspection == 5u,
+          "skin sidecar header carries inspection mode id");
     bool parity = true;
+    bool textureParity = true;
     for (CharacterRegion r : {CharacterRegion::Face, CharacterRegion::Nose,
                               CharacterRegion::LeftEye,
                               CharacterRegion::LeftHand,
@@ -3600,16 +3792,34 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
             !closef(thickness, skin.totalThicknessMm(r), 1.0e-4f) ||
             !closef(driver, drivers[static_cast<size_t>(r)], 1.0e-5f))
             parity = false;
+        float pf = 0.0f, pi = 0.0f, mn = 0.0f, fd = 0.0f;
+        float mc = 0.0f, fo = 0.0f, fr = 0.0f;
+        if (!CharacterSkinGpuSidecar::decodeRegionTexture(
+                words, sidecarOffset, r, pf, pi, mn, fd, mc, fo, fr) ||
+            !closef(pf, skin.regionPoreFrequency(r), 1.0e-5f) ||
+            !closef(pi, skin.regionPoreIntensity(r), 1.0e-5f) ||
+            !closef(mn, skin.regionMicroNormal(r), 1.0e-5f) ||
+            !closef(fd, skin.regionFineDetail(r), 1.0e-5f) ||
+            !closef(mc, skin.regionMacroColour(r), 1.0e-5f) ||
+            !closef(fo, skin.regionFollicle(r), 1.0e-5f) ||
+            !closef(fr, skin.regionFreckle(r), 1.0e-5f))
+            textureParity = false;
     }
-    check(parity,
-          "skin sidecar CPU/GPU layout round-trips effective region parameters");
+    check(parity && textureParity,
+          "skin sidecar CPU/GPU layout round-trips effective region and texture parameters");
     check(skin.regionPore(CharacterRegion::Nose) >
               skin.regionPore(CharacterRegion::LeftForearm) &&
               skin.regionRoughness(CharacterRegion::LeftFootToes) >
                   skin.regionRoughness(CharacterRegion::Face) &&
               skin.regionSss(CharacterRegion::Mouth) >
-                  skin.regionSss(CharacterRegion::LeftFoot),
-          "regional skin modifiers produce distinct sidecar parameter sets");
+                  skin.regionSss(CharacterRegion::LeftFoot) &&
+              skin.regionPoreFrequency(CharacterRegion::Nose) >
+                  skin.regionPoreFrequency(CharacterRegion::LeftForearm) &&
+              skin.regionFollicle(CharacterRegion::Head) >
+                  skin.regionFollicle(CharacterRegion::Mouth) &&
+              skin.regionFreckle(CharacterRegion::Face) >
+                  skin.regionFreckle(CharacterRegion::Mouth),
+          "regional skin modifiers produce distinct v2 sidecar parameter sets");
     const float faceNoExpr = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
         skin, CharacterRegion::Face, 0.0f, 0.0f, 0.0f, 0.0f);
     const float faceExpr = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
@@ -3636,19 +3846,55 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
     changedSkin.sssStrength = 0.8f;
     changedSkin.oiliness = 0.1f;
     changedSkin.poreSize = 0.9f;
+    changedSkin.poreFrequency = 0.84f;
+    changedSkin.poreIntensity = 0.77f;
+    changedSkin.microNormalStrength = 0.68f;
+    changedSkin.fineDetailScale = 0.36f;
+    changedSkin.macroColourVariation = 0.91f;
+    changedSkin.follicleIntensity = 0.72f;
+    changedSkin.freckleIntensity = 0.63f;
+    changedSkin.region[static_cast<size_t>(CharacterRegion::Face)].follicle =
+        1.9f;
+    changedSkin.region[static_cast<size_t>(CharacterRegion::Face)].thickness =
+        1.5f;
     std::vector<glm::vec4> changedWords(17u, glm::vec4(0.125f));
-    CharacterSkinGpuSidecar::append(changedWords, changedSkin, drivers, frames);
+    CharacterSkinGpuSidecar::append(changedWords, changedSkin, drivers, frames,
+                                    9u);
     float rough2 = 0.0f, pore2 = 0.0f, wrinkle2 = 0.0f, sss2 = 0.0f;
     float oil2 = 0.0f, melanin2 = 0.0f, thickness2 = 0.0f, driver2 = 0.0f;
     CharacterSkinGpuSidecar::decodeRegion(
         changedWords, sidecarOffset, CharacterRegion::Face, rough2, pore2,
         wrinkle2, sss2, oil2, melanin2, thickness2, driver2);
+    float pf2 = 0.0f, pi2 = 0.0f, mn2 = 0.0f, fd2 = 0.0f;
+    float mc2 = 0.0f, fo2 = 0.0f, fr2 = 0.0f;
+    CharacterSkinGpuSidecar::decodeRegionTexture(
+        changedWords, sidecarOffset, CharacterRegion::Face, pf2, pi2, mn2,
+        fd2, mc2, fo2, fr2);
+    uint32_t clampedInspection = 0u;
+    CharacterSkinGpuSidecar::decodeInspectionMode(
+        changedWords, sidecarOffset, clampedInspection);
     check(rough2 > skin.regionRoughness(CharacterRegion::Face) * 1.5f &&
               melanin2 > skin.regionMelanin(CharacterRegion::Face) * 1.5f &&
               sss2 > skin.regionSss(CharacterRegion::Face) * 1.4f &&
               oil2 < skin.regionOiliness(CharacterRegion::Face) * 0.5f &&
-              pore2 > skin.regionPore(CharacterRegion::Face) * 1.4f,
-          "skin sidecar reflects edited melanin/roughness/SSS/oiliness/pore");
+              pore2 > skin.regionPore(CharacterRegion::Face) * 1.4f &&
+              thickness2 > skin.totalThicknessMm(CharacterRegion::Face) &&
+              closef(pf2, changedSkin.regionPoreFrequency(CharacterRegion::Face),
+                     1.0e-5f) &&
+              closef(pi2, changedSkin.regionPoreIntensity(CharacterRegion::Face),
+                     1.0e-5f) &&
+              closef(mn2, changedSkin.regionMicroNormal(CharacterRegion::Face),
+                     1.0e-5f) &&
+              closef(fd2, changedSkin.regionFineDetail(CharacterRegion::Face),
+                     1.0e-5f) &&
+              closef(mc2, changedSkin.regionMacroColour(CharacterRegion::Face),
+                     1.0e-5f) &&
+              closef(fo2, changedSkin.regionFollicle(CharacterRegion::Face),
+                     1.0e-5f) &&
+              closef(fr2, changedSkin.regionFreckle(CharacterRegion::Face),
+                     1.0e-5f) &&
+              clampedInspection == 7u,
+          "skin sidecar reflects edited global/regional v2 controls and clamps inspection id");
     bool nailFrameParity = true;
     for (uint32_t i = 0; i < 20u; ++i) {
         CharacterNailFrame decoded;
@@ -3674,20 +3920,34 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
         check(code.find("RM_CHAR_SKIN_HEADER_WORDS = 8") != std::string::npos &&
                   code.find("RM_CHAR_SKIN_REGION_OFFSET = 8") !=
                       std::string::npos &&
-                  code.find("RM_CHAR_SKIN_NAIL_OFFSET = 80") !=
+                  code.find("RM_CHAR_SKIN_REGION_WORDS = 4") !=
                       std::string::npos &&
-                  code.find("RM_CHAR_SKIN_TOTAL_WORDS = 140") !=
+                  code.find("RM_CHAR_SKIN_NAIL_OFFSET = 152") !=
+                      std::string::npos &&
+                  code.find("RM_CHAR_SKIN_TOTAL_WORDS = 212") !=
                       std::string::npos &&
                   code.find("rmCharSkinRead(") != std::string::npos &&
                   code.find("rmCharSkinNailFrame(") != std::string::npos &&
                   code.find("rmCharSkinNoiseGrad(") != std::string::npos &&
+                  code.find("rmCharSkinWorley(") != std::string::npos &&
+                  code.find("rmCharSkinWrinkle(") != std::string::npos &&
+                  code.find("rmCharSkinHsv(") != std::string::npos &&
                   code.find("RM_CHAR_STYLE_EYELASH") != std::string::npos &&
                   code.find("melanin") != std::string::npos &&
-                  code.find("wrinkleDriver") != std::string::npos,
-              "shader consumes skin sidecar, multiscale noise, lashes and nails");
+                  code.find("wrinkleDriver") != std::string::npos &&
+                  code.find("poreFrequencyEff") != std::string::npos &&
+                  code.find("follicleEff") != std::string::npos &&
+                  code.find("freckleEff") != std::string::npos &&
+                  code.find("microNormalEff") != std::string::npos &&
+                  code.find("skinInspection") != std::string::npos &&
+                  code.find("subsurfaceTransmission") != std::string::npos &&
+                  code.find("version < 1.5 || version > 2.5") !=
+                      std::string::npos,
+              "shader consumes v2 skin sidecar, Worley pores, wrinkle families and inspection modes");
         check(code.find("sin(local.x * 1350.0") == std::string::npos &&
-                  code.find("sin(local.y * 310.0") == std::string::npos,
-              "old static mucosa/nail sinusoidal stripe shading removed");
+                  code.find("sin(local.y * 310.0") == std::string::npos &&
+                  code.find("charRegion * 0x45d9f3bu") == std::string::npos,
+              "static stripe shading and region-bound noise seams removed");
     }
 
     // Profile serialization: eyelash fields default for older docs and hash.
@@ -3701,10 +3961,35 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
         prof.face.eyelashVariation = 0.30f;
         prof.skin.poreSize = 0.70f;
         prof.skin.sssStrength = 0.62f;
+        prof.skin.poreFrequency = 0.74f;
+        prof.skin.poreIntensity = 0.67f;
+        prof.skin.microNormalStrength = 0.61f;
+        prof.skin.fineDetailScale = 0.38f;
+        prof.skin.macroColourVariation = 0.78f;
+        prof.skin.follicleIntensity = 0.53f;
+        prof.skin.freckleIntensity = 0.47f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .poreIntensity = 1.55f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .thickness = 0.72f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .poreFrequency = 1.31f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .microNormal = 0.91f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .fineDetail = 1.14f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .macroColour = 0.88f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .follicle = 1.22f;
+        prof.skin.region[static_cast<size_t>(CharacterRegion::Nose)]
+            .freckle = 1.17f;
         prof.sanitize();
         geojson::Value json = prof.toJson();
         CharacterAnatomyProfile roundtrip;
         std::string jsonErr;
+        const auto& noseRoundtrip =
+            roundtrip.skin.region[static_cast<size_t>(CharacterRegion::Nose)];
         check(roundtrip.fromJson(json, &jsonErr) &&
                   closef(roundtrip.face.upperEyelashDensity, 0.75f) &&
                   closef(roundtrip.face.lowerEyelashDensity, 0.40f) &&
@@ -3713,11 +3998,31 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
                   closef(roundtrip.face.eyelashCurvature, 0.70f) &&
                   closef(roundtrip.face.eyelashVariation, 0.30f) &&
                   closef(roundtrip.skin.poreSize, 0.70f) &&
-                  closef(roundtrip.skin.sssStrength, 0.62f),
-              "eyelash and skin fields serialize/deserialize: " + jsonErr);
+                  closef(roundtrip.skin.sssStrength, 0.62f) &&
+                  closef(roundtrip.skin.poreFrequency, 0.74f) &&
+                  closef(roundtrip.skin.poreIntensity, 0.67f) &&
+                  closef(roundtrip.skin.microNormalStrength, 0.61f) &&
+                  closef(roundtrip.skin.fineDetailScale, 0.38f) &&
+                  closef(roundtrip.skin.macroColourVariation, 0.78f) &&
+                  closef(roundtrip.skin.follicleIntensity, 0.53f) &&
+                  closef(roundtrip.skin.freckleIntensity, 0.47f) &&
+                  closef(noseRoundtrip.poreIntensity, 1.55f) &&
+                  closef(noseRoundtrip.thickness, 0.72f) &&
+                  closef(noseRoundtrip.poreFrequency, 1.31f) &&
+                  closef(noseRoundtrip.microNormal, 0.91f) &&
+                  closef(noseRoundtrip.fineDetail, 1.14f) &&
+                  closef(noseRoundtrip.macroColour, 0.88f) &&
+                  closef(noseRoundtrip.follicle, 1.22f) &&
+                  closef(noseRoundtrip.freckle, 1.17f),
+              "eyelash and skin v2 fields serialize/deserialize: " + jsonErr);
         check(roundtrip.contentHash() == prof.contentHash() &&
                   prof.contentHash() != base.contentHash(),
               "eyelash/skin edits participate in profile content hash");
+        CharacterAnatomyProfile hashProbe = base;
+        const uint64_t baseHash = hashProbe.contentHash();
+        hashProbe.skin.freckleIntensity = 0.71f;
+        check(hashProbe.contentHash() != baseHash,
+              "new skin detail control participates in profile content hash");
         geojson::Value stripped = prof.toJson();
         if (geojson::Value* faceNode = documentJsonMutableMember(
                 stripped, "face")) {
@@ -3734,13 +4039,66 @@ static void testFacialSkinNailsAndMuscleUpgrade() {
                 }
             }
         }
+        if (geojson::Value* skinNode = documentJsonMutableMember(
+                stripped, "skin")) {
+            if (skinNode->isObject()) {
+                for (const char* key : {
+                         "poreFrequency", "poreIntensity",
+                         "microNormalStrength", "fineDetailScale",
+                         "macroColourVariation", "follicleIntensity",
+                         "freckleIntensity"}) {
+                    auto& entries = skinNode->object;
+                    entries.erase(std::remove_if(
+                        entries.begin(), entries.end(),
+                        [key](const auto& entry) { return entry.first == key; }),
+                        entries.end());
+                }
+                if (geojson::Value* regions = documentJsonMutableMember(
+                        *skinNode, "regions")) {
+                    if (regions->isArray()) {
+                        for (geojson::Value& ro : regions->array) {
+                            if (!ro.isObject()) continue;
+                            auto& entries = ro.object;
+                            for (const char* key : {
+                                     "thickness", "poreFrequency",
+                                     "poreIntensity", "microNormal",
+                                     "fineDetail", "macroColour",
+                                     "follicle", "freckle"}) {
+                                entries.erase(std::remove_if(
+                                    entries.begin(), entries.end(),
+                                    [key](const auto& entry) {
+                                        return entry.first == key;
+                                    }), entries.end());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         CharacterAnatomyProfile older;
         check(older.fromJson(stripped, &jsonErr) &&
                   closef(older.face.upperEyelashDensity, 0.44f) &&
                   closef(older.face.lowerEyelashDensity, 0.22f) &&
                   closef(older.face.eyelashLength, 0.55f) &&
+                  closef(older.skin.poreFrequency, 0.50f) &&
+                  closef(older.skin.poreIntensity, 0.55f) &&
+                  closef(older.skin.microNormalStrength, 0.55f) &&
+                  closef(older.skin.fineDetailScale, 0.50f) &&
+                  closef(older.skin.macroColourVariation, 0.45f) &&
+                  closef(older.skin.follicleIntensity, 0.40f) &&
+                  closef(older.skin.freckleIntensity, 0.25f) &&
+                  closef(older.skin.region[static_cast<size_t>(
+                             CharacterRegion::Nose)].poreIntensity, 1.35f) &&
+                  closef(older.skin.region[static_cast<size_t>(
+                             CharacterRegion::Nose)].thickness, 0.75f) &&
                   older.validate(&jsonErr),
-              "older anatomy documents receive eyelash defaults");
+              "older anatomy documents receive v2 skin/eyelash defaults");
+        SkinParameters badSkin = base.skin;
+        badSkin.microNormalStrength = 3.0f;
+        check(!badSkin.valid(), "out-of-range micro-normal invalid");
+        badSkin.sanitize();
+        check(badSkin.valid() && badSkin.microNormalStrength == 1.0f,
+              "skin v2 sanitize clamps to valid controls");
         FacialParameters badFace = base.face;
         badFace.upperEyelashDensity = 4.0f;
         check(!badFace.valid(), "out-of-range eyelash density invalid");
