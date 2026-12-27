@@ -394,14 +394,14 @@
           "key": "closeup-face",
           "displayName": "Face Close-Up",
           "position": [
-            0.22,
-            1.72,
-            0.78
+            0.18,
+            1.66,
+            0.74
           ],
           "target": [
             0.0,
-            1.71,
-            0.09
+            1.625,
+            0.055
           ],
           "fovDeg": 28.0,
           "focusRegion": "face",
@@ -411,14 +411,14 @@
           "key": "closeup-hand-left",
           "displayName": "Left Hand Close-Up",
           "position": [
-            0.72,
-            1.02,
-            0.42
+            0.56,
+            0.88,
+            0.48
           ],
           "target": [
-            0.205,
-            0.9,
-            0.0
+            0.2,
+            0.755,
+            0.006
           ],
           "fovDeg": 28.0,
           "focusRegion": "left-hand",
@@ -428,14 +428,14 @@
           "key": "closeup-hand-right",
           "displayName": "Right Hand Close-Up",
           "position": [
-            -0.72,
-            1.02,
-            0.42
+            -0.56,
+            0.88,
+            0.48
           ],
           "target": [
-            -0.205,
-            0.9,
-            0.0
+            -0.2,
+            0.755,
+            0.006
           ],
           "fovDeg": 28.0,
           "focusRegion": "right-hand",
@@ -445,14 +445,14 @@
           "key": "closeup-foot-left",
           "displayName": "Left Foot Close-Up",
           "position": [
-            0.42,
-            0.22,
-            0.62
+            0.38,
+            0.2,
+            0.58
           ],
           "target": [
-            0.09,
-            0.05,
-            0.05
+            0.085,
+            0.045,
+            0.065
           ],
           "fovDeg": 30.0,
           "focusRegion": "left-foot",
@@ -462,14 +462,14 @@
           "key": "closeup-foot-right",
           "displayName": "Right Foot Close-Up",
           "position": [
-            -0.42,
-            0.22,
-            0.62
+            -0.38,
+            0.2,
+            0.58
           ],
           "target": [
-            -0.09,
-            0.05,
-            0.05
+            -0.085,
+            0.045,
+            0.065
           ],
           "fovDeg": 30.0,
           "focusRegion": "right-foot",
@@ -479,14 +479,14 @@
           "key": "closeup-eye",
           "displayName": "Eye Close-Up",
           "position": [
-            0.18,
-            1.74,
-            0.58
+            0.16,
+            1.65,
+            0.48
           ],
           "target": [
-            0.032,
-            1.735,
-            0.09
+            0.0315,
+            1.634,
+            0.078
           ],
           "fovDeg": 20.0,
           "focusRegion": "left-eye",
@@ -496,14 +496,14 @@
           "key": "closeup-mouth",
           "displayName": "Mouth Close-Up",
           "position": [
-            0.1,
-            1.66,
-            0.6
+            0.08,
+            1.575,
+            0.46
           ],
           "target": [
             0.0,
-            1.67,
-            0.1
+            1.568,
+            0.088
           ],
           "fovDeg": 22.0,
           "focusRegion": "mouth",
@@ -513,14 +513,14 @@
           "key": "closeup-finger-left",
           "displayName": "Left Index Finger Close-Up",
           "position": [
-            0.42,
-            0.9,
-            0.35
+            0.43,
+            0.79,
+            0.34
           ],
           "target": [
-            0.229,
-            0.855,
-            0.012
+            0.222,
+            0.695,
+            0.01
           ],
           "fovDeg": 24.0,
           "focusRegion": "left-index-finger",
@@ -530,13 +530,13 @@
           "key": "closeup-shoulder-left",
           "displayName": "Left Shoulder Close-Up",
           "position": [
-            0.62,
-            1.55,
-            0.52
+            0.56,
+            1.48,
+            0.44
           ],
           "target": [
-            0.205,
-            1.46,
+            0.178,
+            1.385,
             0.0
           ],
           "fovDeg": 28.0,
@@ -547,13 +547,13 @@
           "key": "closeup-torso",
           "displayName": "Torso Close-Up",
           "position": [
-            0.05,
-            1.35,
-            0.9
+            0.06,
+            1.2,
+            0.8
           ],
           "target": [
             0.0,
-            1.28,
+            1.12,
             0.03
           ],
           "fovDeg": 30.0,
@@ -564,14 +564,14 @@
           "key": "closeup-leg-left",
           "displayName": "Left Leg Close-Up",
           "position": [
-            0.5,
-            0.55,
-            0.66
+            0.44,
+            0.54,
+            0.6
           ],
           "target": [
-            0.09,
-            0.52,
-            0.03
+            0.085,
+            0.4,
+            0.02
           ],
           "fovDeg": 28.0,
           "focusRegion": "left-lower-leg",

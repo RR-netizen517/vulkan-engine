@@ -30,71 +30,23 @@ void setOffset(SkeletonPose& pose, CharacterBoneId bone,
     pose.localOffsets[static_cast<size_t>(bone)] = offset;
 }
 
-void curlFingers(SkeletonPose& pose, bool left) {
-    struct FingerBones {
-        CharacterBoneId thumbP, thumbD;
-        CharacterBoneId indexP, indexM, indexD;
-        CharacterBoneId middleP, middleM, middleD;
-        CharacterBoneId ringP, ringM, ringD;
-        CharacterBoneId littleP, littleM, littleD;
-    };
-    FingerBones bones;
-    if (left) {
-        bones = {CharacterBoneId::LeftThumbProximal,
-                 CharacterBoneId::LeftThumbDistal,
-                 CharacterBoneId::LeftIndexProximal,
-                 CharacterBoneId::LeftIndexMiddle,
-                 CharacterBoneId::LeftIndexDistal,
-                 CharacterBoneId::LeftMiddleProximal,
-                 CharacterBoneId::LeftMiddleMiddle,
-                 CharacterBoneId::LeftMiddleDistal,
-                 CharacterBoneId::LeftRingProximal,
-                 CharacterBoneId::LeftRingMiddle,
-                 CharacterBoneId::LeftRingDistal,
-                 CharacterBoneId::LeftLittleProximal,
-                 CharacterBoneId::LeftLittleMiddle,
-                 CharacterBoneId::LeftLittleDistal};
-    } else {
-        bones = {CharacterBoneId::RightThumbProximal,
-                 CharacterBoneId::RightThumbDistal,
-                 CharacterBoneId::RightIndexProximal,
-                 CharacterBoneId::RightIndexMiddle,
-                 CharacterBoneId::RightIndexDistal,
-                 CharacterBoneId::RightMiddleProximal,
-                 CharacterBoneId::RightMiddleMiddle,
-                 CharacterBoneId::RightMiddleDistal,
-                 CharacterBoneId::RightRingProximal,
-                 CharacterBoneId::RightRingMiddle,
-                 CharacterBoneId::RightRingDistal,
-                 CharacterBoneId::RightLittleProximal,
-                 CharacterBoneId::RightLittleMiddle,
-                 CharacterBoneId::RightLittleDistal};
-    }
-    // Curl toward palm (+Z): negative X rotation.
-    setRot(pose, bones.thumbP, rx(-18.0f) * rz(left ? 12.0f : -12.0f));
-    setRot(pose, bones.thumbD, rx(-12.0f));
-    for (CharacterBoneId b : {bones.indexP, bones.indexM, bones.indexD}) {
-        setRot(pose, b, rx(-14.0f));
-    }
-    for (CharacterBoneId b : {bones.middleP, bones.middleM, bones.middleD}) {
-        setRot(pose, b, rx(-18.0f));
-    }
-    for (CharacterBoneId b : {bones.ringP, bones.ringM, bones.ringD}) {
-        setRot(pose, b, rx(-20.0f));
-    }
-    for (CharacterBoneId b : {bones.littleP, bones.littleM, bones.littleD}) {
-        setRot(pose, b, rx(-22.0f));
-    }
-}
 
 void neutralPose(SkeletonPose& pose) {
     pose = SkeletonPose{};
-    setRot(pose, CharacterBoneId::LeftShoulder, rz(4.0f));
-    setRot(pose, CharacterBoneId::RightShoulder, rz(-4.0f));
-    setRot(pose, CharacterBoneId::LeftElbow, rx(-10.0f));
-    setRot(pose, CharacterBoneId::RightElbow, rx(-10.0f));
-    curlFingers(pose, true);
-    curlFingers(pose, false);
+    // Relaxed anatomical standing pose: ~7 degree shoulder abduction, gentle
+    // internal humeral rotation so palms face the thighs rather than straight
+    // forward, ~12 degree elbow flexion, subtle wrist flexion, and a slightly
+    // wider stance with ~5 degree foot turnout.
+    setRot(pose, CharacterBoneId::LeftShoulder, rz(7.0f) * ry(-22.0f));
+    setRot(pose, CharacterBoneId::RightShoulder, rz(-7.0f) * ry(22.0f));
+    setRot(pose, CharacterBoneId::LeftElbow, rx(-12.0f));
+    setRot(pose, CharacterBoneId::RightElbow, rx(-12.0f));
+    setRot(pose, CharacterBoneId::LeftWrist, rx(-4.0f));
+    setRot(pose, CharacterBoneId::RightWrist, rx(-4.0f));
+    setRot(pose, CharacterBoneId::LeftHip, ry(5.0f) * rz(2.0f));
+    setRot(pose, CharacterBoneId::RightHip, ry(-5.0f) * rz(-2.0f));
+    // Finger relaxation comes from HandParameters gestures in the builder;
+    // leaving the neutral bone rotations open avoids double-curling.
 }
 
 }  // namespace

@@ -45,7 +45,7 @@
         0.98,
         0.95
       ],
-      "intensity": 1.45,
+      "intensity": 1.30,
       "direction": [
         -0.35,
         -0.82,
@@ -58,11 +58,11 @@
       "enabled": true,
       "castShadows": false,
       "color": [
-        0.85,
-        0.92,
+        0.90,
+        0.94,
         1.0
       ],
-      "intensity": 0.55,
+      "intensity": 0.60,
       "direction": [
         0.55,
         -0.35,
@@ -75,11 +75,11 @@
       "enabled": true,
       "castShadows": false,
       "color": [
-        0.8,
-        0.9,
+        0.86,
+        0.92,
         1.0
       ],
-      "intensity": 1.6,
+      "intensity": 0.95,
       "position": [
         -1.8,
         2.2,
@@ -99,10 +99,10 @@
       "castShadows": false,
       "color": [
         1.0,
-        0.92,
-        0.82
+        0.94,
+        0.86
       ],
-      "intensity": 0.7,
+      "intensity": 0.72,
       "position": [
         1.4,
         0.8,
@@ -411,14 +411,14 @@
           "key": "closeup-face",
           "displayName": "Face Close-Up",
           "position": [
-            0.22,
-            1.72,
-            0.78
+            0.18,
+            1.66,
+            0.74
           ],
           "target": [
             0.0,
-            1.71,
-            0.09
+            1.625,
+            0.055
           ],
           "fovDeg": 28.0,
           "focusRegion": "face",
@@ -428,14 +428,14 @@
           "key": "closeup-hand-left",
           "displayName": "Left Hand Close-Up",
           "position": [
-            0.72,
-            1.02,
-            0.42
+            0.56,
+            0.88,
+            0.48
           ],
           "target": [
-            0.205,
-            0.9,
-            0.0
+            0.2,
+            0.755,
+            0.006
           ],
           "fovDeg": 28.0,
           "focusRegion": "left-hand",
@@ -445,14 +445,14 @@
           "key": "closeup-hand-right",
           "displayName": "Right Hand Close-Up",
           "position": [
-            -0.72,
-            1.02,
-            0.42
+            -0.56,
+            0.88,
+            0.48
           ],
           "target": [
-            -0.205,
-            0.9,
-            0.0
+            -0.2,
+            0.755,
+            0.006
           ],
           "fovDeg": 28.0,
           "focusRegion": "right-hand",
@@ -462,14 +462,14 @@
           "key": "closeup-foot-left",
           "displayName": "Left Foot Close-Up",
           "position": [
-            0.42,
-            0.22,
-            0.62
+            0.38,
+            0.2,
+            0.58
           ],
           "target": [
-            0.09,
-            0.05,
-            0.05
+            0.085,
+            0.045,
+            0.065
           ],
           "fovDeg": 30.0,
           "focusRegion": "left-foot",
@@ -479,14 +479,14 @@
           "key": "closeup-foot-right",
           "displayName": "Right Foot Close-Up",
           "position": [
-            -0.42,
-            0.22,
-            0.62
+            -0.38,
+            0.2,
+            0.58
           ],
           "target": [
-            -0.09,
-            0.05,
-            0.05
+            -0.085,
+            0.045,
+            0.065
           ],
           "fovDeg": 30.0,
           "focusRegion": "right-foot",
@@ -496,14 +496,14 @@
           "key": "closeup-eye",
           "displayName": "Eye Close-Up",
           "position": [
-            0.18,
-            1.74,
-            0.58
+            0.16,
+            1.65,
+            0.48
           ],
           "target": [
-            0.032,
-            1.735,
-            0.09
+            0.0315,
+            1.634,
+            0.078
           ],
           "fovDeg": 20.0,
           "focusRegion": "left-eye",
@@ -513,14 +513,14 @@
           "key": "closeup-mouth",
           "displayName": "Mouth Close-Up",
           "position": [
-            0.1,
-            1.66,
-            0.6
+            0.08,
+            1.575,
+            0.46
           ],
           "target": [
             0.0,
-            1.67,
-            0.1
+            1.568,
+            0.088
           ],
           "fovDeg": 22.0,
           "focusRegion": "mouth",
@@ -530,14 +530,14 @@
           "key": "closeup-finger-left",
           "displayName": "Left Index Finger Close-Up",
           "position": [
-            0.42,
-            0.9,
-            0.35
+            0.43,
+            0.79,
+            0.34
           ],
           "target": [
-            0.229,
-            0.855,
-            0.012
+            0.222,
+            0.695,
+            0.01
           ],
           "fovDeg": 24.0,
           "focusRegion": "left-index-finger",
@@ -547,13 +547,13 @@
           "key": "closeup-shoulder-left",
           "displayName": "Left Shoulder Close-Up",
           "position": [
-            0.62,
-            1.55,
-            0.52
+            0.56,
+            1.48,
+            0.44
           ],
           "target": [
-            0.205,
-            1.46,
+            0.178,
+            1.385,
             0.0
           ],
           "fovDeg": 28.0,
@@ -564,13 +564,13 @@
           "key": "closeup-torso",
           "displayName": "Torso Close-Up",
           "position": [
-            0.05,
-            1.35,
-            0.9
+            0.06,
+            1.2,
+            0.8
           ],
           "target": [
             0.0,
-            1.28,
+            1.12,
             0.03
           ],
           "fovDeg": 30.0,
@@ -581,14 +581,14 @@
           "key": "closeup-leg-left",
           "displayName": "Left Leg Close-Up",
           "position": [
-            0.5,
-            0.55,
-            0.66
+            0.44,
+            0.54,
+            0.6
           ],
           "target": [
-            0.09,
-            0.52,
-            0.03
+            0.085,
+            0.4,
+            0.02
           ],
           "fovDeg": 28.0,
           "focusRegion": "left-lower-leg",
@@ -611,48 +611,48 @@
     },
     "sky": {
       "horizonColor": [
-        0.72,
-        0.78,
-        0.84
+        0.44,
+        0.46,
+        0.49
       ],
       "zenithColor": [
-        0.22,
-        0.36,
-        0.58
+        0.24,
+        0.27,
+        0.32
       ],
-      "warmth": 0.02,
-      "exponent": 1.0
+      "warmth": 0.0,
+      "exponent": 1.25
     },
     "clouds": {
-      "enabled": true,
-      "lowCoverage": 0.12,
-      "midCoverage": 0.08,
-      "highCoverage": 0.05,
+      "enabled": false,
+      "lowCoverage": 0.0,
+      "midCoverage": 0.0,
+      "highCoverage": 0.0,
       "densityScale": 0.7,
-      "timeScale": 0.15,
-      "windResponse": 0.5,
+      "timeScale": 0.0,
+      "windResponse": 0.0,
       "exposure": 0.55,
-      "shadowStrength": 0.35,
+      "shadowStrength": 0.0,
       "raymarchSteps": 16,
       "lightSteps": 3
     },
     "atmosphere": {
       "enabled": true,
-      "density": 5e-05,
-      "distanceDensity": 2e-06,
-      "scatteringScale": 0.8,
-      "sunScattering": 0.8,
-      "ambientTinting": 0.25,
+      "density": 2.5e-05,
+      "distanceDensity": 1e-06,
+      "scatteringScale": 0.55,
+      "sunScattering": 0.55,
+      "ambientTinting": 0.12,
       "color": [
-        0.7,
-        0.74,
-        0.78
+        0.63,
+        0.66,
+        0.70
       ]
     },
     "sun": {
       "azimuth": 135.0,
       "elevation": 52.0,
-      "intensity": 1.0,
+      "intensity": 0.78,
       "color": [
         1.0,
         0.98,
