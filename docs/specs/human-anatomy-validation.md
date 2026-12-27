@@ -16,12 +16,28 @@ visualization mode/layer/region primitives, builds the shared
 `CharacterSdfModel` (ordered polynomial smooth union per
 `(layer, style, surfaceGroup)` domain, hard minimum across domains,
 fixed-order primitive/group BVH with exact conservative sphere/box pruning,
-superellipse/cap-scaled swept tubes, tetrahedral normals, regularized IQ
-ellipsoids and calibrated 1.75 m anthropometric proportions), and packs
+superellipse/cap-scaled swept tubes with the conservative 1-Lipschitz metric
+`(k0-1)*min(cap, capZ)`, tetrahedral normals, regularized IQ ellipsoids and
+calibrated 1.75 m anthropometric proportions; the solid GPU field uses
+nearest-first group BVH plus single-pass ordered primitive traversal with
+character-specific precision/shadow budgets and skips combined character
+self-bounce in diffuse GI), and packs
 the same words used by the CPU parity tests. The 192 B body header stores
-counts in `shape`, word offsets in `cutMin` and group BVH/max-blend in
-`cutMax`; `wall0/wall1/home/carveCenter` hold benign far-away brick parameters
-so the frozen water-only dynamic module safely misses character bodies.
+counts in `shape`, word offsets in `cutMin` and group BVH/skin-sidecar offset
+in `cutMax` (`cutMax.z` = trailing 140-word `CharacterSkinGpuSidecar` start:
+8-word header with global skin parameters, 36x2 effective region skin
+parameters including a CPU `wrinkleField()` deformation driver, and 20x3
+posed nail digit frames); `wall0/wall1/home/carveCenter` hold benign far-away
+brick parameters so the frozen water-only dynamic module safely misses
+character bodies. The trace material for a combined-field hit packs
+`style | (region << 8) | (surfaceSubId << 14) | 0x100000` so solid shading
+retrieves the winning primitive's anatomical region and direct nail frame
+without an extra SDF query. Skin shading consumes the sidecar for melanin base
+toning, roughness/oiliness, pore scale/distribution (with palm/sole warped
+ridge separation), SSS/thickness response and deformation wrinkle masks via
+three coherent analytic-gradient 3D noise fields; eyelids, eyelashes, curved
+nail plates/folds/cuticles and localized superficial-muscle skin contours are
+built as analytic SDF primitives with no triangle meshes.
 
 `CharacterAnatomyProfile.morphology` (`CharacterMorphologyProfile`) adds
 geometry-level controls (`surfaceBlendScale`, `surfaceContinuity`,
@@ -126,27 +142,43 @@ with far plane 200 m (authored `yawDeg 44.4`, `pitchDeg -7.1`).
   `squatting`, `sitting`, `forward-bending`, `head-rotation`, `smile`, `frown`,
   `surprise`, `angry`, `sadness`)
 - `visualizationMode`: `"complete"`
-- `views`: the 17 catalogue views with `key`, `displayName`, `position`,
-  `target`, `fovDeg`, `focusRegion` and `closeUp`: `front`, `back`, `left`,
-  `right`, `three-quarter`, `top`, `closeup-face`, `closeup-hand-left`,
-  `closeup-hand-right`, `closeup-foot-left`, `closeup-foot-right`, plus
-  `closeup-eye`, `closeup-mouth`, `closeup-finger-left`,
-  `closeup-shoulder-left`, `closeup-torso` and `closeup-leg-left`.
+- `views`: the 36 catalogue views with `key`, `displayName`, `position`,
+  `target`, `fovDeg`, `focusRegion` and `closeUp`. The original 17 remain
+  first in order (`front`, `back`, `left`, `right`, `three-quarter`, `top`,
+  `closeup-face`, `closeup-hand-left`, `closeup-hand-right`,
+  `closeup-foot-left`, `closeup-foot-right`, `closeup-eye`, `closeup-mouth`,
+  `closeup-finger-left`, `closeup-shoulder-left`, `closeup-torso`,
+  `closeup-leg-left`), followed by 19 facial/skin/nail/muscle close-ups:
+  `closeup-eye-front`, `closeup-eye-three-quarter`, `closeup-eyelid-margin`,
+  `closeup-eyelash`, `closeup-blink`, `closeup-nails-hand-left`,
+  `closeup-nail-thumb-left`, `closeup-nail-finger-left`,
+  `closeup-nail-side-left`, `closeup-nail-cuticle-left`,
+  `closeup-nails-toes-left`, `closeup-skin-forehead`, `closeup-skin-nose`,
+  `closeup-skin-cheek`, `closeup-skin-eyelid`, `closeup-skin-finger`,
+  `closeup-skin-hand-forearm`, `closeup-muscle-shoulder`,
+  `closeup-muscle-thigh`.
 
 `HumanAnatomyValidationProject::validateDocumentViews()` verifies the authored
 views match `CharacterAnatomyValidation::cameraViews()` and validate; the
+optional `viewSequence` parameter lets batched validation sweeps reuse the
+same constant-camera project builder with a per-frame view list. The
 walking/validation tests enforce positions/targets/FOV/distance bounds and
 look-at orientation. Authored view positions stay inside the 16 m scene and
-frame the 1.75 m character; close-ups are within 1.2 m of their targets.
+frame the 1.75 m character; overview/legacy close-ups are within 1.2 m of
+their targets, while the appended macro eye/eyelash/nail/skin/muscle views
+use narrow 9--20 deg FOVs at 0.14--0.25 m target distance (just outside the
+0.1 m near plane) so the subject is actually magnified in the 1280x720 frame.
+The validation contract accepts FOV 8--45 deg and target distances
+0.12--4.0 m.
 
 ## Validation stills project and autotest
 
-`HumanAnatomyValidationProject::buildProject(scenePath, viewKey, renderSettings)`
+`HumanAnatomyValidationProject::buildProject(scenePath, viewKey, renderSettings, viewSequence=nullptr)`
 builds a clean (empty `overlayLayers`, no branding banner) PNG `ImageSequence`
 project with constant `camera.position`/`camera.target`/`camera.fov` tracks:
 
-- empty `viewKey`: 17 frames (`frame_000.png`..`frame_016.png`), one per
-  catalogue view in catalogue order, project duration `17/30 s` at 30 FPS;
+- empty `viewKey`: 36 frames (`frame_000000.png`..`frame_000035.png`), one per
+  catalogue view in catalogue order, project duration `36/30 s` at 30 FPS;
 - one catalogue key: 1 frame, duration `1/30 s`; unknown keys return an empty
   project.
 
@@ -186,7 +218,7 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
 `assets/animations/human_walk_4s.vkanim` / `human_walk_in_place_4s.vkanim`
 projects; `VULKAN_ANIMATION_PREVIEW_FRAME=<n>` selects one PNG still.
 
-All 17 validation views in one run (clean PNG stills + manifest + saved
+All 36 validation views in one run (clean PNG stills + manifest + saved
 validation project under `logs/human-anatomy/validation/`):
 
 ```bash
@@ -201,11 +233,11 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
 This writes `logs/human-anatomy/validation/frame_000.png` (front),
 `frame_001.png` (back), `frame_002.png` (left), `frame_003.png` (right),
 `frame_004.png` (three-quarter), `frame_005.png` (top), `frame_006.png`
-(closeup-face), `frame_007.png` (closeup-hand-left), `frame_008.png`
-(closeup-hand-right), `frame_009.png` (closeup-foot-left), `frame_010.png`
-(closeup-foot-right), `frame_011.png` (closeup-eye), `frame_012.png`
-(closeup-mouth), `frame_013.png` (closeup-finger-left), `frame_014.png`
-(closeup-shoulder-left), `frame_015.png` (closeup-torso), `frame_016.png`
+(closeup-face), `frame_000007.png` (closeup-hand-left), `frame_000008.png`
+(closeup-hand-right), `frame_000009.png` (closeup-foot-left), `frame_000010.png`
+(closeup-foot-right), `frame_000011.png` (closeup-eye), `frame_000012.png`
+(closeup-mouth), `frame_000013.png` (closeup-finger-left), `frame_000014.png`
+(closeup-shoulder-left), `frame_000015.png` (closeup-torso), `frame_000016.png`
 (closeup-leg-left), plus `manifest.json` and `human_anatomy_validation.vkanim`.
 
 Single view or preview frame (example: face close-up to its own log folder):
@@ -221,25 +253,49 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
   ./app
 ```
 
-Interactive validation hooks: `VULKAN_HUMAN_ANATOMY_SCENE=1` selects the
+`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 49-frame validation sweep
+project (one process) covering skin parameter low/high pairs, nose pore pairs,
+blink sequence, lash density, toe curl, SDF normals, tissue modes, muscle
+modes, poses and key-light directions; each frame logs
+`[HumanCharacter] validation sweep frame=<i> name=<name> view=<view>` and the
+output frames follow the table order in `src/app/MyApp.cpp`. Interactive
+validation hooks: `VULKAN_HUMAN_ANATOMY_SCENE=1` selects the
 validation scene; `VULKAN_HUMAN_ANATOMY_VIEW=<key>` sets the live camera;
 `VULKAN_HUMAN_ANATOMY_POSE=<pose-key>` applies a core pose preset once;
 `VULKAN_HUMAN_ANATOMY_MODE=<mode-key>` selects a visualization mode;
+`VULKAN_HUMAN_ANATOMY_BLINK_LEFT=<0..1>` / `VULKAN_HUMAN_ANATOMY_BLINK_RIGHT=<0..1>`
+/ `VULKAN_HUMAN_ANATOMY_SQUINT=<0..1>` drive blink/expression captures,
+`VULKAN_HUMAN_ANATOMY_TOE_CURL=<value>` deforms both feet for nail/foot
+articulation captures,
+`VULKAN_HUMAN_ANATOMY_MELANIN/ROUGHNESS/PORE/SSS/OILINESS/WRINKLE=<value>`
+override the authored skin profile through `commitAnatomyEdit()` (updating the
+GPU sidecar), `VULKAN_HUMAN_ANATOMY_UPPER_LASH/LOWER_LASH=<0..1>` adjust lash
+density, and `VULKAN_HUMAN_ANATOMY_KEY_DIR=x,y,z` overrides the primary
+directional key light for illumination-direction skin evidence;
 `VULKAN_BENCH_EXIT_AFTER=<frames>` with `VULKAN_HIDE_UI=1` captures a clean
 `bin/screenshot.png` if a quick single-view capture is needed.
 
 ## Combined-field performance and visual validation
 
-Default profile: 1,199 primitives (386 swept tubes, 240 ellipsoids, 207
-tapered capsules, 327 rounded boxes, 39 spheres), ~1.06 ms CPU build; Complete
-mask keeps 379 surface primitives in 31 domains / 25 surface groups, packed
-into 6,469 vec4 words (103.5 KiB; 615 swept segments, 247 primitive BVH nodes,
-61 group BVH nodes). CPU mirror queries average 1.1-2.6 µs and evaluate 10-20
-candidate primitives at chest/face/hand/foot probes (exact parity between the
-packed-word CPU evaluator and the direct model in tests). Maximum-mode
-validation captures are stored under `logs/human-anatomy-visual-quality/after/`
-(all 17 catalogue views) and `after/poses/` (pose presets); baseline captures
-are under `before/views/`.
+Default profile after the anatomy/microanatomy upgrade (measured in
+`logs/human-facial-skin-detail-upgrade/audit/perf_probe_final.log`): 1,282
+layered primitives in 1.39 ms CPU build (model build 0.33 ms, pack 0.079 ms,
+sidecar 0.086 ms); Complete mask 458 primitives / 23 domains / 18 surface
+groups, 10,454 combined-field words + 140 sidecar words = 169,504 B, 1,465
+baked segments; CPU mirror query 28.0 us (134.6 evaluated primitives, 209.9
+nodes). Maximum-mode validation captures are stored under
+`logs/human-facial-skin-detail-upgrade/after/`: the 36-view Complete suite
+(`views/`, 144.6 s warm-cache offline render, mean readback 3.98 s/frame,
+max 7.91 s on `closeup-eyelash`, clean log), the 49-frame batched sweep
+(`sweeps_batch/`, 177.4 s, clean log: skin parameter pairs, nose pores,
+blink, lash density, toe curl, SDF normals, ten tissue modes, four muscle
+modes, eight poses and four key-light directions) and staged named PNGs
+under `after/sweeps/<name>/frame_000000.png` with
+`after/sweeps/mapping.json` and `after/sweeps/diff_summary.json`. The
+`VULKAN_HUMAN_ANATOMY_KEY_DIR` override and sweep key-light frames are
+applied after `WeatherSystem::update()` so weather sun writes cannot erase
+them. Earlier baseline/completed anatomy captures remain under
+`logs/human-anatomy-quality-upgrade/`.
 
 ## CPU tests
 
@@ -249,13 +305,19 @@ are under `before/views/`.
   mapping of every `Character.*` track, dynamic channel ranges, banner paths,
   deterministic round-trip and in-place loop.
 - `scripts/test_human_anatomy.sh` (`tests/human_anatomy_test.cpp`):
-  multilayer anatomy core tests including extended 4 s gait.
+  multilayer anatomy core tests including extended 4 s gait plus 80 new
+  microanatomy checks (1559 total, 0 failures): eyelid margin globe contact/
+  continuity/blink/partial/squint/independent closure, procedural eyelash
+  generation/taper/root/eye clearance/blink and controls, nail plate
+  curvature/folds/cuticle/frames/articulation/digit proportions, skin sidecar
+  CPU parity/regional differences/wrinkle drivers/serialization/shader
+  contract, and muscle multi-control trajectories/localized skin activation.
 - `scripts/test_human_anatomy_validation.sh`
   (`tests/human_anatomy_validation_test.cpp`): validation scene and metadata
-  validation against the catalogue, pose preset reachability through
-  `PosePresetCatalogue`, clean validation project/frame/camera-view bounds,
-  single-view and unknown-view behaviour, look-at orientation and deterministic
-  round-trip.
+  validation against the 36-view catalogue (17 legacy keys preserved in order),
+  pose preset reachability through `PosePresetCatalogue`, clean validation
+  project/frame/camera-view bounds, single-view and unknown-view behaviour,
+  look-at orientation and deterministic round-trip (387 checks, 0 failures).
 - `scripts/test_scene_documents.sh`, `scripts/test_weather_documents.sh`,
   `scripts/test_animation_studio.sh --cpu`: built-in scene library (now
   including the validation scene and Tree Lab validation scene) and Animation

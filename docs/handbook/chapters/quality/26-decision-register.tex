@@ -943,9 +943,9 @@ sourced anthropometric/cadaveric dataset or soft-tissue physics; dynamic SDF
 loop is linear across bodies; GPU validation stills are documented commands,
 not claimed results here. \textbf{Evidence:} \fpath{src/core/character/},
 \fpath{src/geometry/character/}, \fpath{src/world/characters/},
-\fpath{tests/human_anatomy_test.cpp} (1253 checks),
+\fpath{tests/human_anatomy_test.cpp} (1559 checks),
 \fpath{tests/human_character_test.cpp} (1702 checks),
-\fpath{tests/human_anatomy_validation_test.cpp} (170 checks),
+\fpath{tests/human_anatomy_validation_test.cpp} (387 checks),
 \fpath{docs/human_anatomy_multilayer.tex},
 \fpath{docs/specs/human-anatomy-validation.md}.
 
@@ -1034,18 +1034,24 @@ minimum field values (anisotropic primitive-AABB slope bounds were rejected
 because they overestimated the field and caused surface seams). Ellipsoids use
 first-order IQ distance regularized below \code{k0=0.35} to avoid the centre
 singularity; swept tubes bake 64-byte pre-framed segments evaluated with the
-exact elliptical metric. Normals use 4-tap tetrahedral differences on CPU/GPU.
+conservative 1-Lipschitz superellipse/cap-scaled metric
+\( (k_0-1)\min(\mathrm{cap},\mathrm{capZ}) \); the solid GPU field refines
+character hits to \code{eps=max(3.5e-5,t*2e-6)} with an \code{8e-5} gradient
+epsilon so thin lashes/nails stay crisp, and GI bounce rays skip character
+self-bounce to cap full-screen cost. Normals use 4-tap tetrahedral
+differences on CPU/GPU.
 The water-only secondary pipeline keeps a frozen pre-combined-field dynamic
 module (SPIR-V byte-compatible with the baseline cache) and character body
 records are encoded with benign far-wall parameters so water secondary rays
 miss character bodies without cold-compiling the expanded module on RADV; the
-combined field remains authoritative for primary hits, solid shading, shadows
-and GI. \textbf{Consequences:} character water reflections/secondary shadows
+combined field remains authoritative for primary hits, solid shading and
+shadows, while GI keeps static octree bounce rays and skips character
+self-bounce to bound close-up cost. \textbf{Consequences:} character water reflections/secondary shadows
 are omitted until RADV cold compile memory permits re-enabling; CPU mirror
 queries drop from 205 µs to 1.1--2.6 µs and 10--20 candidates at probes.
 \textbf{Evidence:} \fpath{src/geometry/character/CharacterSdfModel.*},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
-\fpath{tests/human_anatomy_test.cpp} (1479 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1559 checks, 0 failures),
 \fpath{docs/human_anatomy_visual_quality.tex}.
 
 \paragraph{Calibrated anthropometric surface rebuild, superellipse lofts and fixed-order BVH composition (\statusCurrent).}
@@ -1058,16 +1064,19 @@ lofts (new \code{profilePower}/\code{sweepCapScale} primitive fields carried in 
 word 4; no 192\,B body-record growth), runtime-authored face with recessed eyes,
 wrapped lid margins, shaped vermilion lips, ears, teeth and shaped hair cap,
 runtime hands/feet with separated fingers/toes, and calibrated muscle/tendon/
-fascia paths. The ordered smooth union now traverses BVH children in fixed
-left-then-right order (two-pass pruning remains exact via \code{current + maxBlend} and \code{minDistance + groupMaxBlend}), removing
+fascia paths. The ordered smooth union traverses BVH children in fixed
+left-then-right order (CPU mirror uses the exact two-pass reference with
+\code{current + maxBlend}/\code{minDistance + groupMaxBlend}; the GPU solid
+field uses nearest-first group BVH traversal plus a single left-then-right
+primitive pass pruned exactly by \code{lb >= current + maxBlend}), removing
 query-order discontinuities/seams; shading drops sinusoidal skin micro-normals
 and mucosa stripes, adds subtle regional skin perfusion/roughness, brown
 strand-varied hair and restrained eye/nail/teeth response, and the validation
 scene uses a clean cloud-free grey studio sky with calibrated close-up cameras.
 Default build: 1,158 primitives, 334 Complete primitives, 6,314 word vec4
 (101,024\,B, 709 swept segments), \textasciitilde1.08\,ms builder,
-\textasciitilde0.20\,ms model build; \code{human\_anatomy\_test} 1479 checks,
-\code{human\_character\_test} 1702 checks, \code{human\_anatomy\_validation\_test} 218 checks,
+\textasciitilde0.20\,ms model build; \code{human\_anatomy\_test} 1559 checks,
+\code{human\_character\_test} 1702 checks, \code{human\_anatomy\_validation\_test} 387 checks,
 all zero failures; Maximum 17-view capture and mode/pose captures under
 \fpath{logs/human-anatomy-quality-upgrade/after/} are validation-clean. The
 water-only secondary module remains frozen byte-identical and skips the
@@ -1076,6 +1085,57 @@ character field. \textbf{Evidence:} \fpath{src/core/character/CharacterSkeleton.
 \fpath{src/geometry/character/CharacterSdfModel.*},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
 \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl},
+\fpath{docs/human_anatomy_quality_upgrade.tex}.
+
+\paragraph{Facial microanatomy, procedural eyelashes/nails, GPU skin parameter sidecar and muscle-specific trajectories (\statusCurrent).}
+The face/eye region now builds globe-following swept upper/lower eyelid
+margins (distinct thickness profiles, canthi, wet tearline mucosa, escaped
+upper crease, superior fold, lower transition and infraorbital fullness) that
+converge continuously at blink and respond to partial blink, squint and
+independent left/right expressions. Procedural eyelashes are deterministic
+individual 3-sample curved tapered swept fibres rooted on the actual margins,
+with density/length/thickness/curvature/variation controls in
+\code{FacialParameters} and the Face Editor, upper/lower length and count
+gradients, eye clearance, blink deformation and one zero-blend hair domain per
+eye. Nails replace flat boxes with per-digit transverse curved superellipse swept
+plates that wrap the dorsal digit surface (rounded lateral taper, tapered free
+edge, thumb/finger/big-toe proportions), conformal dermis bed/root, continuous
+proximal+lateral fold skin, cuticle/eponychium and hyponychium, plus 20 posed
+frame records consumed by the shader for translucent bed/lunula/free-edge
+shading; hand flexor/extensor tendons now end at distal phalanx insertions
+inside the skin so they no longer cover the nail. Eyes use a sclera sphere plus
+conformal iris/pupil caps fitted to meet the parent surface cleanly (opaque
+shading supplies corneal gloss via iris/sclera specular rather than an
+overlapping EyeCornea shell), while 17-sample conformal orbital skin curtains
+follow the upper/lower margin curves outward to close the sclera corner gaps
+that broad lid ellipsoids leave open. Nail beds/hyponychia use zero smooth-
+blend radius so the dermis group cannot bridge above the thin raised plate,
+and the cuticle sits on the raised root; both were verified in macro captures. Skin parameters are
+no longer shader constants: the controller appends a compact 140-word
+\code{CharacterSkinGpuSidecar} (globals + 36x2 effective region values + 20x3
+nail frames; \code{cutMax.z} offset, no ABI growth) containing melanin,
+roughness, pore, SSS, oiliness, thickness and CPU \code{wrinkleField()}
+drivers derived from pose/expression/fat/posture. Solid shading decodes the
+packed trace region and evaluates coherent analytic-gradient 3D noise for
+three detail scales, regional pore/pigmentation/roughness/SSS/oiliness and
+distance-faded micro-normals (palms/soles use warped dermatoglyphic ridges;
+no grid/sinusoid banding), plus frame-driven nails and tapered eyelash
+material. The 191-muscle catalogue now uses 6–9 control-point trajectories for
+complex body families (heads, rotator cuff, trunk wall, thigh/leg/forearm
+compartments) with exact attachments/mirroring, and active superficial muscle
+bellies locally displace existing skin primitives rather than adding skin
+per muscle. Continuous validation coverage expands to 36 camera views
+(original 17 preserved); wet-labelled Maximum captures and parameter-sweep
+evidence live under \fpath{logs/human-facial-skin-detail-upgrade/}.
+\textbf{Evidence:} \fpath{src/core/character/FacialParameters.*},
+\fpath{src/core/character/SkinParameters.*}, \fpath{src/core/character/CharacterNailFrame.hpp},
+\fpath{src/geometry/character/CharacterSkinGpuSidecar.*},
+\fpath{src/geometry/character/CharacterAnatomyBuilder.*},
+\fpath{src/core/character/MuscleCatalogue.cpp},
+\fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
+\fpath{shaders/includes/octree/RaymarchDynamicShade.glsl},
+\fpath{tests/human_anatomy_test.cpp} (1559 checks, 0 failures),
+\fpath{tests/human_anatomy_validation_test.cpp} (387 checks, 0 failures),
 \fpath{docs/human_anatomy_quality_upgrade.tex}.
 
 \section{Retired and rejected approaches}

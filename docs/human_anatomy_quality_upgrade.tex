@@ -820,4 +820,322 @@ fixed-order composition}
   one-pass traversal.
 \end{itemize}
 
+
+
+\section{Facial microanatomy, eyes, eyelids and procedural eyelashes}
+\label{sec:facial-micro}
+
+This continuation preserves the calibrated anthropometric base, the combined
+grouped SDF builder, the 133-bone identity space, the 36 regions, the 15
+tissue layers and the 192-byte dynamic-body record. It concentrates on
+visible detail where the earlier surface read as mannequin-like: eyes and
+lids, hair detail, digit nails and the skin/material response to authored and
+expression-driven parameters.
+
+\paragraph{Clean conformal eyes instead of overlapping opaque caps.}
+The earlier eye duplicated a pale blue opaque \code{EyeCornea} ellipsoid over
+the iris/pupil cap stack; because those thin ellipsoids crossed the sclera
+sphere at grazing angles and the character raymarch accepted a 0.35\,mm hit
+band, the visible eye produced stippled style intersections and large pale
+plates. The eyes now use the exact sclera sphere plus fitted conformal
+iris and pupil ellipsoid caps. For an iris of apparent radius $r_i$ on a globe
+of radius $R$ with a small apex protrusion $h_i$, the cap outer radius is
+$A_i=1.18 r_i$ and the axial semi-axis solves
+\begin{equation}
+H_i=\frac{h_i + \left(R-\sqrt{R^2-r_i^2}\right)}
+          {1-\sqrt{1-1/1.18^2}},
+\end{equation}
+with centre offset $R+h_i-H_i$ along gaze; the pupil is fitted in the same
+way to the effective iris curvature $A_i^2/H_i$ with $h_p=0.08$\,mm and an
+outer scale of 1.25. The zero surfaces intersect the parent surface cleanly
+before their ellipsoid edges instead of floating as blisters; the visible
+iris retains radial fibre and limbal shading from the eye material styles.
+\code{EyeCornea = 24} remains a stable style id in the API, but the opaque
+solid path represents corneal gloss through the iris/sclera roughness,
+specular and environment response rather than a hidden transparent shell.
+Gaze rotation, iris/pupil size controls and interpupillary placement tests
+remain unchanged.
+
+\paragraph{Eyelid margins, folds, tearline and blink.}
+Each eye keeps 19-sample swept upper/lower lid margin rolls wrapped around the
+globe surface; the upper roll is thicker than the lower roll, both converge
+continuously under blink/partial blink/squint, and the rolls stay inside the
+tested globe-contact annulus. The margin profile was slimmed (upper base
+radius $0.078R+0.014R\,\text{open}$, lower $0.060R+0.010R\,\text{open}$),
+the wet mucosa waterlines and medial caruncle were reduced and tucked to the
+aperture edge, and the upper crease, superior fold, lower transition and
+infraorbital fullness were reduced so the lid no longer reads as a thick
+puffed ring. The broad upper/lower lid shells keep the legacy test radii
+window ($r_y=0.0058$\,m) and lower the lower-shell blend to 0.0032\,m for a
+softer cheek transition. Because an ellipsoid shell centred on the orbit
+cannot follow the almond margin down to the canthi, two conformal orbital
+skin curtains (17-sample sweeps along the upper/lower margin curves, offset
+outward by their local outward normal) cover the corners and close the sclera
+gaps exposed in early macro captures while remaining hidden behind the margin
+rolls inside the aperture. Blink, squint and partial blink remain driven by
+the same \code{FacialParameters} channels and rebuild deterministically.
+
+\paragraph{Procedural eyelashes.}
+Eyelashes are individual deterministic three-sample tapered swept tubes
+rooted on the actual upper and lower margin rolls and placed in one zero-blend
+hair domain per eye (\code{kHairLashLeft/Right} = 23/24). Six authored
+controls were added to \code{FacialParameters}, persisted through profile
+JSON/serialization/hash with backward-compatible defaults:
+\code{upperEyelashDensity=0.44}, \code{lowerEyelashDensity=0.22},
+\code{eyelashLength=0.55}, \code{eyelashThickness=0.45},
+\code{eyelashCurvature=0.55} and \code{eyelashVariation=0.45}. Default counts
+are 20 upper and 5 lower lashes per eye (46/24 maximum at density 1.0);
+length varies along the margin, upper lashes are longer and thicker than
+lower, roots follow the margin rolls through blink, and closed lids keep all
+lash samples outside the globe. The three points now lie on a gentler arc
+with thinner roots to avoid the clumped comb appearance seen in early
+captures; the Face Editor exposes all six controls. The visual result remains
+a stylised procedural lash set rather than strand-level hair rendering.
+
+\paragraph{Macro validation framing.}
+The 19 appended validation cameras were re-authored at true macro distances
+(0.14--0.25\,m) with narrow 9--20 degree FOVs, staying outside the 0.1\,m
+near plane, so eye, eyelid, lash, blink, nail, cuticle, skin-region and
+muscle views actually magnify their subject. The first 17 catalogue views and
+their order are preserved unchanged. The validation contract accepts FOV
+8--45 degrees and target distances 0.12--4.0\,m; the scene documents and
+catalogue were updated in lockstep and validated.
+
+\section{Curved nails, conformal folds and hand tendons}
+\label{sec:nails}
+
+\paragraph{Transverse curved superellipse plates.}
+Flat nail panels were replaced by one transverse curved swept plate per digit:
+seven stations across the digit width use \code{profilePower=2.15} and
+\code{sweepCapScale=0.50}, with rounded lateral taper
+($0.82+0.18\sqrt{1-u^2}$ length factor; $0.42+0.58(1-u^2)^{0.45}$ thickness
+factor). Each plate samples a wrapped superellipse approximation of the
+actual distal digit skin loft: the builder derives the distal phalanx local
+radius from the same base radius, taper and shape tables used for the finger
+or toe sweep, then computes \code{skinHeight = rLocal * 0.86} and
+\code{skinWidth = rLocal * 1.04} (hand) or the corresponding toe width and
+dorsal height. The plate centreline is offset by a constant 0.28\,mm
+(finger) / 0.30\,mm (toe) dorsal protrusion from that surface with radius
+0.34\,mm (finger) / 0.38--0.50\,mm (toe), giving a convex curved plate whose
+top is proud while its centre underside remains embedded and whose free edge
+lifts cleanly above the fingertip skin. This conformal placement, plus the
+constant centreline offset, fixed the earlier floating square panel/cuff,
+skin-clipped cusps and the smooth-union ghost patch where the dermis
+bed/hyponychium blend rose through the thin plate (their blend radii are now
+zero, and the cuticle sits over the top of the raised root edge).
+
+\paragraph{Bed, folds, cuticle and hyponychium.}
+The dermis nail bed is a thin conformal sweep under the plate; the proximal
+fold is one continuous U-shaped swept skin ridge around root and lateral
+edges (seven stations, radius 0.32--0.56\,mm instead of the old 0.8\,mm
+minimum clamp) riding on the same curved skin surface; the cuticle is a thin
+keratin rim over the proximal edge and the hyponychium is a subtle distal
+dermis seal. All parts use the collapsed \code{kNailBase=1100} domain with
+per-digit \code{surfaceSubId} 0--19 (left fingers 0--4, left toes 5--9, right
+fingers 10--14, right toes 15--19), keeping the GPU to two nail composition
+domains rather than 20. \code{extractNailFrames} extraction was updated for the
+transverse sweep: the path span gives the lateral axis, the plate normal gives
+dorsal, \code{along = dorsal x lateral}, \code{halfLength} is the maximum
+longitudinal radius and \code{halfWidth} is the lateral path extent. All 20
+posed frames remain orthonormal and articulate under finger/toe curl; the
+shader uses them for bed/lunula/free-edge/lateral/cuticle colouring with
+restrained free-edge and lunula contrast.
+
+\paragraph{Hand tendons no longer cover the nails.}
+The old hand flexor/extensor tendon paths ran to the fingertip at offsets
+that placed them outside the distal skin envelope, so in surface modes they
+occluded the nail plates and produced visible collar-like ridges. Tendon
+paths now use smaller offsets (flexor $+3.4$\,mm, extensor $-2.6$\,mm at the
+phalanges), taper and terminate at their distal phalanx insertion instead of
+the fingertip. A CPU probe at the left index plate confirms the nearest
+tendon field is now $\approx 6.7$\,mm away from the nail centre while the
+skin and nail surfaces sit within 0.2\,mm, and the rendered nail close-ups
+show the plate, lateral folds, cuticle and free edge without tendon occlusion.
+
+\section{Parameter-driven procedural skin and the 140-word GPU sidecar}
+\label{sec:skin-sidecar}
+
+\paragraph{CPU data path.}
+\code{SkinParameters} already owned the global and 36 regional modifiers;
+the continuation connects them to rendering instead of leaving them as CPU
+diagnostics. \code{SkinParameters::wrinkleField()} now returns a
+region-oriented deterministic crease mask from joint bend, expression, fat
+fold and postural strain, using two anisotropic ridge trains plus a fainter
+cross-fold with a continuous base. The studio controller computes per-region
+drivers from the effective posed skeleton, facial expression/blink/squint,
+regional fat thickness and postural strain, packs the effective global and
+per-region values, and appends them after the combined-field words with
+\code{CharacterSkinGpuSidecar::append}. The sidecar is 140 vec4 words
+(2,240\,B): 8 header words, $36\times2$ region words (roughness, pore,
+wrinkle, SSS, oiliness, melanin, thickness, driver) and $20\times3$ nail
+frames. The body record keeps its 192-byte layout; \code{cutMax.z} holds the
+sidecar word offset. The controller and builder do not change document
+formats or default profile values beyond the added eyelash fields.
+
+\paragraph{GPU shading path.}
+\code{RaymarchDynamicShade.glsl} decodes the packed trace material
+\code{style | (region << 8) | (surfaceSubId << 14) | 0x100000}, reads the
+region and global sidecar words, and replaces the old static hash/sinusoidal
+skin with three shared coherent analytic-gradient 3D noise fields at
+27, 330 and 2300 cycles/m (low pigmentation, medium pore clustering, high
+pore dots and micro-grain). Only three call sites exist in the shader to keep
+RADV ACO cold-compile memory bounded. Coverage includes:
+\begin{itemize}
+\item melanin palette from light (0.55, 0.40, 0.325) to deep
+  (0.16, 0.10, 0.072), regional warm/blush variation (nose, ears, cheeks,
+  hands/feet) and low-frequency tone variation;
+\item small high-threshold pore dots modulated by medium noise clusters,
+  cavity darkening, roughness breakup, and palm/sole warped dermatoglyphic
+  ridges instead of body pores;
+\item roughness, oiliness-driven specular/environment response, thickness
+  and SSS wrap/strength modulation, with camera-distance fades for low,
+  medium and micro detail;
+\item deformation wrinkles using the sidecar driver amplified
+  $\mathrm{clamp}(4d,0,1)$ and greyscale-oriented crease direction, driving
+  albedo darkening, cavity occlusion and tangent micro-normal slopes;
+\item frame-driven nail shading and the appended dark tapered eyelash style
+  (\code{CharacterMaterialStyle::Eyelash=25}); \code{Nail=14} is unchanged.
+\end{itemize}
+The resulting data path is deterministic and queryable: a CPU sidecar parity
+test round-trips all 36 regional parameter sets and 20 nail frames, and the
+studio environment hooks (\code{VULKAN_HUMAN_ANATOMY_MELANIN/ROUGHNESS/PORE/SSS/OILINESS/WRINKLE},
+lash densities, blink/squint, toe curl and \code{KEY_DIR}) apply edits through
+\code{commitAnatomyEdit()} so the GPU upload changes with each sweep.
+
+\section{Muscle trajectories and localized skin interaction}
+\label{sec:muscles}
+
+The previously committed muscle upgrade (\code{ca3d2cb2}) rewrote complex
+body muscle families to 6--9 control-point anatomical trajectories while
+preserving all 191 muscle ids, origins/insertions, attachment metadata and
+bilateral mirror symmetry. The builder's superficial muscle-to-skin contour
+layer moves existing skin primitives near active superficial muscles instead
+of adding per-muscle skin primitives, so muscle activation changes surface
+contours without growing domain or primitive counts. Validation now includes
+shoulder and thigh muscle close-ups (surface Complete plus explicit
+\code{muscles} and \code{superficial-muscles} mode captures) and the muscle
+catalogue/yield tests remain green.
+
+\section{Combined-field metric, GPU traversal and precision}
+\label{sec:field-metric}
+
+\paragraph{Conservative swept-tube metric.}
+The earlier swept metric scaled by \code{min(ra,rb)} and could overestimate
+distance along flattened caps (gradient up to $1/\code{sweepCapScale}$), which
+allowed sphere-tracing overshoot and violated the 1-Lipschitz contract on
+new thin nails/lashes. The solid CPU model, geometry template and GPU solid
+branch now use
+\begin{equation}
+k_0=\sqrt{\mathrm{cross}(x/r_a,y/r_b,p)^2+(z/\mathrm{capZ})^2},\qquad
+\mathrm{capZ}=\max(\mathrm{cap}\cdot \mathrm{sweepCapScale},5\cdot10^{-6}),
+\end{equation}
+\begin{equation}
+d=(k_0-1)\cdot\min(\mathrm{cap},\mathrm{capZ}),
+\end{equation}
+where $\mathrm{cross}$ is the superellipse norm. This preserves the zero
+surface (including rounded caps and superellipse cross-sections) while
+bounding the gradient by the minimum of the cross-section and axial
+semi-axes; the BVH cull slope multiplies the old anisotropy/superellipse
+bound by $\min(1,\mathrm{sweepCapScale})$. The water-only branch is
+untouched. The solid branch keeps 5e-6 radius/cap clamps so lash tips remain
+resolvable.
+
+\paragraph{GPU composition and precision.}
+The combined field uses the packed nearest-first group BVH
+(\code{groupNodeOffset/groupNodeCount/groupRoot} already present in the word
+buffer) and, for each surviving domain, one fixed left-then-right primitive
+BVH pass with exact ordered-smooth-min pruning
+($\mathrm{lb} \ge \mathrm{current} + \mathrm{nodeMaxBlend}$). The CPU mirror
+retains its deterministic two-pass reference and both agree. Character
+raymarch precision is separated from debris: character hits use
+\code{eps=max(3.5e-5,t*2e-6)} and \code{0.85*d} steps with an \code{8e-5}
+tetrahedral gradient epsilon, resolving 0.1\,mm lashes and curved nails;
+non-character debris keeps the old \code{3.5e-4} epsilon and \code{0.72*d}
+steps. Character self-shadow rays start 3.5\,mm past the surface, use at
+most 32 steps with \code{0.90*d} steps and \code{4.5e-4} epsilon. Diffuse GI
+bounce rays (\code{maxSteps <= 48}, no debris) skip the combined character
+self-bounce to bound full-screen close-up GPU cost; primary, solid shadow,
+reflection and static GI rays continue to evaluate the character field.
+Nails share two composition domains via \code{surfaceSubId} and the solid
+GPU field evaluates only the nearest domains; the frozen water pass still
+compiles the pre-combined-field module.
+
+\paragraph{Cold compile and frozen water hash.}
+The simplified solid shading shader still compiles cold on RADV in
+\textbf{86.2--88.1\,s} in the measured runs (three shared noise calls, no
+per-fragment nail-frame loop); no ACO device loss occurred. The water-only
+flat SPIR-V remains byte-identical:
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+The water-only secondary reflection/refraction/shadow path still omits the
+combined character field, as in the previous phase.
+
+\section{Validation, measured results and limitations}
+\label{sec:continuation-results}
+
+\paragraph{Contract suites and build.}
+\code{make -j8 debug} completes with \textbf{0 warnings}; the three contract
+runners pass with no weakened assertions:
+\code{human_anatomy_test} \textbf{1559 checks, 0 failures},
+\code{human_character_test} \textbf{1702 checks, 0 failures} and
+\code{human_anatomy_validation_test} \textbf{387 checks, 0 failures}. The
+animation and scene-document suites remain unaffected in the rebuilt app.
+
+\paragraph{CPU builder and field metrics.}
+Final \code{logs/human-facial-skin-detail-upgrade/audit/perf_probe_final.log}:
+default calibrated 1.75\,m profile builds \textbf{1,282 primitives} in
+\textbf{1.39\,ms} (559 swept tubes, 3,796 baked sweep segments across all
+layers); the Complete surface mask keeps \textbf{458 primitives} in
+\textbf{23 domains} / \textbf{18 surface groups}, \textbf{279 primitive BVH
+nodes}, \textbf{45 group BVH nodes}, \textbf{1,465 swept segments}, and packs
+\textbf{10,454 combined-field vec4 words + 140 sidecar words = 169,504\,B}
+(before the continuation: 1,158 primitives, 334 surface primitives, 6,314
+words/101,024\,B, 709 segments). Model build is 0.33\,ms, word pack 0.079\,ms,
+sidecar append 0.086\,ms and the CPU 64-point mirror query averages
+\textbf{28.0\,\textmu s}, evaluating 134.6 primitives and 209.9 BVH nodes.
+The primitive growth is dominated by lashes, curved nail/fold/cuticle
+sweeps and lid microanatomy, and remains far below the 65,536-vec4/1\,MiB
+budget.
+
+\paragraph{Maximum-mode GPU capture and timing.}
+The final 36-view Suite was rendered with
+\code{VULKAN_GRAPHICS_QUALITY=maximum} and the validation-clean log
+\code{logs/human-facial-skin-detail-upgrade/after/views/run.log}.
+\textbf{Across 36 frames the manifest reports mean CPU render submission 5.6\,ms, mean GPU readback/wait 3.98\,s, total readback 143.2\,s, maximum 7.91\,s (\code{closeup-eyelash}) and end-to-end offline render 144.55\,s with zero validation errors or device-lost lines. Full-body views average 1.30\,s readback while macro eye/lash views average 7.62\,s because they fill the frame; the cold flat-shading pipeline compile measured 86.2--88.1\,s in earlier runs (the final capture loaded the cached pipeline in 2\,ms).}
+A single 49-frame \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} Maximum batch
+(177.4\,s, validation-clean log) produced the focused parameter sweeps,
+blink sequence, lash-density, toe-curl, illumination-direction,
+visualization-mode and pose captures; key-light frames re-apply their
+direction after weather updates. They live under
+\code{logs/human-facial-skin-detail-upgrade/after/sweeps/} (staged from the
+single-process 49-frame \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} batch under
+\code{after/sweeps_batch/}, whose shared validation-clean log records each
+frame name/view); every capture is a 1280$\times$720 clean PNG. A pixel-difference check against
+the default view confirms measurable response for every skin control:
+\textbf{mean absolute RGB difference (changed-pixel fraction above a 2-level threshold): blink open-to-closed 1.94 (6.4\%), lash sparse-to-dense 5.91 (7.8\%), toe curl 0-to-0.6 6.88 (43.6\%), melanin low-to-high 83.20 (100\%), cheek roughness 0.46 (2.4\%), cheek pore 0.89 (8.6\%), nose pore 0.96 (8.8\%), SSS low-to-high 8.76 (99.8\%), oiliness 0.76 (6.2\%), wrinkle depth 0.21 (0.82\%, peak 70; subtle fine creases), key-left vs key-right 8.15 (34.1\%) and key-top vs key-right 9.30 (94.4\%).}
+
+\paragraph{Visual inspection and honest limitations.}
+All final 36 views and the key sweeps were inspected as actual rendered
+images and contact sheets. Compared with the baseline, the eyes are clean
+and readable (no speckled opaque cornea/sclera intersections), lashes read as
+individual tapered hairs, the facial skin shows coherent pore/pigment detail
+and expression wrinkles, the nails are curved plates that follow the digit
+tip with folds, cuticle and free edge, and hand tendon geometry no longer
+occludes the nails. The character nevertheless remains a stylised analytic
+SDF approximation, not photorealistic or scanned anatomy: facial forms and
+hair are simplified, eyelids still show stylised fullness, lashes are
+three-sample swept curves rather than strand meshes, nails use a single
+superellipse sweep plus folds rather than a layered keratin shell,
+deformation is kinematic and smooth-union/rigid-bone based, skin uses
+procedural noise plus wrapped diffuse SSS rather than a layered translucent
+BSDF, and reflections/refractions of the character in the frozen water-only
+secondary pass remain omitted. The added detail raises GPU cost: on the test
+RADV device the full 36-view Maximum suite takes
+\textbf{144.6\,s with a warm pipeline cache}, with full-screen macro close-ups taking up to
+\textbf{7.91} readback seconds versus \textbf{1.30}\,s on
+full-body views; the measured cost is dominated by per-pixel character
+field evaluation and shadow rays, which is why GI self-bounce was removed
+and character precision/step budgets were separated. No claim of real-time
+interactive frame rate on this hardware is made for full-screen Maximum
+close-ups.
+
 \end{document}

@@ -678,33 +678,57 @@ complete full-body SDF pass documented in
 \fpath{docs/human_anatomy_complete_sdf.tex} and the visual-quality upgrade in
 \fpath{docs/human_anatomy_visual_quality.tex} add the curvature-aware
 \code{SweptTube} primitive with variable superellipse cross-sections
-(\code{profilePower}, \code{sweepCapScale}; 709 baked segments in the Complete
-mask), calibrated 1.75\,m rest skeleton (0.386\,m shoulder breadth, 0.305\,m
+(\code{profilePower}, \code{sweepCapScale}; 1,465 baked segments in the
+Complete mask), calibrated 1.75\,m rest skeleton (0.386\,m shoulder breadth, 0.305\,m
 upper arm, 0.255\,m forearm, 0.424\,m thigh, 0.396\,m shin; stature 1.752\,m),
 continuous swept torso/limb lofts with restrained surface anatomy, rebuilt
-integrated face (recessed eyes with wrapped lid margins, shaped vermilion lips,
+integrated face (recessed sclera with conformal glossy iris/pupil caps, globe-
+following curved upper/lower lid margins, distinct profiles, canthi, wet
+tearline, crease/superior fold/lower transition, deterministic individual
+tapered procedural eyelashes with Face Editor controls, shaped vermilion lips,
 nose, ears, teeth, shaped hair cap), runtime superellipse palms and separated
-fingers/thumbs, heel-to-ball foot lofts with five articulated toes, matched
-pose-driven joint sleeves, morphology
+fingers/thumbs with hand flexor/extensor tendons ending at their distal
+insertions inside the skin and per-digit transverse curved superellipse nail
+plates wrapping the dorsal digit surface, conformal dermis beds/roots/
+hyponychia, proximal/lateral nail folds and cuticle/eponychium, heel-to-ball foot lofts with five articulated
+toes and distinct big-toe/fingernail morphology, matched pose-driven joint
+sleeves, localized superficial muscle-to-skin contour displacement of existing
+skin primitives, 191 muscle-specific multi-control trajectories, morphology
 controls (\code{torsoVolume}/\code{shoulderMorphology}/\code{limbVolume}/
 \code{jointDefinition}/\code{facialSoftness}/\code{handVolume}/\code{footVolume}/
 \code{surfaceBlendScale}/\code{surfaceContinuity}), an \code{anatomyDetail}
-LOD/detail control, 18 visualization modes and 17 validation cameras. The
-calibrated 1.75\,m default profile builds \textbf{1,158 layered primitives}
-in \textasciitilde1.08\,ms (\fpath{src/geometry/character/CharacterAnatomyBuilder.*});
-the Complete mask keeps 334 surface primitives packed into 6,314 vec4 words
-(101,024\,B, 709 baked swept segments) by the shared \code{CharacterSdfModel}
-(\fpath{src/geometry/character/CharacterSdfModel.*}). The controller publishes
-one 192 B \code{kCharacterField = 12} body record plus the set-2 binding-7
-word buffer instead of per-swept capsule chains. Composition uses ordered
+LOD/detail control, 18 visualization modes and 36 validation cameras. The
+calibrated 1.75\,m default profile builds \textbf{1,282 layered primitives}
+in \textasciitilde1.39\,ms (model build \textasciitilde0.33\,ms; Complete 458 surface primitives / 23 domains / 1,465 swept segments / 10,454 field + 140 sidecar vec4 words = 169,504\,B) (\fpath{src/geometry/character/CharacterAnatomyBuilder.*});
+the Complete mask packs the surface primitives into the shared
+\code{CharacterSdfModel} (\fpath{src/geometry/character/CharacterSdfModel.*})
+followed by the compact 140-word \code{CharacterSkinGpuSidecar} (effective
+global/36-region skin parameters, CPU \code{wrinkleField()} deformation
+drivers and 20 posed nail frames; \code{cutMax.z} word offset). The controller
+publishes one 192 B \code{kCharacterField = 12} body record plus the set-2
+binding-7 word buffer instead of per-swept capsule chains. Solid shading
+decodes packed \code{style | (region << 8) | (surfaceSubId << 14) | 0x100000}
+trace material and evaluates parameter-driven multiscale skin (coherent
+3D analytic-gradient noise, regional pore/pigmentation/roughness/SSS/oiliness,
+camera-distance filtered micro-normals, no hash-grid or sinusoidal banding),
+frame-driven translucent nails and dark tapered eyelashes. Composition uses ordered
 polynomial smooth union per \code{(layer, style, surfaceGroup)} domain and hard
-minimum across domains, fixed left-then-right primitive/group BVH traversal
-(query-independent ordered union with exact conservative sphere/box pruning;
-eliminates child-bisector seams), regularized first-order IQ ellipsoid distance
-and pre-framed 64\,B swept segments using the superellipse/cap-scaled metric. The water
+minimum across domains: the CPU mirror keeps the deterministic two-pass
+nearest-first reference plus fixed left-then-right traversal, while the solid
+GPU field uses nearest-first group BVH traversal followed by a single fixed
+left-then-right primitive BVH pass per evaluated domain with exact
+conservative pruning \code{lb >= current + nodeMaxBlend} (query-independent
+ordered union, no child-bisector seams); diffuse GI bounce rays skip the
+combined character self-bounce to bound full-screen close-up cost. Ellipsoids use regularized first-order IQ distance and
+pre-framed 64\,B swept segments use the conservative 1-Lipschitz metric
+\code{(k0 - 1) * min(cap, capZ)} with rounded cap geometry. Character primary
+hits refine to \code{eps = max(3.5e-5, t*2e-6)} with \code{0.85*d} steps and
+an \code{8e-5} gradient epsilon so eyelashes, lid margins and nails stay crisp;
+the water
 secondary pass compiles the frozen pre-combined-field dynamic module (byte
 compatible with the baseline water pipeline cache) and skips character bodies;
-the combined field is used by primary trace, solid shading, shadows and GI.
+the combined field is used by primary trace, solid shading and shadows; GI
+keeps static octree bounce rays while skipping combined character self-bounce.
 \code{CharacterAnatomyDeformer} caches deformed primitives per granular region
 with incremental dirty-region rebuilds, pose, contraction, breathing,
 heartbeat, sway, facial/digit/jaw motion and measured diagnostics; the studio
@@ -734,39 +758,49 @@ the stadium; see \fpath{docs/specs/stadium-human-walk.md}. The dedicated
 \code{human-anatomy-validation.vkscene} uses neutral studio lighting
 (key 1.30, fill 0.60, rim 0.95, bounce 0.72), a clean cloud-disabled grey sky
 and calibrated 1.75\,m close-up camera targets with
-\code{sceneConfiguration.anatomyValidation} metadata (17 catalogue views
-including eye/mouth/finger/shoulder/torso/leg close-ups; 14 poses; neutral
-relaxed stance with 7$^\circ$ abduction, 22$^\circ$ humeral rotation,
-12$^\circ$ elbow flexion and 5$^\circ$ turnout; complete visualization mode).
+\code{sceneConfiguration.anatomyValidation} metadata (36 catalogue views: the
+original 17 preserved in order plus eye-front/three-quarter, eyelid-margin,
+eyelash, blink, per-digit fingernail/thumbnail/side/cuticle/toenail and
+forehead/nose/cheek/eyelid/finger/hand-forearm skin and shoulder/thigh muscle
+close-ups; 14 poses; neutral relaxed stance with 7$^\circ$ abduction,
+22$^\circ$ humeral rotation, 12$^\circ$ elbow flexion and 5$^\circ$ turnout;
+complete visualization mode).
 \code{HumanAnatomyValidationProject} builds a clean (empty overlay) PNG
-\code{ImageSequence} project with one frame per view (17 frames, or one frame
+\code{ImageSequence} project with one frame per view (36 frames, or one frame
 for a selected view) and constant camera tracks; the
 \code{VULKAN_ANIMATION_AUTOTEST=human_anatomy_validation} aliases
 (\code{human-anatomy-validation}, \code{human_anatomy}) request the scene,
 save \code{human_anatomy_validation.vkanim} + \code{manifest.json} +
-\code{frame_000.png}..\code{frame_016.png} into \code{VULKAN_ANIMATION_OUTPUT}
-and exit. Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
+\code{frame_000000.png}..\code{frame_000035.png} into \code{VULKAN_ANIMATION_OUTPUT}
+and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds a 49-frame batched
+validation sweep project (skin/lash/blink/toe/mode/pose/key-light variants)
+through an optional per-frame view sequence and per-frame profile commits. Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
 \code{VULKAN_HUMAN_ANATOMY_VALIDATION_SCENE=1}),
 \code{VULKAN_HUMAN_ANATOMY_VIEW}, \code{VULKAN_HUMAN_ANATOMY_POSE},
-\code{VULKAN_HUMAN_ANATOMY_MODE}, \code{VULKAN_ANIMATION_PREVIEW_FRAME} and
+\code{VULKAN_HUMAN_ANATOMY_MODE}, skin/eyelash/blink config overrides
+(\code{VULKAN_HUMAN_ANATOMY_MELANIN/ROUGHNESS/PORE/SSS/OILINESS/WRINKLE},
+\code{UPPER_LASH/LOWER_LASH}, \code{BLINK_LEFT/BLINK_RIGHT}, \code{SQUINT}),
+\code{VULKAN_HUMAN_ANATOMY_KEY_DIR}, \code{VULKAN_ANIMATION_PREVIEW_FRAME} and
 \code{VULKAN_GENERATE_SCENE=human-anatomy-validation}. CPU coverage:
-\fpath{tests/human_anatomy_test.cpp} (\textbf{1479 checks}, including grouped
+\fpath{tests/human_anatomy_test.cpp} (\textbf{1559 checks}, including grouped
 composition/BVH parity, fixed-order composition, superellipse/cap parity,
-anthropometric bands, hand/foot/face geometry and morphology/continuity
-contracts),
+anthropometric bands, hand/foot/face geometry, eyelid margin/blink contracts,
+procedural eyelashes, curved nails/folds/frames, skin sidecar/wrinkle drivers,
+muscle trajectories and localized muscle-to-skin activation, morphology/
+continuity contracts),
 \fpath{tests/human_character_test.cpp} (\textbf{1702 checks}) and
-\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{218 checks}), all
+\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{387 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
 kinematic contraction/shortening plus rigid skin/fat attachment with
 breathing/sway/modulation (not FEM or soft-body physics), and the combined-field
 character is evaluated through a BVH rather than a linear body loop; CPU mirror
-queries remain bounded by the BVH while builder build is \textasciitilde1.08\,ms,
-model build \textasciitilde0.20\,ms and packing \textasciitilde0.04\,ms.
-Maximum-mode GPU validation stills (17 Complete views, tissue modes and pose
-presets) are stored under \fpath{logs/human-anatomy-quality-upgrade/after/}
-with pre-upgrade baseline under \fpath{logs/human-anatomy-quality-upgrade/before/};
-see \fpath{docs/specs/human-anatomy-validation.md} and
+queries remain bounded by the BVH. Maximum-mode validation stills from the
+previous completed upgrade remain under
+\fpath{logs/human-anatomy-quality-upgrade/after/} (baseline
+\fpath{logs/human-anatomy-quality-upgrade/before/}); the facial microanatomy,
+nails, parameter-driven skin, eyelashes and muscle-trajectory continuation is
+captured under \fpath{logs/human-facial-skin-detail-upgrade/after/}; see \fpath{docs/specs/human-anatomy-validation.md} and
 \fpath{docs/human_anatomy_quality_upgrade.tex}.
 
 \label{sec:animation-studio-offline}
