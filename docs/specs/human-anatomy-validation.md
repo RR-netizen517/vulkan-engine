@@ -14,9 +14,10 @@ set-2 binding-7 combined-field word buffer (`kCharacterSdfMaxWords = 65536`
 vec4 = 1 MiB per slot). `HumanCharacterStudioController` filters the active
 visualization mode/layer/region primitives, builds the shared
 `CharacterSdfModel` (ordered polynomial smooth union per
-`(layer, style, surfaceGroup)` domain, hard minimum across domains, nearest-first
-primitive/group BVH, conservative sphere/box bounds, tetrahedral normals,
-regularized IQ ellipsoids and baked pre-framed swept-tube segments), and packs
+`(layer, style, surfaceGroup)` domain, hard minimum across domains,
+fixed-order primitive/group BVH with exact conservative sphere/box pruning,
+superellipse/cap-scaled swept tubes, tetrahedral normals, regularized IQ
+ellipsoids and calibrated 1.75 m anthropometric proportions), and packs
 the same words used by the CPU parity tests. The 192 B body header stores
 counts in `shape`, word offsets in `cutMin` and group BVH/max-blend in
 `cutMax`; `wall0/wall1/home/carveCenter` hold benign far-away brick parameters
@@ -105,10 +106,14 @@ templates, explicit `character.anatomy` profile, `anatomyValidation` metadata)
 and is rendered through the same dynamic SDF body path.
 
 Lighting/environment is neutral studio inspection lighting: shadowed directional
-key `(1.0, 0.98, 0.95)` direction `(-0.35, -0.82, -0.45)` intensity 1.45,
-directional fill intensity 0.55, point rim intensity 1.6 and point bounce
-intensity 0.7; soft `Noon`/`PartlyCloudy` environment with low cloud coverage,
-light atmosphere haze and neutral sky. The document camera is the
+key `(1.0, 0.98, 0.95)` direction `(-0.35, -0.82, -0.45)` intensity 1.30,
+directional fill intensity 0.60, point rim intensity 0.95 and point bounce
+intensity 0.72; soft `Noon`/`PartlyCloudy` environment with clouds disabled,
+low neutral-grey sky gradient (`horizon 0.44,0.46,0.49`, `zenith 0.24,0.27,0.32`)
+and light atmosphere haze. Close-up camera targets are calibrated to the
+1.75 m rest skeleton (hand y≈0.755, foot y≈0.045/z≈0.065, face y≈1.625,
+eye y≈1.634, mouth y≈1.568, finger y≈0.695, shoulder y≈1.385, torso y≈1.12,
+leg y≈0.40). The document camera is the
 `three-quarter` validation view `(2.25, 1.35, 2.3)` looking at `(0, 0.95, 0)`
 with far plane 200 m (authored `yawDeg 44.4`, `pitchDeg -7.1`).
 

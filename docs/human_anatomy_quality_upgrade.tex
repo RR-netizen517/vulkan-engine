@@ -666,11 +666,158 @@ clean (no VUID/errors/device loss).
   and commit in logical steps.
 \end{enumerate}
 
-\section{Implementation status}
+\section{Implementation status and measured results}
 \label{sec:status}
 
-This section is reserved for the final implemented architecture changes,
-measured results, test counts, Maximum-mode before/after capture paths and
-remaining honest limitations after the implementation phases complete.
+All six implementation phases were completed on top of the existing octree
+SDF raymarcher, analytic dynamic-SDF path, grouped slow-or-bounded composition
+and incremental deformer. No triangle mesh, Marching Cubes, Surface Nets,
+QEF/dual contouring, second character renderer or 192-byte
+\code{DynamicSdfBodyGpu} layout change was introduced; all 133 bone IDs and
+document/serialization contracts remain intact.
+
+\subsection{Phase 1 --- calibrated proportions, superellipse lofts and
+fixed-order composition}
+\begin{itemize}
+\item The legacy 1.86\,m authoring skeleton/catalogues/geometry are mapped to a
+  calibrated 1.75\,m runtime skeleton through
+  \code{CharacterSkeleton::calibratedRestPoint}/\code{calibratedRegionPoint}
+  (stature scale 1.75/1.857, extended upper-arm/forearm/hand and foot/toe
+  segment tables, design-space rest lookup for legacy primitives). Measured
+  skeleton landmarks: shoulder breadth 0.386\,m, upper arm 0.305\,m, forearm
+  0.255\,m, wrist$\to$middle-distal 0.162\,m (fingertip geometry reaches
+  $\approx0.19$\,m), thigh 0.424\,m, shin 0.396\,m; built surface top
+  1.752\,m.
+\item \code{SweptTube} gained \code{profilePower} (2 = ellipse, $>2$ =
+  superellipse) and \code{sweepCapScale} (axial end-cap extent), stored in GPU
+  primitive word 4 as \code{(sweepCapScale, profilePower, surfaceGroup, 0)}
+  without enlarging the 112\,B primitive or 192\,B body record. CPU model,
+  geometry template and GLSL evaluate the same conservative
+  $(\sqrt{\mathrm{cross}^2+(z/(c\,\mathrm{capScale}))^2}-1)c$ metric, with
+  conservative BVH slope bounds and packed-word parity tests.
+\item Torso, neck, upper arm, forearm, thigh and calf skin are runtime-authored
+  superellipse lofts with matched overlapping cross-sections; restrained
+  runtime surface anatomy (clavicles, trapezius, pectorals, costal margin,
+  rectus/obliques, erectors, scapula, latissimus, glutes, arm/forearm/thigh/
+  calf/knee landmarks) is calibrated with inset depths and smaller blends so
+  smooth-union offset does not inflate the silhouette. Measured neutral
+  depths: chest 0.226\,m, waist 0.192\,m, hip 0.205\,m (chest $>$ waist $+$
+  1.5\,cm; hip $>$ waist); the waist taper and shoulder slope replace the
+  previous barrel torso and rounded shoulder pads.
+\item Fixed left-then-right BVH traversal makes the ordered polynomial smooth
+  union query-independent and removes the previous child-bisector seams.
+  A nearest-first hard-min pass supplies an exact reference so fixed-order
+  pruning remains exact using \code{current + nodeMaxBlend} and
+  \code{minDistance + groupMaxBlend}; CPU and GLSL use the identical two-pass
+  algorithm. This also improved the CPU mirror probe average to 4.65\,µs with
+  28.6 primitive evaluations versus 10.4\,µs/70.9 evaluations for a naive
+  one-pass fixed traversal.
+\end{itemize}
+
+\subsection{Phases 2--4 --- extremities, face, deformation and neutral pose}
+\begin{itemize}
+\item Hands are rebuilt in runtime space with a superellipse wrist-to-MCP palm
+  loft, thenar/hypothenar eminences, thumb saddle web, metacarpal fan with
+  $\geq14$\,mm inter-finger MCP spacing, five independent swept phalanx chains
+  (tapered superellipse sections, no mitten clumps), palmar fascia/arches,
+  dorsal tendon ridges and one conforming nail plate per digit. Both hands
+  pass gesture/curl/thumb-opposition/length/nail tests and are inspectable in
+  Complete, Hand, Skin and Finger close-up views.
+\item Feet use a heel-to-ball superellipse body, integrated calcaneal pad,
+  medial/lateral longitudinal volumes, transverse metatarsal arch, instep
+  transition, five independent articulated toes with raised plantar pads and
+  five toenails; foot bounds measure $\approx0.267$\,m length and
+  $\approx0.101$\,m width with separated metatarsal fan positions. Plantar
+  skeleton mapping was split into MTP/phalanx factors and
+  \code{CharacterGait::footSoleClearance} now evaluates the calibrated
+  heel/midfoot/ball/toe-pad sole envelope; all gait IK/ground-contact tests
+  pass.
+\item The head/face is rebuilt at calibrated landmarks: integrated
+  cranium/forehead/maxilla/jaw/chin/cheek mask with broad blends; recessed
+  sclera/iris/pupil/cornea (IPD $\approx0.063$\,m, sclera radius
+  $\approx0.0121$\,m) with almond-shaped wrapped lid margin rolls, lid shells
+  preserving blink contact tests, tapered lower brows and medial canthus
+  mucosa; continuous nose bridge/tip/alar/columella with philtrum ridges;
+  shaped upper/lower vermilion lips with cupid bow and tapered corners
+  (width $\approx0.048$\,m); ears with helix/antihelix/concha/tragus/antitragus/
+  lobule; sealed dental arches, gums and tongue; and a shaped scalp hair cap
+  with temporal recession/sideburns rather than a bowl sphere. Existing eye
+  landmark, gaze, blink, expression, jaw-drop and teeth tests pass.
+\item Matched pose-driven joint sleeves (smaller radii matched to adjacent
+  limb lofts; shoulder/elbow/wrist/hip/knee/ankle/neck) replace oversized
+  capsule cuffs. Neutral pose is a relaxed anatomical stance: 7$^\circ$
+  shoulder abduction, 22$^\circ$ humeral rotation, 12$^\circ$ elbow flexion,
+  4$^\circ$ wrist flexion, 2$^\circ$ hip abduction and 5$^\circ$ foot turnout;
+  finger relaxation is supplied once by \code{HandParameters} gestures.
+  Maximum-caliber pose mode captures (arms-raised, elbow-flexion, sitting,
+  squatting, forward-bending, closed-fist, open-hand) were rendered and
+  inspected; all deformation summaries remain finite.
+\end{itemize}
+
+\subsection{Phase 5 --- materials, shading and validation presentation}
+\begin{itemize}
+\item Skin shading adds subtle regional perfusion (warmer hands/feet/face),
+  low-frequency fine contrast, pore-scale roughness breakup and wrapped
+  diffuse SSS while removing the sinusoidal micro-normal field that produced
+  horizontal contour banding across the torso and limbs. Mucosa has smooth
+  muted-rose shading without sinusoidal stripe noise; hair uses cell/strand
+  variation with a lighter brown albedo; sclera/iris/pupil/cornea and
+  nails/teeth have restrained roughness/specular response.
+\item The validation scene uses a clean cloud-disabled neutral-grey studio sky
+  with softer fill/rim/bounce balance (key 1.30, fill 0.60, rim 0.95, bounce
+  0.72) and calibrated close-up camera targets for face, eyes, mouth, hands,
+  foot, finger, shoulder, torso and leg views. The frozen water-only secondary
+  shader retains byte-identical SPIR-V
+  (\code{41437efa\ldots b540eac1} for the flat variant).
+\end{itemize}
+
+\subsection{Phase 6 --- tests, performance and visual evidence}
+\begin{itemize}
+\item Contract suites: \code{human_anatomy_test} \textbf{1479 checks, 0
+  failures} (previous 1454 plus calibrated stature/segment bands, torso
+  depth/taper, eye-lip-nose-hair proportions, hand digit spacing/nails/
+  phalanges, foot length/width/sole/toe separation, superellipse/cap-scale
+  metric/hash/bounds/parity, determinism and region-rebuild checks);
+  \code{human_character_test} \textbf{1702 checks, 0 failures};
+  \code{human_anatomy_validation_test} \textbf{218 checks, 0 failures}.
+\item Default builder/model metrics: \textbf{1,158 layered primitives} in
+  \textbf{1.08\,ms} CPU build, \textbf{0.20\,ms} Complete model build,
+  \textbf{0.04\,ms} pack; Complete mask keeps \textbf{334 surface primitives},
+  \textbf{6,314 vec4 words (101,024\,B)} and \textbf{709 baked swept segments}
+  (baseline: 1,199 primitives/1.04\,ms, 379 Complete/6,469 words/615
+  segments), far below the 65,536-vec4/1\,MiB word budget. CPU mirror probe
+  (8 anatomical probes) averages \textbf{4.65\,µs}, 28.6 evaluated primitives
+  and 89.8 visited BVH nodes.
+\item Maximum-quality (\code{VULKAN\_GRAPHICS\_QUALITY=maximum}) 17-view
+  render: all 17 frames completed with a validation-clean log
+  (\code{grep} of VUID/Validation Error/ERROR found none). Per-frame render
+  timestamp average 0.0062\,s; software readback/wait average 2.30\,s
+  (max 8.61\,s) versus baseline 0.0049\,s render / 1.40\,s readback (max
+  5.04\,s) on the same validation scene. The readback increase reflects the
+  deterministic two-pass fixed-order traversal and validation/readback
+  variance; it is recorded here as a measured trade-off for eliminating
+  order-dependent surface seams rather than hidden.
+\item Captures: baseline 17 views in
+  \fpath{logs/human-anatomy-quality-upgrade/before/views/}; after 17 Complete
+  views and contact sheet in
+  \fpath{logs/human-anatomy-quality-upgrade/after/views/} and
+  \fpath{logs/human-anatomy-quality-upgrade/after/contact.png}; mode captures
+  (Skeleton, Muscles, Tendons, Fascia, Fat, Skin, Facial, Hand, Foot) under
+  \fpath{logs/human-anatomy-quality-upgrade/after/modes/}; pose captures
+  (arms-raised, elbow-flexion, sitting, squatting, forward-bending,
+  closed-fist, open-hand) under
+  \fpath{logs/human-anatomy-quality-upgrade/after/poses/}. All were visually
+  inspected: full-body proportions, posture, smooth continuous skin without
+  child-bisector seams, readable hands/feet, coherent skeletal/muscle layering
+  and clean neutral studio presentation are visibly improved over baseline.
+\item Remaining honest limitations: the face/hair remain a stylized parametric
+  procedural approximation (not photorealistic or scanned anatomy); fingers,
+  toes and facial planes are simplified relative to the design targets;
+  deformation remains kinematic smooth-union/rigid-bone based rather than
+  FEM/soft-body; the frozen water-only secondary pass still omits the
+  combined character field; and the fixed-order two-pass composition costs
+  measurable GPU readback/CPU query time compared with the old query-ordered
+  one-pass traversal.
+\end{itemize}
 
 \end{document}

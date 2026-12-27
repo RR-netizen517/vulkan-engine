@@ -1045,8 +1045,38 @@ are omitted until RADV cold compile memory permits re-enabling; CPU mirror
 queries drop from 205 µs to 1.1--2.6 µs and 10--20 candidates at probes.
 \textbf{Evidence:} \fpath{src/geometry/character/CharacterSdfModel.*},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
-\fpath{tests/human_anatomy_test.cpp} (1454 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1479 checks, 0 failures),
 \fpath{docs/human_anatomy_visual_quality.tex}.
+
+\paragraph{Calibrated anthropometric surface rebuild, superellipse lofts and fixed-order BVH composition (\statusCurrent).}
+The human surface was rebuilt at the calibrated 1.75\,m rest scale instead of
+the legacy 1.86\,m authoring scale: shoulder breadth 0.386\,m, upper arm
+0.305\,m, forearm 0.255\,m, thigh 0.424\,m, shin 0.396\,m, foot length
+\textasciitilde0.25\,m, chest/waist/hip depths 0.226/0.192/0.205\,m and
+stature 1.752\,m. Torso/limb skin uses shared anthropometric superellipse
+lofts (new \code{profilePower}/\code{sweepCapScale} primitive fields carried in GPU
+word 4; no 192\,B body-record growth), runtime-authored face with recessed eyes,
+wrapped lid margins, shaped vermilion lips, ears, teeth and shaped hair cap,
+runtime hands/feet with separated fingers/toes, and calibrated muscle/tendon/
+fascia paths. The ordered smooth union now traverses BVH children in fixed
+left-then-right order (two-pass pruning remains exact via \code{current + maxBlend} and \code{minDistance + groupMaxBlend}), removing
+query-order discontinuities/seams; shading drops sinusoidal skin micro-normals
+and mucosa stripes, adds subtle regional skin perfusion/roughness, brown
+strand-varied hair and restrained eye/nail/teeth response, and the validation
+scene uses a clean cloud-free grey studio sky with calibrated close-up cameras.
+Default build: 1,158 primitives, 334 Complete primitives, 6,314 word vec4
+(101,024\,B, 709 swept segments), \textasciitilde1.08\,ms builder,
+\textasciitilde0.20\,ms model build; \code{human\_anatomy\_test} 1479 checks,
+\code{human\_character\_test} 1702 checks, \code{human\_anatomy\_validation\_test} 218 checks,
+all zero failures; Maximum 17-view capture and mode/pose captures under
+\fpath{logs/human-anatomy-quality-upgrade/after/} are validation-clean. The
+water-only secondary module remains frozen byte-identical and skips the
+character field. \textbf{Evidence:} \fpath{src/core/character/CharacterSkeleton.*},
+\fpath{src/geometry/character/CharacterAnatomyBuilder.*},
+\fpath{src/geometry/character/CharacterSdfModel.*},
+\fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
+\fpath{shaders/includes/octree/RaymarchDynamicShade.glsl},
+\fpath{docs/human_anatomy_quality_upgrade.tex}.
 
 \section{Retired and rejected approaches}
 
