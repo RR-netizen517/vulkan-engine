@@ -339,7 +339,13 @@ There are engineers and artists I admire and gave me a lot of inspiration but I 
 
 Thank you God!
 
-To the three donors who contributed anonymously: from the deepest part of my heart, a great thank you. I will use the donations to buy a new computer so I can push AI to the limits of reality.
+To the three donors who contributed anonymously: from the deepest part of my heart, a great thank you. I will accumulate the donations to buy a new computer so I can push AI to the limits of reality and imagination. Feel free to leave a message when donating.
+
+### Donators
+
+- Anonymous — 65,536 sats (~31 €), Dec 13
+- Anonymous — 8,192 sats (~4 €), Dec 15
+- Anonymous — 16,384 sats (~8 €), Dec 24
 
 Thank you Inigo Quilez ;-)
 Thank you Android Jones ;-)
