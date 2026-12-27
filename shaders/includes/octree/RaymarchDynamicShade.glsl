@@ -19,13 +19,27 @@ float rmDynDustPhase(float cosTheta, float g) {
 }
 
 // ── Parameter-driven procedural skin sidecar helpers ────────────────────
-// Layout mirrors CharacterSkinGpuSidecar.hpp: 8 header vec4, 36*2 region
-// vec4 and 20*3 nail-frame vec4 appended after the combined field words.
-// The body's previously unused cutMax.z stores the sidecar word offset.
+// Layout mirrors CharacterSkinGpuSidecar.hpp (version 2): 8 header vec4,
+// 36*4 region vec4 and 20*3 nail-frame vec4 appended after the combined
+// field words. The body's previously unused cutMax.z stores the sidecar
+// word offset; the 192 B body record is unchanged.
 const int RM_CHAR_SKIN_HEADER_WORDS = 8;
 const int RM_CHAR_SKIN_REGION_OFFSET = 8;
-const int RM_CHAR_SKIN_NAIL_OFFSET = 80;
-const int RM_CHAR_SKIN_TOTAL_WORDS = 140;
+const int RM_CHAR_SKIN_REGION_WORDS = 4;
+const int RM_CHAR_SKIN_NAIL_OFFSET = 152;
+const int RM_CHAR_SKIN_TOTAL_WORDS = 212;
+
+struct RmCharSkinData {
+    vec4 regA;   // roughness, pore size, wrinkle, sss
+    vec4 regB;   // oiliness, melanin, thicknessMm, wrinkleDriver
+    vec4 regC;   // poreFrequency, poreIntensity, microNormal, fineDetail
+    vec4 regD;   // macroColour, follicle, freckle, reserved
+    vec4 globA;  // melanin, roughness, poreSize, sssStrength
+    vec4 globB;  // oiliness, wrinkleDepth, epidermis, dermis
+    vec4 globC;  // elasticity, tension, reserved, inspectionMode
+    vec4 globD;  // poreFrequency, poreIntensity, microNormal, fineDetail
+    vec4 globE;  // macroColour, follicle, freckle, reserved
+};
 
 uint rmCharSkinHash3(ivec3 c, uint seed) {
     uint h = seed;
@@ -87,29 +101,76 @@ vec4 rmCharSkinNoiseGrad(vec3 p, uint seed) {
     return vec4(value * 2.0 - 1.0, dx * 2.0, dy * 2.0, dz * 2.0);
 }
 
-bool rmCharSkinRead(uint idx, uint region, out vec4 regA, out vec4 regB,
-                    out vec4 globA, out vec4 globB, out vec4 globC) {
-    regA = vec4(1.0, 1.0, 1.0, 1.0);
-    regB = vec4(1.0, 1.0, 1.40, 0.0);
-    globA = vec4(0.35, 0.45, 0.50, 0.45);
-    globB = vec4(0.35, 0.35, 0.08, 1.40);
-    globC = vec4(0.55, 0.50, 0.0, 0.0);
+// Deterministic jittered 3D cellular (Worley F1) distance field. Returns the
+// nearest feature-point distance in cell units, the per-cell random value and
+// the radial direction from the feature point toward the sample. Used for
+// round, irregularly placed pores and sparse follicular openings; the cell
+// lattice is domain-warped and rotated in the skin branch so no visible grid
+// or hash-cell block pattern survives.
+float rmCharSkinWorley(vec3 p, out float cellRand, out vec3 radial) {
+    const ivec3 base = ivec3(floor(p));
+    const vec3 f = p - vec3(base);
+    float best = 1.0e9;
+    vec3 bestDelta = vec3(0.0, 1.0, 0.0);
+    float bestRand = 0.0;
+    for (int z = -1; z <= 1; ++z) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                const ivec3 cell = base + ivec3(x, y, z);
+                const uint h = rmCharSkinHash3(cell, 0x6a09e667u);
+                const vec3 jitter = vec3(
+                    float(h & 0xFFu),
+                    float((h >> 8u) & 0xFFu),
+                    float((h >> 16u) & 0xFFu)) * (1.0 / 255.0);
+                const vec3 point = vec3(float(x), float(y), float(z)) +
+                                   0.15 + 0.70 * jitter;
+                const vec3 delta = point - f;
+                const float d2 = dot(delta, delta);
+                if (d2 < best) {
+                    best = d2;
+                    bestDelta = delta;
+                    bestRand = float((h >> 24u) & 0xFFu) * (1.0 / 255.0);
+                }
+            }
+        }
+    }
+    const float dist = sqrt(max(best, 1.0e-9));
+    radial = -bestDelta / dist;
+    cellRand = bestRand;
+    return dist;
+}
+
+bool rmCharSkinRead(uint idx, uint region, out RmCharSkinData d) {
+    d.regA = vec4(1.0, 1.0, 1.0, 1.0);
+    d.regB = vec4(1.0, 1.0, 1.40, 0.0);
+    d.regC = vec4(1.0, 1.0, 1.0, 1.0);
+    d.regD = vec4(1.0, 1.0, 1.0, 0.0);
+    d.globA = vec4(0.35, 0.45, 0.50, 0.45);
+    d.globB = vec4(0.35, 0.35, 0.08, 1.40);
+    d.globC = vec4(0.55, 0.50, 0.0, 0.0);
+    d.globD = vec4(0.50, 0.55, 0.55, 0.50);
+    d.globE = vec4(0.45, 0.40, 0.25, 0.0);
     if (idx >= min(rmDynParams.x, 2048u)) return false;
     DynamicSdfBody b = rmDynBodies[idx];
     const uint base = uint(b.cutMax.z + 0.5);
     if (base == 0u || rmDynParams.z < base + uint(RM_CHAR_SKIN_TOTAL_WORDS))
         return false;
     const float version = rmCharWords[base].x;
-    if (version < 0.5 || version > 1.5) return false;
+    if (version < 1.5 || version > 2.5) return false;
     const uint regionCount = uint(rmCharWords[base].y + 0.5);
     if (regionCount != 36u) return false;
-    globA = rmCharWords[base + 1u];
-    globB = rmCharWords[base + 2u];
-    globC = rmCharWords[base + 3u];
+    d.globA = rmCharWords[base + 1u];
+    d.globB = rmCharWords[base + 2u];
+    d.globC = rmCharWords[base + 3u];
+    d.globD = rmCharWords[base + 4u];
+    d.globE = rmCharWords[base + 5u];
     const uint r = min(region, regionCount - 1u);
-    const uint w = base + uint(RM_CHAR_SKIN_REGION_OFFSET) + r * 2u;
-    regA = rmCharWords[w];
-    regB = rmCharWords[w + 1u];
+    const uint w = base + uint(RM_CHAR_SKIN_REGION_OFFSET) +
+                   r * uint(RM_CHAR_SKIN_REGION_WORDS);
+    d.regA = rmCharWords[w + 0u];
+    d.regB = rmCharWords[w + 1u];
+    d.regC = rmCharWords[w + 2u];
+    d.regD = rmCharWords[w + 3u];
     return true;
 }
 
@@ -124,13 +185,162 @@ bool rmCharSkinNailFrame(uint idx, uint frame, out vec4 n0, out vec4 n1,
     if (base == 0u || rmDynParams.z < base + uint(RM_CHAR_SKIN_TOTAL_WORDS))
         return false;
     const float version = rmCharWords[base].x;
-    if (version < 0.5 || version > 1.5) return false;
+    if (version < 1.5 || version > 2.5) return false;
     if (uint(rmCharWords[base].z + 0.5) != 20u) return false;
     const uint w = base + uint(RM_CHAR_SKIN_NAIL_OFFSET) + frame * 3u;
     n0 = rmCharWords[w];
     n1 = rmCharWords[w + 1u];
     n2 = rmCharWords[w + 2u];
     return n0.w > 1.0e-5;
+}
+
+// Anatomical crease family shared by the material normal/albedo hooks. The
+// CPU SkinParameters::wrinkleField() supplies the per-region physical driver;
+// this function supplies region-specific fold direction/location (forehead
+// lines, periorbital arcs, perioral folds, neck rings, flexure/abdominal
+// folds) plus a coherent warped patch mask. It returns 0..1 crease coverage
+// and the gradient of the fold height used for micro-normal perturbation.
+float rmCharSkinWrinkle(uint region, vec3 p, float warpA, float warpB,
+                        out vec3 grad) {
+    vec3 dir = vec3(0.0, 1.0, 0.0);
+    vec3 centre = vec3(0.0, 1.1, 0.05);
+    float freq = 175.0;
+    float faceGroup = 0.60;
+    float centreMask = 1.0;
+    if (region == 0u) {
+        centre = vec3(0.0, 1.68, 0.05);
+        freq = 185.0;
+        faceGroup = 0.90;
+    } else if (region == 17u) {
+        dir = normalize(vec3(0.06, 1.0, 0.04));
+        centre = vec3(0.0, 1.65, 0.08);
+        freq = 205.0;
+        faceGroup = 0.95;
+    } else if (region == 18u || region == 19u) {
+        const bool left = region == 18u;
+        dir = normalize(vec3(0.62, 0.78, 0.05));
+        centre = vec3(left ? 0.0315 : -0.0315, 1.634, 0.085);
+        freq = 360.0;
+        faceGroup = 1.0;
+    } else if (region == 22u) {
+        dir = normalize(vec3(1.0, 0.08, 0.0));
+        centre = vec3(0.0, 1.568, 0.09);
+        freq = 390.0;
+        faceGroup = 1.0;
+    } else if (region == 23u) {
+        dir = normalize(vec3(0.08, 1.0, 0.10));
+        centre = vec3(0.0, 1.605, 0.10);
+        freq = 310.0;
+        faceGroup = 0.95;
+    } else if (region == 20u || region == 21u) {
+        const bool left = region == 20u;
+        dir = normalize(vec3(0.30, 0.95, 0.08));
+        centre = vec3(left ? 0.072 : -0.072, 1.61, 0.0);
+        freq = 295.0;
+        faceGroup = 0.85;
+    } else if (region == 1u) {
+        centre = vec3(0.0, 1.50, 0.03);
+        dir = normalize(vec3(0.0, 1.0, 0.06));
+        freq = 145.0;
+        faceGroup = 1.0;
+    } else if (region == 2u) {
+        dir = normalize(vec3(0.16, 0.98, 0.05));
+        centre = vec3(0.0, 1.33, 0.05);
+        freq = 170.0;
+        faceGroup = 0.75;
+    } else if (region == 3u) {
+        dir = normalize(vec3(0.08, 0.99, 0.08));
+        centre = vec3(0.0, 1.12, 0.06);
+        freq = 128.0;
+        faceGroup = 1.0;
+    } else if (region == 4u) {
+        dir = normalize(vec3(0.36, 0.92, 0.06));
+        centre = vec3(0.0, 0.94, 0.04);
+        freq = 160.0;
+        faceGroup = 0.70;
+    } else if (region == 5u || region == 6u) {
+        centre = vec3(region == 5u ? 0.18 : -0.18, 1.28, 0.02);
+        dir = normalize(vec3(0.24, 0.96, 0.06));
+        freq = 180.0;
+        faceGroup = 0.60;
+    } else if (region == 7u || region == 8u) {
+        centre = vec3(region == 7u ? 0.18 : -0.18, 1.02, 0.02);
+        dir = normalize(vec3(0.12, 0.99, 0.06));
+        freq = 230.0;
+        faceGroup = 1.0;
+    } else if (region == 9u || region == 10u) {
+        centre = vec3(0.0, 0.79, 0.01);
+        dir = normalize(vec3(0.30, 0.92, 0.20));
+        freq = 285.0;
+        faceGroup = 1.0;
+    } else if (region == 11u || region == 12u) {
+        centre = vec3(region == 11u ? 0.10 : -0.10, 0.70, 0.04);
+        dir = normalize(vec3(0.20, 0.97, 0.05));
+        freq = 165.0;
+        faceGroup = 0.60;
+    } else if (region == 13u || region == 14u) {
+        centre = vec3(region == 13u ? 0.09 : -0.09, 0.34, -0.02);
+        dir = normalize(vec3(0.10, 0.99, 0.04));
+        freq = 225.0;
+        faceGroup = 0.95;
+    } else if (region == 15u || region == 16u) {
+        centre = vec3(0.0, 0.04, 0.04);
+        dir = normalize(vec3(0.16, 0.98, 0.08));
+        freq = 260.0;
+        faceGroup = 1.0;
+    } else if (region == 34u || region == 35u) {
+        centre = vec3(0.0, 0.035, 0.11);
+        dir = normalize(vec3(0.25, 0.94, 0.12));
+        freq = 330.0;
+        faceGroup = 0.95;
+    } else if (region >= 24u && region <= 33u) {
+        const bool left = region <= 28u;
+        centre = vec3(left ? 0.21 : -0.21, 0.70, 0.01);
+        dir = normalize(vec3(0.14, 0.98, 0.10));
+        freq = 390.0;
+        faceGroup = 1.0;
+    }
+
+    const bool localised = region >= 18u && region <= 23u;
+    if (localised) {
+        const float radius = length(p - centre);
+        const float limit = (region == 20u || region == 21u) ? 0.075 : 0.085;
+        centreMask = 0.30 + 0.70 * (1.0 - smoothstep(limit * 0.55,
+                                                      limit, radius));
+    } else if (region == 0u || region == 17u) {
+        const float front = smoothstep(-0.02, 0.045, p.z);
+        centreMask = 0.45 + 0.55 * front;
+    } else if (region >= 2u && region <= 4u) {
+        const float front = smoothstep(-0.06, 0.03, p.z);
+        centreMask = 0.55 + 0.45 * front;
+    }
+
+    const float coordA = dot(p - centre, dir) * freq +
+                         warpA * 1.6 + warpB * 0.8 +
+                         float(region) * 0.61;
+    const vec3 crossDir = normalize(dir + vec3(0.35, -0.18, 0.22));
+    const float coordB = dot(p - centre, crossDir) * (freq * 0.63) +
+                         warpB * 1.4 + warpA * 0.6 +
+                         float(region) * 1.07;
+    const float waveA = 0.5 + 0.5 * cos(coordA);
+    const float waveB = 0.5 + 0.5 * cos(coordB);
+    const float ridgeA = pow(waveA, 2.3);
+    const float ridgeB = pow(waveB, 3.2);
+    const float dRidgeA = -2.3 * pow(waveA, 1.3) * 0.5 * sin(coordA);
+    const float dRidgeB = -3.2 * pow(waveB, 2.2) * 0.5 * sin(coordB);
+    const float patchMask = 0.5 + 0.5 * smoothstep(-0.25, 0.30,
+                                                   warpB + 0.35 * warpA);
+    const float envelope = patchMask * centreMask * faceGroup;
+    const float shaped = (0.76 * ridgeA + 0.24 * ridgeB) * envelope;
+    grad = (dir * (0.76 * dRidgeA * freq) +
+            crossDir * (0.24 * dRidgeB * freq * 0.63)) * envelope;
+    return clamp(0.24 + 0.76 * shaped, 0.0, 1.0);
+}
+
+vec3 rmCharSkinHsv(float h, float s, float v) {
+    vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0)
+                         - 1.0, 0.0, 1.0);
+    return v * mix(vec3(1.0), rgb, s);
 }
 
 vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
@@ -165,8 +375,10 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                            type == RM_DYN_CHARACTER_FIELD ? charStyle
                                                           : uint(material),
                            detailAo, wearMask);
-    vec3 N = (dot(normal, normal) > 1.0e-12) ? normalize(normal)
-                                             : vec3(0.0, 1.0, 0.0);
+    const vec3 outwardN = (dot(normal, normal) > 1.0e-12)
+        ? normalize(normal)
+        : vec3(0.0, 1.0, 0.0);
+    vec3 N = outwardN;
     if (dot(N, rd) > 0.0) N = -N;
     vec3 V = normalize(ubo.viewPosition - hitPos);
     vec3 albedo = type == RM_DYN_CHARACTER_FIELD
@@ -180,8 +392,12 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
     bool dustLike = false;
     float subsurfaceWrap = 0.0;
     float subsurfaceStrength = 0.0;
+    float subsurfaceTransmission = 0.0;
+    float subsurfaceAmbient = 0.0;
     vec3 subsurfaceColor = vec3(0.0);
     float microNormalStrength = 0.0;
+    int skinInspection = 0;
+    vec3 skinInspectionColor = vec3(0.0);
 
     if (type == RM_DYN_SPHERE) {
         albedo = vec3(0.34, 0.36, 0.40);
@@ -208,35 +424,38 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
         const uint style = body.meta.z;
         const vec3 local = rmDynRotateInv(body.rot, hitPos - body.posType.xyz);
         const float seed = float(body.meta.x & 0xFFFFu) * 0.0113;
-        const uint charSeed = body.meta.x ^ 0x9e3779b9u ^
-                              (charRegion * 0x45d9f3bu);
+        const uint charSeed = body.meta.x ^ 0x9e3779b9u;
         vec4 charNoiseLow = vec4(0.0);
         vec4 charNoiseMid = vec4(0.0);
         vec4 charNoiseHigh = vec4(0.0);
-        if (style == RM_CHAR_STYLE_SKIN ||
-            style == RM_CHAR_STYLE_SKIN_EPIDERMIS ||
-            style == RM_CHAR_STYLE_SKIN_DERMIS ||
-            style == RM_CHAR_STYLE_MUCOSA ||
+        const bool skinStyle = style == RM_CHAR_STYLE_SKIN ||
+                               style == RM_CHAR_STYLE_SKIN_EPIDERMIS ||
+                               style == RM_CHAR_STYLE_SKIN_DERMIS;
+        if (skinStyle || style == RM_CHAR_STYLE_MUCOSA ||
             style == RM_CHAR_STYLE_EYELASH || style == RM_CHAR_STYLE_NAIL) {
+            // Body-local coherent noise keeps detail fixed to the skin during
+            // camera motion and across anatomical region boundaries.
             charNoiseLow = rmCharSkinNoiseGrad(
-                hitPos * 27.0 + vec3(3.7, 1.9, 8.3),
+                local * 27.0 + vec3(3.7, 1.9, 8.3),
                 charSeed ^ 0x1234abcdu);
             charNoiseMid = rmCharSkinNoiseGrad(
-                hitPos * 330.0 + vec3(4.1, 7.3, 1.7),
+                local * 330.0 + vec3(4.1, 7.3, 1.7),
                 charSeed ^ 0x51ed270bu);
-            charNoiseHigh = rmCharSkinNoiseGrad(
-                hitPos * 2300.0 + vec3(9.2, 2.4, 5.6),
-                charSeed ^ 0x7f4a7c15u);
+            if (!skinStyle) {
+                charNoiseHigh = rmCharSkinNoiseGrad(
+                    local * 2300.0 + vec3(9.2, 2.4, 5.6),
+                    charSeed ^ 0x7f4a7c15u);
+            }
         }
-        if (style == RM_CHAR_STYLE_SKIN || style == RM_CHAR_STYLE_SKIN_EPIDERMIS ||
-            style == RM_CHAR_STYLE_SKIN_DERMIS) {
-            vec4 regA, regB, globA, globB, globC;
-            rmCharSkinRead(bodyIndex, charRegion, regA, regB, globA, globB,
-                           globC);
+        if (skinStyle) {
+            RmCharSkinData sd;
+            rmCharSkinRead(bodyIndex, charRegion, sd);
             const float camDist = length(hitPos - ubo.viewPosition);
             const float fadeLow = 1.0 - smoothstep(2.5, 6.0, camDist);
             const float fadeMid = 1.0 - smoothstep(0.8, 3.5, camDist);
+            const float fadePore = 1.0 - smoothstep(0.55, 2.7, camDist);
             const float fadeMicro = 1.0 - smoothstep(0.35, 1.9, camDist);
+            skinInspection = int(clamp(floor(sd.globC.w + 0.5), 0.0, 7.0));
             const bool handRegion =
                 charRegion == 7u || charRegion == 10u ||
                 (charRegion >= 24u && charRegion <= 33u);
@@ -245,94 +464,192 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                 charRegion == 34u || charRegion == 35u;
             const bool facialRegion =
                 charRegion == 0u || (charRegion >= 17u && charRegion <= 23u);
-            const bool palmSide = handRegion && N.z > 0.24;
-            const bool soleSide = footRegion && N.y < -0.30;
+            // Anatomical side is derived from the outward SDF normal in body
+            // space, not the camera-facing shading normal, so palms/finger
+            // pads/soles stay stable under camera motion and back views.
+            const vec3 localOutward =
+                normalize(rmDynRotateInv(body.rot, outwardN));
+            const bool palmSide = handRegion && localOutward.z > 0.18;
+            const bool soleSide = footRegion && localOutward.y < -0.25;
             const bool palmSole = palmSide || soleSide;
-            const float melanin = clamp(regB.y, 0.0, 1.0);
-            const float roughEff = clamp(regA.x, 0.0, 1.6);
-            const float poreParam = clamp(regA.y, 0.0, 1.6);
-            const float sssEff = clamp(regA.w, 0.0, 1.6);
-            const float oilEff = clamp(regB.x, 0.0, 1.6);
-            const float thicknessMm = clamp(regB.z, 0.4, 4.5);
-            const float wrinkleEff = clamp(regA.z, 0.0, 1.6);
-            const float wrinkleDriver = clamp(regB.w, 0.0, 1.0);
+            const float melanin = clamp(sd.regB.y, 0.0, 1.0);
+            const float roughEff = clamp(sd.regA.x, 0.0, 1.6);
+            const float poreParam = clamp(sd.regA.y, 0.0, 1.6);
+            const float sssEff = clamp(sd.regA.w, 0.0, 1.6);
+            const float oilEffBase = clamp(sd.regB.x, 0.0, 1.6);
+            const float thicknessMm = clamp(sd.regB.z, 0.4, 4.5);
+            const float wrinkleEff = clamp(sd.regA.z, 0.0, 1.6);
+            const float wrinkleDriver = clamp(sd.regB.w, 0.0, 1.0);
+            const float poreFreqEff = clamp(sd.regC.x, 0.0, 1.5);
+            const float poreIntEff = clamp(sd.regC.y, 0.0, 1.5);
+            const float microNormalEff = clamp(sd.regC.z, 0.0, 1.5);
+            const float fineDetailEff = clamp(sd.regC.w, 0.0, 1.5);
+            const float macroColourEff = clamp(sd.regD.x, 0.0, 1.5);
+            const float follicleEff = clamp(sd.regD.y, 0.0, 1.5);
+            const float freckleEff = clamp(sd.regD.z, 0.0, 1.5);
 
-            // Shared coherent 3D noise fields: low-frequency pigmentation,
-            // medium cellular/pore distribution and high-frequency grain.
+            // Smooth anatomical face zones (forehead/nose bridge/cheeks) in
+            // local body coordinates; no hard region blocks. They modulate the
+            // already region-driven parameters gently for natural T-zone oil
+            // and pore continuity across face primitives.
+            const float noseZone = smoothstep(1.585, 1.630, local.y) *
+                (1.0 - smoothstep(1.665, 1.690, local.y)) *
+                (1.0 - smoothstep(0.018, 0.048, abs(local.x))) *
+                smoothstep(0.055, 0.100, local.z);
+            const float foreheadZone = smoothstep(1.645, 1.685, local.y) *
+                (1.0 - smoothstep(1.760, 1.790, local.y)) *
+                smoothstep(0.040, 0.095, local.z);
+            const float cheekZone = smoothstep(1.585, 1.615, local.y) *
+                (1.0 - smoothstep(1.645, 1.675, local.y)) *
+                smoothstep(0.018, 0.040, abs(local.x)) *
+                smoothstep(0.045, 0.100, local.z) *
+                (1.0 - smoothstep(0.060, 0.090, abs(local.x)));
+            const float faceTZone = clamp(
+                noseZone * 0.90 + foreheadZone * 0.65 + cheekZone * 0.20,
+                0.0, 1.0);
+            const float oilEff = clamp(oilEffBase * (1.0 + 0.10 * faceTZone),
+                                       0.0, 1.7);
+            const float poreIntensityEff = clamp(
+                poreIntEff * (1.0 + 0.12 * faceTZone), 0.0, 1.7);
+            const float poreFrequencyEff = clamp(
+                poreFreqEff * (1.0 + 0.04 * faceTZone), 0.0, 1.6);
+
+            // Fine detail scale controls the high-frequency coherent grain.
+            const float fineFrequency =
+                4300.0 * exp2((clamp(fineDetailEff, 0.0, 1.5) - 0.5) * 1.4);
+            charNoiseHigh = rmCharSkinNoiseGrad(
+                local * fineFrequency + vec3(9.2, 2.4, 5.6),
+                charSeed ^ 0x7f4a7c15u);
             const vec4 lowN = charNoiseLow;
             const vec4 med0 = charNoiseMid;
-            const vec4 med1 = charNoiseHigh;
-            const float lowTone = lowN.x;
-            const float poreScale = clamp(poreParam * 1.6, 0.0, 1.5);
-            const float poreCore = smoothstep(0.74, 0.92, med1.x * 0.5 + 0.5) *
-                (0.48 + 0.52 * smoothstep(-0.25, 0.45, med0.x));
-            const float pores = poreCore * poreScale * fadeMid *
-                                (palmSole ? 0.14 : 1.0);
-            // Palms/soles use subtle warped dermatoglyphic ridges instead of
-            // the body-skin pore distribution.
+            const vec4 fineN = charNoiseHigh;
+
+            // Cellular pores/follicles: deterministic jittered Worley F1 in a
+            // rotated, domain-warped body-local coordinate field. Palm/sole
+            // surfaces replace this with warped dermatoglyphic ridges.
+            float poreMask = 0.0;
+            float follicleMask = 0.0;
+            float follicleHalo = 0.0;
             float ridge = 0.0;
+            float ridgeSlope = 0.0;
+            vec3 poreRadial = vec3(0.0);
+            vec3 ridgeDir = vec3(0.0, 1.0, 0.0);
             float ridgeCoord = 0.0;
-            if (palmSole) {
-                const vec3 ridgeDir = normalize(
-                    palmSide ? vec3(0.78, 0.32, 0.54)
-                             : vec3(0.66, 0.42, 0.62));
-                ridgeCoord = dot(hitPos, ridgeDir) * 3100.0 +
+            if (!palmSole && fadePore > 0.01 &&
+                (poreIntensityEff > 0.005 || follicleEff > 0.005)) {
+                const float poreCellFreq =
+                    1400.0 * exp2((clamp(poreFrequencyEff, 0.0, 1.5) - 0.5) *
+                                  1.2);
+                const mat3 latticeRot = mat3(
+                    0.81065, 0.51436, -0.27979,
+                    -0.45610, 0.85435, 0.24914,
+                    0.36718, -0.07435, 0.92717);
+                vec3 poreP = (latticeRot * local) * poreCellFreq;
+                poreP += lowN.yzw * 0.035 + med0.yzw * 0.015;
+                float cellRand = 0.0;
+                vec3 radial = vec3(0.0);
+                const float f1 = rmCharSkinWorley(poreP, cellRand, radial);
+                poreRadial = transpose(latticeRot) * radial;
+                const float radius = mix(0.10, 0.30,
+                                         clamp(poreParam, 0.0, 1.0));
+                const float present = smoothstep(0.12, 0.70, cellRand);
+                const float pm = (1.0 - smoothstep(radius * 0.28,
+                                                   radius, f1)) * present;
+                poreMask = pm * clamp(poreIntensityEff, 0.0, 1.5) *
+                           fadePore * (palmSole ? 0.0 : 1.0);
+                const float follicleThreshold =
+                    1.0 - 0.28 * clamp(follicleEff, 0.0, 1.0);
+                const float selected = smoothstep(follicleThreshold - 0.025,
+                                                  follicleThreshold + 0.035,
+                                                  cellRand);
+                const float fr = radius * 1.55 + 0.045;
+                follicleMask = (1.0 - smoothstep(radius * 0.45, fr, f1)) *
+                    selected * clamp(follicleEff, 0.0, 1.5) * fadePore;
+                follicleHalo = (1.0 - smoothstep(fr, fr * 2.2, f1)) *
+                    selected * clamp(follicleEff, 0.0, 1.5) * fadePore;
+            }
+            if (palmSole && fadeMid > 0.01) {
+                ridgeDir = normalize(palmSide ? vec3(0.78, 0.32, 0.54)
+                                              : vec3(0.66, 0.42, 0.62));
+                const float ridgeFreq =
+                    2900.0 * exp2((clamp(fineDetailEff, 0.0, 1.5) - 0.5) *
+                                  0.8);
+                ridgeCoord = dot(local, ridgeDir) * ridgeFreq +
                              med0.x * 2.4 + lowN.x * 1.2;
-                ridge = (0.5 + 0.5 * cos(ridgeCoord)) * fadeMid;
+                const float wave = 0.5 + 0.5 * cos(ridgeCoord);
+                ridge = wave * fadeMid;
+                ridgeSlope = -sin(ridgeCoord) * 0.55 * fadeMid;
+            }
+            const float pores = clamp(poreMask + follicleMask * 0.85,
+                                      0.0, 1.5);
+            // Coherent medium-scale pigment clustering; freckles are filtered
+            // low/medium noise spots, never individual hash cells.
+            float freckleField = 0.0;
+            if (freckleEff > 0.005 && fadeMid > 0.01 && !palmSole) {
+                const float cluster = smoothstep(-0.18, 0.52,
+                                                 lowN.x * 0.65 + 0.35);
+                const float spot = smoothstep(0.24, 0.50,
+                                              med0.x * 0.72 + lowN.x * 0.28);
+                const float breakUp = 0.66 + 0.34 * (fineN.x * 0.5 + 0.5);
+                freckleField = clamp(spot * cluster * breakUp *
+                                     clamp(freckleEff, 0.0, 1.5) * fadeMid,
+                                     0.0, 1.0);
             }
 
-            // Albedo driven by melanin with restrained regional variation.
-            vec3 skinBase = mix(vec3(0.55, 0.40, 0.325),
-                                vec3(0.16, 0.10, 0.072),
-                                smoothstep(0.0, 1.0, melanin));
+            // Three-stop melanin palette; macro colour variation drives
+            // restrained large-scale warm/cool and value drift.
+            const float melaninLow = clamp(melanin * 2.0, 0.0, 1.0);
+            const float melaninHigh = clamp(melanin * 2.0 - 1.0, 0.0, 1.0);
+            vec3 skinBase = mix(vec3(0.68, 0.51, 0.42),
+                                vec3(0.41, 0.27, 0.205), melaninLow);
+            skinBase = mix(skinBase, vec3(0.145, 0.088, 0.062), melaninHigh);
             const float regionalWarm = clamp(
                 (handRegion || footRegion ? 0.62 : 0.0) +
                 (facialRegion ? 0.28 : 0.0), 0.0, 1.0);
             skinBase *= mix(vec3(1.0), vec3(1.038, 0.982, 0.960),
                             regionalWarm);
-            skinBase *= 0.915 + 0.155 * (lowTone * 0.5 + 0.5) * fadeLow;
-            skinBase *= mix(vec3(0.985, 1.0, 1.012),
-                            vec3(1.012, 1.0, 0.985), lowTone * 0.5 + 0.5);
-            skinBase *= 1.0 + 0.028 * med0.x * fadeMid;
-            skinBase *= 1.0 - 0.155 * pores - 0.040 * ridge;
-            skinBase *= 1.0 + 0.015 * (1.0 - smoothstep(0.0, 1.0,
-                                                        clamp((thicknessMm - 0.6) / 3.0,
-                                                              0.0, 1.0)));
+            const float macroStrength =
+                clamp(0.35 + 0.65 * clamp(macroColourEff, 0.0, 1.5), 0.0, 1.0);
+            skinBase *= 1.0 + (0.045 + 0.11 * clamp(macroColourEff, 0.0, 1.5)) *
+                               lowN.x * fadeLow;
+            skinBase *= mix(vec3(1.0),
+                            mix(vec3(0.985, 1.0, 1.012),
+                                vec3(1.012, 1.0, 0.985),
+                                lowN.x * 0.5 + 0.5),
+                            macroStrength * fadeLow);
+            skinBase *= 1.0 + 0.04 * med0.x * fadeMid *
+                               (0.4 + 0.6 * macroStrength);
             // Subtle regional blood perfusion (nose/ears/cheeks/knuckles/
-            // fingertips) modulates warm tone without blotchy spots.
+            // fingertips) modulated by coherent tone, restrained saturation.
             float blush = 0.0;
-            if (charRegion == 23u) blush = 0.14;            // nose
-            else if (charRegion == 20u || charRegion == 21u) blush = 0.10; // ears
-            else if (charRegion == 17u) blush = 0.06;       // face/cheeks
+            if (charRegion == 23u) blush = 0.14;
+            else if (charRegion == 20u || charRegion == 21u) blush = 0.10;
+            else if (charRegion == 17u) blush = 0.06;
             else if (handRegion || footRegion) blush = 0.05;
-            skinBase *= mix(vec3(1.0), vec3(1.055, 0.965, 0.945),
-                            blush * (0.65 + 0.35 * (lowTone * 0.5 + 0.5)));
+            blush = clamp(blush * (0.65 + 0.35 * (lowN.x * 0.5 + 0.5)) *
+                          (1.0 - 0.35 * melanin), 0.0, 0.20);
+            skinBase *= mix(vec3(1.0), vec3(1.055, 0.965, 0.945), blush);
+            // Freckles only darken the existing melanin hue.
+            skinBase = mix(skinBase, skinBase * vec3(0.68, 0.56, 0.46),
+                           clamp(freckleField * 0.65, 0.0, 0.65));
+            skinBase *= 1.0 - 0.16 * clamp(pores, 0.0, 1.2) -
+                        0.040 * ridge;
+            skinBase *= 1.0 + 0.012 * (1.0 - smoothstep(0.0, 1.0,
+                               clamp((thicknessMm - 0.55) / 1.9, 0.0, 1.0)));
 
-            // Deformation-driven skin wrinkles: CPU wrinkleField()/depth
-            // driver uploaded per region (expressions, blink, joint bend,
-            // tension/fat/posture) selects region-oriented crease direction
-            // and amplitude; no character-wide static sinusoid.
+            // Deformation-driven crease families: CPU wrinkleField() supplies
+            // the physical driver (bend/expression/tension/fat/posture);
+            // shader selects anatomical orientation/location and warped patch
+            // masks. Neutral face/body remains smooth when driver is zero.
             float wrinkleMask = 0.0;
-            float wrinkleSlope = 0.0;
-            vec3 wrinkleDir = vec3(0.0, 1.0, 0.0);
-            const float wrinkleDrive = clamp(wrinkleDriver * 4.0, 0.0, 1.0);
+            vec3 wrinkleGrad = vec3(0.0);
+            const float wrinkleDrive = clamp(wrinkleDriver * 3.2, 0.0, 1.0);
             if (wrinkleEff * wrinkleDrive > 0.002) {
-                const float ang = float(charRegion) * 2.3999632;
-                wrinkleDir = normalize(vec3(cos(ang), sin(ang),
-                                            0.32 * cos(ang * 1.7)));
-                const float freqW = facialRegion ? 430.0 : 185.0;
-                const float phaseW = float(charRegion) * 1.137 +
-                                     lowN.y * 0.5 + med0.x * 1.7 +
-                                     med1.x * 0.35;
-                const float creaseWave = 0.5 + 0.5 * cos(
-                    dot(hitPos, wrinkleDir) * freqW + phaseW);
-                const float crease = pow(creaseWave, 6.0);
-                const float creasePatch = 0.52 + 0.48 * smoothstep(
-                    -0.25, 0.30, med0.x + 0.35 * lowN.x);
-                wrinkleMask = clamp(wrinkleEff * wrinkleDrive * crease *
-                                    creasePatch, 0.0, 1.0);
-                wrinkleSlope = -0.5 * sin(dot(hitPos, wrinkleDir) * freqW +
-                                          phaseW) * pow(creaseWave, 4.0);
+                const float pattern = rmCharSkinWrinkle(
+                    charRegion, local, lowN.x * 0.25 + med0.x * 0.15,
+                    med0.x + 0.35 * lowN.x, wrinkleGrad);
+                wrinkleMask = clamp(wrinkleEff * wrinkleDrive * pattern,
+                                    0.0, 1.0);
                 skinBase *= 1.0 - 0.18 * wrinkleMask;
             }
             albedo = skinBase;
@@ -340,49 +657,93 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                 albedo = mix(albedo, vec3(0.46, 0.21, 0.18), 0.38);
             }
 
-            const float thicknessN = clamp((thicknessMm - 0.6) / 3.2,
+            const float thicknessN = clamp((thicknessMm - 0.55) / 1.9,
                                            0.0, 1.0);
             const float palmSoleF = palmSole ? 1.0 : 0.0;
             roughness = clamp(0.16 + 0.74 * roughEff +
-                              0.060 * med0.x * fadeMid +
-                              0.030 * med1.x * fadeMid -
-                              0.10 * oilEff + 0.10 * palmSoleF -
-                              0.03 * pores, 0.14, 0.94);
+                              0.050 * med0.x * fadeMid +
+                              0.028 * fineN.x * fadeMicro -
+                              0.14 * oilEff + 0.11 * palmSoleF -
+                              0.03 * clamp(pores, 0.0, 1.0), 0.14, 0.94);
             metallic = 0.0;
-            specStrength = clamp(0.075 + 0.13 * oilEff +
+            specStrength = clamp(0.065 + 0.155 * oilEff +
                                  0.025 * (1.0 - smoothstep(0.0, 1.0, roughEff)),
-                                 0.055, 0.32);
-            envStrength = 0.025 + 0.045 * oilEff;
-            subsurfaceWrap = clamp(0.40 + 0.20 * sssEff, 0.28, 0.80);
+                                 0.045, 0.30);
+            envStrength = 0.022 + 0.050 * oilEff;
+            subsurfaceWrap = clamp(0.34 + 0.24 * sssEff +
+                                   0.10 * (1.0 - thicknessN), 0.24, 0.85);
             subsurfaceStrength = clamp(
-                (0.16 + 0.58 * sssEff) *
-                    mix(1.18, 0.68, thicknessN) *
-                    (palmSole ? 0.72 : 1.0),
-                0.0, 0.95);
-            subsurfaceColor = mix(vec3(0.60, 0.185, 0.13),
-                                  vec3(0.46, 0.155, 0.115),
-                                  smoothstep(0.1, 0.85, melanin));
-            subsurfaceColor = mix(subsurfaceColor, vec3(0.64, 0.27, 0.20),
-                                  0.18 * clamp(oilEff, 0.0, 1.0));
+                (0.12 + 0.50 * sssEff) *
+                    mix(1.18, 0.65, thicknessN) *
+                    (palmSole ? 0.62 : 1.0),
+                0.0, 0.90);
+            subsurfaceTransmission = clamp(
+                (0.10 + 0.35 * sssEff) * (1.0 - thicknessN) *
+                    (1.0 - 0.35 * melanin) * (palmSole ? 0.40 : 1.0),
+                0.0, 0.55);
+            subsurfaceAmbient = clamp(
+                0.10 * sssEff * (0.70 + 0.30 * clamp(oilEff, 0.0, 1.0)) *
+                    (1.0 - 0.30 * melanin), 0.0, 0.20);
+            vec3 sssTint = mix(vec3(0.58, 0.30, 0.22),
+                               vec3(0.36, 0.18, 0.13),
+                               smoothstep(0.10, 0.85, melanin));
+            subsurfaceColor = mix(skinBase * 1.04, sssTint, 0.42);
+            subsurfaceColor *= mix(1.0, 0.86, thicknessN * 0.5);
+            subsurfaceColor = mix(subsurfaceColor,
+                                  subsurfaceColor * vec3(1.04, 0.98, 0.94),
+                                  0.15 * clamp(oilEff, 0.0, 1.0));
             microNormalStrength = 0.0;
 
-            // Fine pore/wrinkle cavity occlusion and coherent micro-normal.
-            detailAo *= 1.0 - 0.28 * pores - 0.045 * ridge -
-                        0.26 * wrinkleMask;
+            // Coarse pore/follicle/ridge cavity occlusion and coherent
+            // micro-normal from fine grain, pore walls, ridges and creases.
+            detailAo *= 1.0 - 0.26 * clamp(pores, 0.0, 1.2) -
+                        0.14 * clamp(follicleHalo, 0.0, 1.0) -
+                        0.045 * ridge - 0.26 * wrinkleMask;
             detailAo = clamp(detailAo, 0.35, 1.0);
             if (fadeMicro > 0.01) {
-                vec3 grad = med1.yzw * 1.05 + med0.yzw * 0.14;
-                grad += med1.yzw * (0.70 * poreScale * poreCore);
-                grad += lowN.yzw * 0.04;
+                vec3 grad = fineN.yzw * 1.05 + med0.yzw * 0.14 +
+                            lowN.yzw * 0.03;
+                grad += poreRadial * (clamp(poreMask, 0.0, 1.0) * 1.55 +
+                                      clamp(follicleMask, 0.0, 1.0) * 1.10);
+                grad += ridgeDir * ridgeSlope;
                 if (wrinkleMask > 0.001) {
-                    const float freqW = facialRegion ? 430.0 : 185.0;
-                    grad += wrinkleDir * (wrinkleSlope * freqW * 0.030 *
-                                          wrinkleEff * wrinkleDrive);
+                    grad += wrinkleGrad * (0.018 * wrinkleEff *
+                                           wrinkleDrive);
                 }
                 vec3 tangentGrad = grad - N * dot(grad, N);
-                const float amp = 0.040 * (0.62 + 0.70 * roughEff) *
-                                  fadeMicro;
+                const float amp = 0.036 * clamp(microNormalEff, 0.0, 1.5) *
+                                  (0.62 + 0.66 * roughEff) * fadeMicro;
                 N = normalize(N - tangentGrad * amp);
+            }
+
+            // Diagnostic skin inspection outputs (returned unlit).
+            if (skinInspection == 1) {
+                skinInspectionColor = albedo;
+            } else if (skinInspection == 2) {
+                skinInspectionColor = vec3(
+                    clamp(poreMask, 0.0, 1.0),
+                    clamp(follicleMask, 0.0, 1.0),
+                    clamp(ridge, 0.0, 1.0));
+            } else if (skinInspection == 3) {
+                skinInspectionColor = N * 0.5 + 0.5;
+            } else if (skinInspection == 4) {
+                skinInspectionColor = vec3(roughness);
+            } else if (skinInspection == 5) {
+                skinInspectionColor = vec3(melanin, freckleField, blush);
+            } else if (skinInspection == 6) {
+                skinInspectionColor = vec3(
+                    clamp(subsurfaceStrength, 0.0, 1.0), thicknessN,
+                    clamp(subsurfaceTransmission * 2.0, 0.0, 1.0));
+            } else if (skinInspection == 7) {
+                const float regionStrength = clamp(
+                    0.25 * (clamp(roughEff / 1.5, 0.0, 1.0) +
+                            clamp(poreParam / 1.5, 0.0, 1.0) +
+                            clamp(poreIntensityEff / 1.5, 0.0, 1.0) +
+                            clamp(oilEff / 1.5, 0.0, 1.0)), 0.0, 1.0);
+                const float hue = fract(float(charRegion) * 0.6180339 +
+                                        0.07);
+                skinInspectionColor = rmCharSkinHsv(
+                    hue, 0.72, 0.32 + 0.68 * regionStrength);
             }
         } else if (style == RM_CHAR_STYLE_SHIRT || style == RM_CHAR_STYLE_PANTS) {
             const float weave = rmDynUnitHash(rmDynHashCell(
@@ -581,10 +942,9 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                 uCoord = clamp(dot(hitPos - nailCenter, nailSide) /
                                max(nailHalfWidth, 1.0e-5), -1.5, 1.5);
             }
-            vec4 regA, regB, globA, globB, globC;
-            rmCharSkinRead(bodyIndex, charRegion, regA, regB, globA, globB,
-                           globC);
-            const float melanin = clamp(regB.y, 0.0, 1.0);
+            RmCharSkinData nailSkin;
+            rmCharSkinRead(bodyIndex, charRegion, nailSkin);
+            const float melanin = clamp(nailSkin.regB.y, 0.0, 1.0);
             const vec3 bedColor = mix(vec3(0.66, 0.40, 0.35),
                                       vec3(0.40, 0.23, 0.20),
                                       smoothstep(0.0, 1.0, melanin));
@@ -696,6 +1056,9 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
         }
     }
 
+    if (skinInspection != 0) {
+        return clamp(skinInspectionColor, vec3(0.0), vec3(1.0));
+    }
     if (microNormalStrength > 0.0) {
         const vec3 localM = rmDynRotateInv(body.rot, hitPos - body.posType.xyz);
         const vec3 micro = vec3(sin(localM.y * 900.0 + localM.z * 300.0),
@@ -717,6 +1080,9 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
     // Warm floor bounce fills the underside of falling bricks and mortar.
     skyAmbient += vec3(0.12, 0.082, 0.050) * clamp(-N.y, 0.0, 1.0) * (1.0 - floorContact);
     vec3 color = albedo * skyAmbient * detailAo;
+    // Subtle ambient subsurface term keeps thin/translucent tissues alive in
+    // shade without lifting dark skin toward saturated red.
+    color += subsurfaceColor * skyAmbient * subsurfaceAmbient * detailAo;
     vec3 direct = vec3(0.0);
     vec3 specular = vec3(0.0);
     const uint directionalCount = ubo.lightCounts.x;
@@ -766,8 +1132,11 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             shadowMaxT = max(dist - 1.0e-3, 0.0);
             lightCasts = false; // point shadows stay with the static octree path
         }
-        float ndl = max(dot(N, L), 0.0);
-        if (ndl <= 0.0) continue;
+        const float ndlRaw = dot(N, L);
+        float ndl = max(ndlRaw, 0.0);
+        const bool sssLight = subsurfaceStrength > 0.0 ||
+                              subsurfaceTransmission > 0.0;
+        if (ndl <= 0.0 && !sssLight) continue;
         float visibility = 0.0;
         if (shadowsOn && lightCasts && shadowMaxT > 0.0 && i < directionalCount + 1u) {
             int hint = 0;
@@ -791,12 +1160,24 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             continue;
         }
         direct += albedo * radiance * ndl * lit;
-        if (subsurfaceStrength > 0.0) {
-            const float wrapNdl = max((dot(N, L) + subsurfaceWrap) /
+        if (sssLight) {
+            const float wrapNdl = max((ndlRaw + subsurfaceWrap) /
                                       (1.0 + subsurfaceWrap), 0.0);
-            const float ss = max(wrapNdl - ndl, 0.0) * subsurfaceStrength;
-            direct += subsurfaceColor * radiance * ss * lit;
+            const float wrapped = max(wrapNdl - ndl, 0.0);
+            // Thin-region forward transmission lobe (ears, eyelids, digits)
+            // responds to backlighting while thick torso skin stays wrapped.
+            const float backPhase = pow(clamp(dot(V, -L), 0.0, 1.0), 2.5);
+            const float backScatter = backPhase * subsurfaceTransmission;
+            // Tissue transmission traverses the thin local surface, so the
+            // standard opaque SDF self-shadow must not completely extinguish
+            // it; external lit visibility still modulates it slightly.
+            const float transVisibility = mix(lit, 1.0, 0.80);
+            direct += subsurfaceColor * radiance *
+                      wrapped * subsurfaceStrength * lit;
+            direct += subsurfaceColor * radiance * backScatter *
+                      transVisibility;
         }
+        if (ndl <= 0.0) continue;
         vec3 H = normalize(L + V);
         float ndh = max(dot(N, H), 0.0);
         float vdh = max(dot(V, H), 0.0);
