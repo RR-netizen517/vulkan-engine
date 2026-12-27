@@ -37,6 +37,17 @@ public:
     glm::vec3 boneWorldPosition(
         const std::array<glm::mat4, kCharacterBoneCount>& world,
         CharacterBoneId id) const;
+    glm::mat4 boneWorldTransform(
+        const std::array<glm::mat4, kCharacterBoneCount>& world,
+        CharacterBoneId id) const;
+    glm::vec3 boneLocalPointToWorld(
+        const std::array<glm::mat4, kCharacterBoneCount>& world,
+        CharacterBoneId id, const glm::vec3& localPoint) const;
+    glm::vec3 worldPointToBoneLocal(
+        const std::array<glm::mat4, kCharacterBoneCount>& world,
+        CharacterBoneId id, const glm::vec3& worldPoint) const;
+    std::array<glm::mat4, kCharacterBoneCount> evaluateBoneDeltas(
+        const SkeletonPose& pose) const;
     glm::vec3 boneRestWorldPosition(CharacterBoneId id) const;
     glm::vec3 designBoneRestPosition(CharacterBoneId id) const;
     // Map a legacy 1.86 m-authored rest-space point onto the calibrated 1.75 m

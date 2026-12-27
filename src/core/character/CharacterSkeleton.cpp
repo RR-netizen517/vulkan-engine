@@ -256,8 +256,8 @@ CharacterSkeleton::CharacterSkeleton() {
         JointType::Condyloid, true, glm::vec3(-60.0f, -45.0f, -35.0f),
         glm::vec3(60.0f, 45.0f, 35.0f), 0.75f, 0.15f);
     JointConstraint hipJoint = makeJoint(
-        JointType::BallAndSocket, true, glm::vec3(-80.0f, -45.0f, -35.0f),
-        glm::vec3(40.0f, 45.0f, 35.0f), 1.15f, 0.20f);
+        JointType::BallAndSocket, true, glm::vec3(-110.0f, -45.0f, -35.0f),
+        glm::vec3(45.0f, 45.0f, 35.0f), 1.15f, 0.20f);
     JointConstraint kneeJoint = makeJoint(
         JointType::Hinge, true, glm::vec3(0.0f, 0.0f, 0.0f),
         glm::vec3(150.0f, 0.0f, 0.0f), 1.20f, 0.20f);
@@ -281,11 +281,11 @@ CharacterSkeleton::CharacterSkeleton() {
         JointType::Gliding, true, glm::vec3(-4.0f, -4.0f, -4.0f),
         glm::vec3(4.0f, 4.0f, 4.0f), 1.2f, 0.25f);
     JointConstraint clavicleJoint = makeJoint(
-        JointType::Saddle, true, glm::vec3(-15.0f, -15.0f, -10.0f),
-        glm::vec3(25.0f, 20.0f, 15.0f), 0.9f, 0.18f);
+        JointType::Saddle, true, glm::vec3(-25.0f, -22.0f, -28.0f),
+        glm::vec3(25.0f, 22.0f, 28.0f), 0.9f, 0.18f);
     JointConstraint scapulaJoint = makeJoint(
-        JointType::Gliding, true, glm::vec3(-15.0f, -20.0f, -15.0f),
-        glm::vec3(15.0f, 20.0f, 15.0f), 0.9f, 0.20f);
+        JointType::Gliding, true, glm::vec3(-22.0f, -24.0f, -24.0f),
+        glm::vec3(22.0f, 24.0f, 24.0f), 0.9f, 0.20f);
     JointConstraint longBoneBall = makeJoint(
         JointType::BallAndSocket, true, glm::vec3(-60.0f, -30.0f, -30.0f),
         glm::vec3(60.0f, 30.0f, 30.0f), 1.0f, 0.15f);
@@ -305,8 +305,8 @@ CharacterSkeleton::CharacterSkeleton() {
         JointType::Saddle, true, glm::vec3(-60.0f, -45.0f, -60.0f),
         glm::vec3(60.0f, 45.0f, 60.0f), 0.55f, 0.08f);
     JointConstraint patellaJoint = makeJoint(
-        JointType::Gliding, true, glm::vec3(-5.0f, -3.0f, -4.0f),
-        glm::vec3(5.0f, 3.0f, 4.0f), 1.1f, 0.18f);
+        JointType::Gliding, true, glm::vec3(-15.0f, -10.0f, -12.0f),
+        glm::vec3(55.0f, 10.0f, 12.0f), 1.1f, 0.18f);
     JointConstraint tibiaJoint = makeJoint(
         JointType::Gliding, true, glm::vec3(-4.0f, -4.0f, -4.0f),
         glm::vec3(4.0f, 4.0f, 4.0f), 1.1f, 0.2f);
@@ -850,6 +850,39 @@ glm::vec3 CharacterSkeleton::boneWorldPosition(
     const size_t index = static_cast<size_t>(id);
     if (index >= kCharacterBoneCount) return glm::vec3(0.0f);
     return glm::vec3(world[index][3]);
+}
+
+glm::mat4 CharacterSkeleton::boneWorldTransform(
+    const std::array<glm::mat4, kCharacterBoneCount>& world,
+    CharacterBoneId id) const {
+    const size_t index = static_cast<size_t>(id);
+    if (index >= kCharacterBoneCount) return glm::mat4(1.0f);
+    return world[index];
+}
+
+glm::vec3 CharacterSkeleton::boneLocalPointToWorld(
+    const std::array<glm::mat4, kCharacterBoneCount>& world,
+    CharacterBoneId id, const glm::vec3& localPoint) const {
+    return glm::vec3(boneWorldTransform(world, id) *
+                     glm::vec4(localPoint, 1.0f));
+}
+
+glm::vec3 CharacterSkeleton::worldPointToBoneLocal(
+    const std::array<glm::mat4, kCharacterBoneCount>& world,
+    CharacterBoneId id, const glm::vec3& worldPoint) const {
+    const glm::mat4 inverse =
+        glm::inverse(boneWorldTransform(world, id));
+    return glm::vec3(inverse * glm::vec4(worldPoint, 1.0f));
+}
+
+std::array<glm::mat4, kCharacterBoneCount>
+CharacterSkeleton::evaluateBoneDeltas(const SkeletonPose& pose) const {
+    const auto rest = restWorld();
+    const auto posed = evaluateWorld(pose);
+    std::array<glm::mat4, kCharacterBoneCount> deltas{};
+    for (size_t i = 0; i < kCharacterBoneCount; ++i)
+        deltas[i] = posed[i] * glm::inverse(rest[i]);
+    return deltas;
 }
 
 glm::vec3 CharacterSkeleton::boneRestWorldPosition(CharacterBoneId id) const {

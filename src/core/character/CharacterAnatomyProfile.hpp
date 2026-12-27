@@ -6,6 +6,7 @@
 
 #include "src/core/character/BodyProportions.hpp"
 #include "src/core/character/BodyTypePreset.hpp"
+#include "src/core/character/CharacterBiomechanicsProfile.hpp"
 #include "src/core/character/CharacterMorphologyProfile.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
 #include "src/core/character/FacialParameters.hpp"
@@ -33,6 +34,7 @@ public:
     FootParameters rightFoot;
     PostureParameters posture;
     CharacterMorphologyProfile morphology;
+    CharacterBiomechanicsProfile biomechanics;
 
     std::map<std::string, float> muscleVolumeOverrides;
     std::map<std::string, float> muscleRadiusOverrides;

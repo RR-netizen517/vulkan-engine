@@ -27,4 +27,9 @@ struct CharacterGaitParameters {
     float stanceWidth = 0.095f;      // ankle lateral half-spacing (m)
 
     bool valid() const;
+
+    // Running-approximation preset for the existing deterministic two-bone
+    // gait solver: shorter flight/double-support overlap through reduced
+    // stanceFraction, higher cadence and stronger arm/spine drive.
+    static CharacterGaitParameters running();
 };

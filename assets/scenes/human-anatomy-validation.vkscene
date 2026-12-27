@@ -302,7 +302,29 @@
         "frown",
         "surprise",
         "angry",
-        "sadness"
+        "sadness",
+        "relaxed-standing",
+        "arms-extended",
+        "deep-squat",
+        "lunge",
+        "kneeling",
+        "one-leg-balance",
+        "backward-extension",
+        "lateral-bending",
+        "torso-rotation",
+        "combined-bend-rotation",
+        "shoulder-abduction",
+        "shoulder-rotation",
+        "forearm-pronation",
+        "forearm-supination",
+        "wrist-flexion",
+        "wrist-extension",
+        "pinch",
+        "hip-abduction",
+        "hip-extension",
+        "ankle-dorsiflexion",
+        "ankle-plantarflexion",
+        "head-combined"
       ],
       "views": [
         {
@@ -1669,14 +1691,14 @@
           "key": "closeup-nostrils-nasal-base",
           "displayName": "Nostrils and Nasal Base Close-Up",
           "position": [
-            0.035,
-            1.548,
-            0.335
+            0.02,
+            1.482,
+            0.214
           ],
           "target": [
             0.0,
-            1.588,
-            0.081
+            1.586,
+            0.079
           ],
           "fovDeg": 16.0,
           "focusRegion": "nose",

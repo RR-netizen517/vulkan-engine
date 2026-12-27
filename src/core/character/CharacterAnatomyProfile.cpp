@@ -225,6 +225,7 @@ CharacterAnatomyProfile CharacterAnatomyProfile::defaultHuman() {
     profile.leftFoot = FootParameters{};
     profile.rightFoot = FootParameters{};
     profile.posture = PostureParameters{};
+    profile.biomechanics = CharacterBiomechanicsProfile{};
     return profile;
 }
 
@@ -250,6 +251,7 @@ void CharacterAnatomyProfile::sanitize() {
     rightFoot.sanitize();
     posture.sanitize();
     morphology.sanitize();
+    biomechanics.sanitize();
     auto clampFinite = [](float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     };
@@ -327,6 +329,10 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
     }
     if (!morphology.valid()) {
         if (error) *error = "morphology parameters out of range";
+        return false;
+    }
+    if (!biomechanics.valid()) {
+        if (error) *error = "biomechanics parameters out of range";
         return false;
     }
     if (copy.muscleVolumeOverrides != muscleVolumeOverrides ||
@@ -585,6 +591,23 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(mo, "footVolume", morphology.footVolume);
     documentJsonSetMember(out, "morphology", std::move(mo));
 
+    geojson::Value bio = object();
+    setN(bio, "poseActivationGain", biomechanics.poseActivationGain);
+    setN(bio, "antagonistCoContraction",
+         biomechanics.antagonistCoContraction);
+    setN(bio, "softTissueCompliance", biomechanics.softTissueCompliance);
+    setN(bio, "jointFoldStrength", biomechanics.jointFoldStrength);
+    setN(bio, "skinTensionCoupling", biomechanics.skinTensionCoupling);
+    setN(bio, "correctiveConstraintStrength",
+         biomechanics.correctiveConstraintStrength);
+    setB(bio, "automaticActivationEnabled",
+         biomechanics.automaticActivationEnabled);
+    setB(bio, "correctiveConstraintsEnabled",
+         biomechanics.correctiveConstraintsEnabled);
+    setB(bio, "articulationCouplingEnabled",
+         biomechanics.articulationCouplingEnabled);
+    documentJsonSetMember(out, "biomechanics", std::move(bio));
+
     geojson::Value po = object();
     setN(po, "forwardHeadDeg", posture.forwardHeadDeg);
     setN(po, "roundedShouldersDeg", posture.roundedShouldersDeg);
@@ -824,6 +847,23 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
     readHand(node, "rightHand", loaded.rightHand);
     readFoot(node, "leftFoot", loaded.leftFoot);
     readFoot(node, "rightFoot", loaded.rightFoot);
+    if (const geojson::Value* bio = documentJsonMember(node, "biomechanics");
+        bio && bio->isObject()) {
+        auto& b = loaded.biomechanics;
+        readN(*bio, "poseActivationGain", b.poseActivationGain);
+        readN(*bio, "antagonistCoContraction", b.antagonistCoContraction);
+        readN(*bio, "softTissueCompliance", b.softTissueCompliance);
+        readN(*bio, "jointFoldStrength", b.jointFoldStrength);
+        readN(*bio, "skinTensionCoupling", b.skinTensionCoupling);
+        readN(*bio, "correctiveConstraintStrength",
+              b.correctiveConstraintStrength);
+        readB(*bio, "automaticActivationEnabled",
+              b.automaticActivationEnabled);
+        readB(*bio, "correctiveConstraintsEnabled",
+              b.correctiveConstraintsEnabled);
+        readB(*bio, "articulationCouplingEnabled",
+              b.articulationCouplingEnabled);
+    }
     if (const geojson::Value* po = documentJsonMember(node, "posture");
         po && po->isObject()) {
         auto& q = loaded.posture;

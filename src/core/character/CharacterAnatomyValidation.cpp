@@ -332,7 +332,7 @@ CharacterAnatomyValidation::cameraViews() {
                    18.0f, CharacterRegion::Nose, true),
         makeCamera("closeup-nostrils-nasal-base",
                    "Nostrils and Nasal Base Close-Up",
-                   {0.035f, 1.548f, 0.335f}, {0.0f, 1.588f, 0.081f},
+                   {0.020f, 1.482f, 0.214f}, {0.0f, 1.586f, 0.079f},
                    16.0f, CharacterRegion::Nose, true),
         makeCamera("closeup-lips-upper-lower",
                    "Upper and Lower Lips Close-Up",
