@@ -2660,21 +2660,22 @@ static void testMorphologyAndAnatomicalContinuity() {
     model.build(basePrims, 1.0f);
     const uint32_t skinMask = anatomicalLayerBit(AnatomicalLayer::SkinEpidermis);
     struct Probe { glm::vec3 p; const char* what; };
+    // Calibrated 1.75 m rest landmarks (see CharacterSkeleton).
     const Probe probes[] = {
-        {{0.172f, 1.475f, 0.0f}, "shoulder-to-torso skin overlap"},
-        {{0.205f, 1.470f, 0.0f}, "shoulder skin cap"},
-        {{0.205f, 1.225f, 0.0f}, "elbow skin overlap"},
-        {{0.205f, 0.975f, 0.0f}, "wrist skin overlap"},
-        {{0.0f, 1.535f, 0.0f}, "neck-to-torso skin overlap"},
-        {{0.0f, 1.640f, 0.0f}, "neck-to-head skin overlap"},
-        {{0.090f, 0.965f, 0.0f}, "hip-to-pelvis skin overlap"},
-        {{0.090f, 0.520f, 0.0f}, "knee skin overlap"},
-        {{0.090f, 0.085f, 0.0f}, "ankle skin overlap"},
-        {{0.0f, 1.050f, 0.100f}, "abdomen-to-hip front skin"},
-        {{0.0f, 1.300f, 0.110f}, "abdomen-to-thorax front skin"},
-        {{0.0f, 1.720f, 0.085f}, "nose-to-face skin root"},
-        {{0.229f, 0.897f, 0.006f}, "palm-to-index-finger skin"},
-        {{0.068f, 0.030f, 0.052f}, "forefoot-to-hallux skin"},
+        {{0.160f, 1.400f, 0.0f}, "shoulder-to-torso skin overlap"},
+        {{0.193f, 1.400f, 0.0f}, "shoulder skin cap"},
+        {{0.190f, 1.095f, 0.0f}, "elbow skin overlap"},
+        {{0.193f, 0.835f, 0.0f}, "wrist skin overlap"},
+        {{0.0f, 1.430f, 0.0f}, "neck-to-torso skin overlap"},
+        {{0.0f, 1.585f, 0.0f}, "neck-to-head skin overlap"},
+        {{0.085f, 0.900f, 0.0f}, "hip-to-pelvis skin overlap"},
+        {{0.085f, 0.480f, 0.0f}, "knee skin overlap"},
+        {{0.085f, 0.085f, 0.0f}, "ankle skin overlap"},
+        {{0.0f, 1.000f, 0.095f}, "abdomen-to-hip front skin"},
+        {{0.0f, 1.300f, 0.100f}, "abdomen-to-thorax front skin"},
+        {{0.0f, 1.640f, 0.060f}, "nose-to-face skin root"},
+        {{0.205f, 0.760f, 0.0f}, "palm-to-index-finger skin"},
+        {{0.070f, 0.018f, 0.088f}, "forefoot-to-hallux skin"},
     };
     for (const Probe& probe : probes) {
         const float d = model.evaluate(probe.p, skinMask);
@@ -2794,6 +2795,328 @@ static void testMorphologyAndAnatomicalContinuity() {
                    16.0f, "knee");
 }
 
+
+static void testAnthropometricQualityUpgrade() {
+    CharacterSkeleton skeleton;
+    CharacterAnatomyProfile profile = CharacterAnatomyProfile::defaultHuman();
+    const auto prims = CharacterAnatomyBuilder::buildAll(skeleton, profile);
+    const auto rest = skeleton.restWorld();
+    auto bonePos = [&](CharacterBoneId b) {
+        return glm::vec3(rest[static_cast<size_t>(b)][3]);
+    };
+    const uint32_t skinMask =
+        anatomicalLayerBit(AnatomicalLayer::SkinEpidermis);
+    CharacterSdfModel model;
+    model.build(prims, profile.morphology.effectiveSurfaceBlendScale());
+
+    // Calibrated anthropometric skeleton segment lengths.
+    const float shoulderWidth = std::abs(bonePos(CharacterBoneId::LeftShoulder).x) * 2.0f;
+    const float upperArm = bonePos(CharacterBoneId::LeftShoulder).y -
+                           bonePos(CharacterBoneId::LeftElbow).y;
+    const float forearm = bonePos(CharacterBoneId::LeftElbow).y -
+                          bonePos(CharacterBoneId::LeftWrist).y;
+    const float handChain = bonePos(CharacterBoneId::LeftWrist).y -
+                            bonePos(CharacterBoneId::LeftMiddleDistal).y;
+    const float thigh = bonePos(CharacterBoneId::LeftHip).y -
+                        bonePos(CharacterBoneId::LeftKnee).y;
+    const float shin = bonePos(CharacterBoneId::LeftKnee).y -
+                       bonePos(CharacterBoneId::LeftAnkle).y;
+    check(shoulderWidth > 0.36f && shoulderWidth < 0.42f,
+          "calibrated shoulder breadth within adult band");
+    check(upperArm > 0.29f && upperArm < 0.32f &&
+              forearm > 0.24f && forearm < 0.28f &&
+              handChain > 0.14f && handChain < 0.19f,
+          "calibrated arm and hand segment lengths within adult bands");
+    check(thigh > 0.40f && thigh < 0.45f && shin > 0.37f && shin < 0.44f,
+          "calibrated thigh/shin lengths within adult bands");
+    check(bonePos(CharacterBoneId::LeftToe2Distal).z -
+              bonePos(CharacterBoneId::LeftAnkle).z > 0.14f,
+          "calibrated foot skeleton reaches adult forefoot length");
+
+    // Overall stature and surface silhouette bands.
+    const uint32_t topMask = skinMask |
+        anatomicalLayerBit(AnatomicalLayer::HairClothing);
+    float top = 1.95f;
+    while (top > 1.55f && model.evaluate({0.0f, top, 0.0f}, topMask) > 0.0f)
+        top -= 0.001f;
+    check(top > 1.735f && top < 1.765f,
+          "built default stature is calibrated near 1.75 m (top " +
+              std::to_string(top) + ")");
+    auto surfaceZ = [&](float x, float y, float sign) {
+        float inside = 0.0f, outside = 0.25f;
+        for (int it = 0; it < 30; ++it) {
+            const float mid = 0.5f * (inside + outside);
+            if (model.evaluate({x, y, mid * sign}, skinMask) < 0.0f)
+                inside = mid;
+            else
+                outside = mid;
+        }
+        return 0.5f * (inside + outside) * sign;
+    };
+    auto torsoDepth = [&](float y) {
+        return surfaceZ(0.0f, y, 1.0f) - surfaceZ(0.0f, y, -1.0f);
+    };
+    const float chestDepth = torsoDepth(1.32f);
+    const float waistDepth = torsoDepth(1.10f);
+    const float hipDepth = torsoDepth(0.93f);
+    check(chestDepth > 0.20f && chestDepth < 0.25f,
+          "chest depth within adult target band (" +
+              std::to_string(chestDepth) + ")");
+    check(waistDepth > 0.17f && waistDepth < 0.21f,
+          "waist depth within adult target band (" +
+              std::to_string(waistDepth) + ")");
+    check(hipDepth > 0.19f && hipDepth < 0.23f,
+          "hip depth within adult target band (" +
+              std::to_string(hipDepth) + ")");
+    check(chestDepth > waistDepth + 0.015f &&
+              hipDepth > waistDepth + 0.004f,
+          "torso waist tapers relative to chest and hips");
+
+    // Head dimensions and eye/lip/hair geometry placement.
+    const auto sclera = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.style == CharacterMaterialStyle::EyeSclera;
+        });
+    check(sclera.size() == 2, "two sclera primitives built");
+    if (sclera.size() == 2) {
+        const glm::vec3 left = sclera[0]->center.x > 0.0f
+            ? sclera[0]->center : sclera[1]->center;
+        const glm::vec3 right = sclera[0]->center.x > 0.0f
+            ? sclera[1]->center : sclera[0]->center;
+        const float ipd = left.x - right.x;
+        check(ipd > 0.055f && ipd < 0.072f,
+              "interpupillary distance within realistic band (" +
+                  std::to_string(ipd) + ")");
+        check(left.y > 1.61f && left.y < 1.66f &&
+                  std::abs(left.z - right.z) < 0.001f &&
+                  std::abs(left.y - right.y) < 0.001f,
+              "eyes symmetric and placed at calibrated orbital height");
+        check(sclera[0]->radii.x > 0.010f && sclera[0]->radii.x < 0.014f,
+              "eyeball radius realistic (~12 mm)");
+    }
+    const auto lips = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.layer == AnatomicalLayer::SkinEpidermis &&
+                   p.style == CharacterMaterialStyle::Mucosa &&
+                   p.region == CharacterRegion::Mouth;
+        });
+    const auto lipBounds = [&]() {
+        glm::vec3 mn(1.0e9f), mx(-1.0e9f);
+        for (const CharacterPrimitive* p : lips) {
+            glm::vec3 a, b;
+            CharacterGeometryTemplate::computePrimitiveBounds(*p, a, b);
+            mn = glm::min(mn, a);
+            mx = glm::max(mx, b);
+        }
+        return std::pair<glm::vec3, glm::vec3>(mn, mx);
+    }();
+    check(lips.size() >= 2 &&
+              lipBounds.second.x - lipBounds.first.x > 0.035f &&
+              lipBounds.second.x - lipBounds.first.x < 0.060f &&
+              lipBounds.second.y > 1.55f && lipBounds.second.y < 1.59f,
+          "mouth vermilion width/height within facial bands");
+    const auto noseSkin = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.region == CharacterRegion::Nose &&
+                   p.layer == AnatomicalLayer::SkinEpidermis;
+        });
+    glm::vec3 noseMax(-1.0e9f);
+    for (const CharacterPrimitive* p : noseSkin) {
+        glm::vec3 a, b;
+        CharacterGeometryTemplate::computePrimitiveBounds(*p, a, b);
+        noseMax = glm::max(noseMax, b);
+    }
+    check(!noseSkin.empty() && noseMax.z > 0.090f && noseMax.z < 0.125f,
+          "nose tip projects naturally from the facial plane");
+    const auto hair = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.layer == AnatomicalLayer::HairClothing;
+        });
+    glm::vec3 hairMin(1.0e9f), hairMax(-1.0e9f);
+    for (const CharacterPrimitive* p : hair) {
+        glm::vec3 a, b;
+        CharacterGeometryTemplate::computePrimitiveBounds(*p, a, b);
+        hairMin = glm::min(hairMin, a);
+        hairMax = glm::max(hairMax, b);
+    }
+    check(hair.size() >= 6 && hairMax.y > 1.735f && hairMax.y < 1.765f &&
+              hairMin.y > 1.58f,
+          "shaped scalp hair covers crown without crossing the face");
+
+    // Hands: five articulated digits, independent phalanges, nails, spacing.
+    const float mcpX[4] = {
+        bonePos(CharacterBoneId::LeftIndexProximal).x,
+        bonePos(CharacterBoneId::LeftMiddleProximal).x,
+        bonePos(CharacterBoneId::LeftRingProximal).x,
+        bonePos(CharacterBoneId::LeftLittleProximal).x};
+    check(mcpX[0] - mcpX[1] > 0.014f &&
+              mcpX[1] - mcpX[2] > 0.014f &&
+              mcpX[2] - mcpX[3] > 0.014f,
+          "metacarpal fan separates the four fingers");
+    const auto handNails = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.layer == AnatomicalLayer::Nails &&
+                   (p.region == CharacterRegion::LeftThumb ||
+                    p.region == CharacterRegion::LeftIndexFinger ||
+                    p.region == CharacterRegion::LeftMiddleFinger ||
+                    p.region == CharacterRegion::LeftRingFinger ||
+                    p.region == CharacterRegion::LeftLittleFinger);
+        });
+    check(handNails.size() == 5,
+          "left hand has one nail plate per digit");
+    for (CharacterRegion digitRegion : {
+             CharacterRegion::LeftThumb, CharacterRegion::LeftIndexFinger,
+             CharacterRegion::LeftMiddleFinger, CharacterRegion::LeftRingFinger,
+             CharacterRegion::LeftLittleFinger}) {
+        const auto digitPrims = filterPrimitives(prims,
+            [&](const CharacterPrimitive& p) {
+                return p.region == digitRegion &&
+                       p.layer == AnatomicalLayer::SkinEpidermis &&
+                       p.kind == CharacterPrimitiveKind::SweptTube;
+            });
+        check(digitPrims.size() >= (digitRegion == CharacterRegion::LeftThumb ? 2u : 3u),
+              "digit built from individual swept phalanges: " +
+                  std::string(characterRegionId(digitRegion)));
+    }
+
+    // Feet: adult length/width, arch/sole contact, five separated toes.
+    const auto footSkin = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.layer == AnatomicalLayer::SkinEpidermis &&
+                   (p.region == CharacterRegion::LeftFoot ||
+                    p.region == CharacterRegion::LeftFootToes);
+        });
+    const auto footBounds = [&]() {
+        glm::vec3 mn(1.0e9f), mx(-1.0e9f);
+        for (const CharacterPrimitive* p : footSkin) {
+            glm::vec3 a, b;
+            CharacterGeometryTemplate::computePrimitiveBounds(*p, a, b);
+            mn = glm::min(mn, a);
+            mx = glm::max(mx, b);
+        }
+        return std::pair<glm::vec3, glm::vec3>(mn, mx);
+    }();
+    check(footBounds.second.z - footBounds.first.z > 0.22f &&
+              footBounds.second.z - footBounds.first.z < 0.29f,
+          "foot length within adult band");
+    check(footBounds.second.x - footBounds.first.x > 0.07f &&
+              footBounds.second.x - footBounds.first.x < 0.115f,
+          "foot width within adult band");
+    float soleY = -0.1f;
+    while (soleY < 0.05f &&
+           model.evaluate({0.085f, soleY, 0.06f}, skinMask) > 0.0f)
+        soleY += 0.0005f;
+    check(soleY > -0.005f && soleY < 0.02f,
+          "rest foot sole lies close to the ground plane");
+    const auto toeNailsL = filterPrimitives(prims,
+        [](const CharacterPrimitive& p) {
+            return p.layer == AnatomicalLayer::Nails &&
+                   p.region == CharacterRegion::LeftFootToes;
+        });
+    check(toeNailsL.size() == 5, "five toenails present for the left foot");
+    const float toeX[5] = {
+        bonePos(CharacterBoneId::LeftHalluxProximal).x,
+        bonePos(CharacterBoneId::LeftToe2Proximal).x,
+        bonePos(CharacterBoneId::LeftToe3Proximal).x,
+        bonePos(CharacterBoneId::LeftToe4Proximal).x,
+        bonePos(CharacterBoneId::LeftToe5Proximal).x};
+    bool toeSpreadOk = true;
+    for (int i = 0; i < 4; ++i)
+        if (toeX[i + 1] - toeX[i] < 0.011f) toeSpreadOk = false;
+    check(toeSpreadOk, "five metatarsals spread into separated toes");
+
+    // Superellipse exponent and flattened-cap extension: CPU/template parity
+    // and conservative bounds.
+    {
+        CharacterPrimitive p;
+        p.kind = CharacterPrimitiveKind::SweptTube;
+        p.style = CharacterMaterialStyle::Muscle;
+        p.layer = AnatomicalLayer::Muscle;
+        p.region = CharacterRegion::LeftForearm;
+        p.bone = CharacterBoneId::LeftRadius;
+        p.profilePower = 2.7f;
+        p.sweepCapScale = 0.85f;
+        const std::vector<glm::vec2> radii = {
+            {0.050f, 0.028f}, {0.048f, 0.027f}, {0.040f, 0.024f}};
+        const std::vector<glm::vec3> pts = {
+            {0.0f, -0.09f, 0.0f}, {0.01f, 0.0f, 0.006f},
+            {0.0f, 0.09f, 0.0f}};
+        glm::vec3 c(0.0f);
+        for (const glm::vec3& q : pts) c += q;
+        c /= 3.0f;
+        p.center = c;
+        p.radii = glm::vec3(0.046f, 0.026f, 0.09f);
+        for (size_t i = 0; i < pts.size(); ++i) {
+            CharacterSweepSample sample;
+            sample.position = pts[i] - c;
+            sample.radii = radii[i];
+            sample.normal = {0.0f, 0.0f, 1.0f};
+            p.sweep.push_back(sample);
+        }
+        CharacterPrimitive circle = p;
+        circle.profilePower = 2.0f;
+        CharacterSdfModel modelSuper, modelCircle;
+        modelSuper.build({p}, 1.0f);
+        modelCircle.build({circle}, 1.0f);
+        const glm::vec3 diagonal(0.036f, 0.0f, 0.019f);
+        const float superD = modelSuper.evaluate(diagonal);
+        const float circleD = modelCircle.evaluate(diagonal);
+        check(std::abs(superD - circleD) > 1.0e-3f &&
+                  std::isfinite(superD) && std::isfinite(circleD),
+              "superellipse exponent reshapes diagonal cross-section");
+        float maxParity = 0.0f;
+        for (int i = 0; i < 20; ++i) {
+            const glm::vec3 q(-0.09f + 0.18f * ((i * 37) % 20) / 19.0f,
+                              -0.14f + 0.28f * ((i * 53) % 20) / 19.0f,
+                              -0.06f + 0.12f * ((i * 71) % 20) / 19.0f);
+            const float a = modelSuper.evaluate(q);
+            const float b = CharacterGeometryTemplate::evaluatePrimitive(p, q);
+            maxParity = std::max(maxParity, std::abs(a - b));
+        }
+        check(maxParity < 1.0e-4f,
+              "model and template agree on superellipse/cap swept metric");
+        CharacterPrimitive flattened = p;
+        flattened.sweepCapScale = 0.35f;
+        CharacterSdfModel modelFlat;
+        modelFlat.build({flattened}, 1.0f);
+        const glm::vec3 axial(0.0f, 0.135f, 0.0f);
+        check(modelFlat.evaluate(axial) > modelSuper.evaluate(axial) + 1.0e-3f,
+              "sweep cap scale shortens axial swept end caps");
+        CharacterGeometryTemplate tplSuper({p});
+        CharacterGeometryTemplate tplFlat({flattened});
+        check(tplSuper.computeContentHash() != tplFlat.computeContentHash(),
+              "superellipse/cap parameters participate in geometry hash");
+        glm::vec3 mn, mx;
+        CharacterGeometryTemplate::computePrimitiveBounds(p, mn, mx);
+        bool sweptBoundsOk = true;
+        for (const CharacterSweepSample& sample : p.sweep) {
+            const glm::vec3 world = p.center + sample.position;
+            const float r = std::max(sample.radii.x, sample.radii.y);
+            if (world.x - r < mn.x - 1.0e-4f || world.x + r > mx.x + 1.0e-4f ||
+                world.y - r < mn.y - 1.0e-4f || world.y + r > mx.y + 1.0e-4f ||
+                world.z - r < mn.z - 1.0e-4f || world.z + r > mx.z + 1.0e-4f)
+                sweptBoundsOk = false;
+        }
+        check(sweptBoundsOk,
+              "superellipse swept bounds remain conservative");
+    }
+
+    // Deterministic rebuild and incremental region rebuild subset isolation.
+    {
+        const auto again = CharacterAnatomyBuilder::buildAll(skeleton, profile);
+        check(primitivesEqual(prims, again),
+              "calibrated anatomy build is deterministic across runs");
+        SkeletonPose pose;
+        CharacterAnatomyDeformer deformer;
+        deformer.configure(skeleton, profile);
+        deformer.update(pose, nullptr, 0.0f, 0.0f, true);
+        const auto fullList = CharacterAnatomyBuilder::buildAll(skeleton, profile);
+        const auto handList = CharacterAnatomyBuilder::buildRegion(
+            skeleton, profile, CharacterRegion::LeftHand);
+        check(!handList.empty(), "isolated hand region rebuild produces geometry");
+    }
+}
+
 int main() {
     testStableIdsAndSkeleton();
     testCatalogues();
@@ -2804,6 +3127,7 @@ int main() {
     testGroupedCompositionAndGpuModel();
     testMorphologyAndAnatomicalContinuity();
     testExtendedGait();
+    testAnthropometricQualityUpgrade();
     std::cout << "human_anatomy_test: " << gChecks << " checks, "
               << gFailures << " failures\n";
     return gFailures == 0 ? 0 : 1;
