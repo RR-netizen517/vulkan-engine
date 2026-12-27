@@ -1103,6 +1103,7 @@ void HumanCharacterStudioController::rebuildBodies() {
     uint32_t capsuleCount = 0u;
     uint32_t ellipsoidCount = 0u;
     uint32_t roundedBoxCount = 0u;
+    uint32_t curvedPlateCount = 0u;
     uint32_t sweptCount = 0u;
     for (size_t pi = 0; pi < primitives.size(); ++pi) {
         const CharacterPrimitive& prim = primitives[pi];
@@ -1123,6 +1124,7 @@ void HumanCharacterStudioController::rebuildBodies() {
             case CharacterPrimitiveKind::Ellipsoid: ++ellipsoidCount; break;
             case CharacterPrimitiveKind::Sphere: ++ellipsoidCount; break;
             case CharacterPrimitiveKind::RoundedBox: ++roundedBoxCount; break;
+            case CharacterPrimitiveKind::CurvedPlate: ++curvedPlateCount; break;
             case CharacterPrimitiveKind::SweptTube: ++sweptCount; break;
             case CharacterPrimitiveKind::Count: break;
         }
@@ -1261,9 +1263,16 @@ void HumanCharacterStudioController::rebuildBodies() {
     }
     const std::array<CharacterNailFrame, 20> nailFrames =
         CharacterAnatomyBuilder::extractNailFrames(primitives);
+    const std::array<float, 8> nailAppearance = {
+        profile.leftHand.nailRoughness, profile.rightHand.nailRoughness,
+        profile.leftFoot.nailRoughness, profile.rightFoot.nailRoughness,
+        profile.leftHand.nailLunulaVisibility,
+        profile.rightHand.nailLunulaVisibility,
+        profile.leftFoot.nailLunulaVisibility,
+        profile.rightFoot.nailLunulaVisibility};
     const uint32_t skinWordOffset = CharacterSkinGpuSidecar::append(
         characterWords_, profile.skin, wrinkleDrivers, nailFrames,
-        characterVisualizationSkinInspectionMode(mode));
+        characterVisualizationSkinInspectionMode(mode), &nailAppearance);
     uint32_t surfaceGroupCount = model.surfaceGroupCount();
     uint32_t domainCount = model.domainCount();
     uint32_t primitiveNodeCount = model.primitiveNodeCount();
@@ -1305,6 +1314,7 @@ void HumanCharacterStudioController::rebuildBodies() {
     diagnostics_.surfaceGroupCount = surfaceGroupCount;
     diagnostics_.activeSdfDomainCount = domainCount;
     diagnostics_.dynamicSweptTubeCount = sweptCount;
+    diagnostics_.dynamicCurvedPlateCount = curvedPlateCount;
     diagnostics_.characterSdfWordCount =
         static_cast<uint32_t>(characterWords_.size());
     diagnostics_.characterSdfBvhNodeCount = primitiveNodeCount;

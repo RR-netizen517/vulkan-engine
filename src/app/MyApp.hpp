@@ -718,8 +718,12 @@ public:
     CharacterAnatomyProfile humanCharacterSweepBaseProfile_;
     bool humanCharacterSweepBaseValid_ = false;
     int humanCharacterAppliedSweepFrame_ = -1;
+    void setAnatomyKeyDirOverride(bool enabled,
+                                  const glm::vec3& dir = glm::vec3(0.0f));
     bool anatomyKeyDirOverrideActive_ = false;
     glm::vec3 anatomyKeyDirOverride_{0.0f};
+    glm::vec3 anatomyKeyDirBaseline_{0.0f};
+    bool anatomyKeyDirBaselineValid_ = false;
     bool brickTextRuntimeConfigured_ = false;
     bool biomeTextLabStateReady_ = false;
     bool biomeTextLabLogged_ = false;

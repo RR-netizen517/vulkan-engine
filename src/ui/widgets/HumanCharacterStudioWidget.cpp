@@ -194,10 +194,12 @@ void HumanCharacterStudioWidget::renderOverview() {
     ImGui::Text("Anatomy primitives: %u   Visible/uploaded: %u",
                 diag.anatomyPrimitiveCount, diag.visibleAnatomyPrimitiveCount);
     ImGui::Text("Dynamic SDF records: %u / %u (combined field; %u capsules, "
-                "%u ellipsoids, %u rounded boxes, %u swept tubes)",
+                "%u ellipsoids, %u rounded boxes, %u curved plates, "
+                "%u swept tubes)",
                 diag.dynamicBodyCount, diag.dynamicBodyCapacity,
                 diag.dynamicCapsuleCount, diag.dynamicEllipsoidCount,
-                diag.dynamicRoundedBoxCount, diag.dynamicSweptTubeCount);
+                diag.dynamicRoundedBoxCount, diag.dynamicCurvedPlateCount,
+                diag.dynamicSweptTubeCount);
     ImGui::Text("Surface groups: %u   Active domains: %u",
                 diag.surfaceGroupCount, diag.activeSdfDomainCount);
     ImGui::Text("GPU snapshot: %u bytes", diag.gpuUploadBytes);
@@ -875,13 +877,19 @@ void HumanCharacterStudioWidget::renderFaceEditor() {
     slider("Brow Arch", &face.browArch, 0.0f, 1.0f);
     slider("Brow Thickness", &face.browThickness, 0.0f, 1.0f);
     ImGui::Separator();
-    ImGui::TextDisabled("Procedural eyelashes (individual curved SDF fibres)");
+    ImGui::TextDisabled("Eye detail (eyelid folds, margins, tearline & lashes)");
+    slider("Eyelid Fold Prominence", &face.eyelidFoldProminence, 0.0f, 1.0f);
+    slider("Eyelid Margin Definition", &face.eyelidMarginDefinition, 0.0f, 1.0f);
+    slider("Tearline Appearance", &face.tearlineAppearance, 0.0f, 1.0f);
     slider("Upper Eyelash Density", &face.upperEyelashDensity, 0.0f, 1.0f);
     slider("Lower Eyelash Density", &face.lowerEyelashDensity, 0.0f, 1.0f);
     slider("Eyelash Length", &face.eyelashLength, 0.0f, 1.0f);
     slider("Eyelash Thickness", &face.eyelashThickness, 0.0f, 1.0f);
     slider("Eyelash Curvature", &face.eyelashCurvature, 0.0f, 1.0f);
     slider("Eyelash Variation", &face.eyelashVariation, 0.0f, 1.0f);
+    ImGui::TextDisabled("Individual deterministic curved fibres rooted on the "
+                        "upper/lower lid margins; blink/squint/expression "
+                        "deform roots and orientation with the lids.");
     ImGui::Separator();
     slider("Nose Bridge Height", &face.noseBridgeHeight, 0.0f, 1.0f);
     slider("Nose Bridge Width", &face.noseBridgeWidth, 0.0f, 1.0f);
@@ -972,6 +980,18 @@ void HumanCharacterStudioWidget::renderHandEditor() {
     changed |= ImGui::SliderFloat("Tendon Visibility", &hand.tendonVisibility, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Nail Length", &hand.nailLength, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Nail Width", &hand.nailWidth, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Transverse Curvature",
+                                  &hand.nailTransverseCurvature, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Longitudinal Curvature",
+                                  &hand.nailLongitudinalCurvature, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Plate Thickness",
+                                  &hand.nailThickness, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Free Edge",
+                                  &hand.nailFreeEdge, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Surface Roughness",
+                                  &hand.nailRoughness, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Lunula Visibility",
+                                  &hand.nailLunulaVisibility, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Crease Depth", &hand.creaseDepth, 0.0f, 1.0f);
     ImGui::Separator();
     const char* fingerNames[5] = {"Thumb", "Index", "Middle", "Ring", "Little"};
@@ -1018,6 +1038,18 @@ void HumanCharacterStudioWidget::renderFootEditor() {
     changed |= ImGui::SliderFloat("Ankle Alignment (deg)", &foot.ankleAlignmentDeg, -25.0f, 25.0f);
     changed |= ImGui::SliderFloat("Nail Length", &foot.nailLength, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Nail Width", &foot.nailWidth, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Transverse Curvature",
+                                  &foot.nailTransverseCurvature, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Longitudinal Curvature",
+                                  &foot.nailLongitudinalCurvature, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Plate Thickness",
+                                  &foot.nailThickness, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Free Edge",
+                                  &foot.nailFreeEdge, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Surface Roughness",
+                                  &foot.nailRoughness, 0.0f, 1.0f);
+    changed |= ImGui::SliderFloat("Nail Lunula Visibility",
+                                  &foot.nailLunulaVisibility, 0.0f, 1.0f);
     const char* toeNames[5] = {"Hallux", "Toe 2", "Toe 3", "Toe 4", "Toe 5"};
     for (int i = 0; i < 5; ++i) {
         ImGui::PushID(i);

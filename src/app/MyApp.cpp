@@ -3997,7 +3997,12 @@ enum ValidationSweepField : uint32_t {
     kSweepFineDetail = 1u << 15,
     kSweepMacroColour = 1u << 16,
     kSweepFollicle = 1u << 17,
-    kSweepFreckle = 1u << 18
+    kSweepFreckle = 1u << 18,
+    kSweepGaze = 1u << 19,
+    kSweepFrontalis = 1u << 20,
+    kSweepEyelidFold = 1u << 21,
+    kSweepEyelidMargin = 1u << 22,
+    kSweepTearline = 1u << 23
 };
 
 struct ValidationSweepFrame {
@@ -4022,6 +4027,12 @@ struct ValidationSweepFrame {
     float blinkLeft = 0.0f;
     float blinkRight = 0.0f;
     float squint = 0.0f;
+    float frontalis = 0.0f;
+    float gazeYaw = 0.0f;
+    float gazePitch = 0.0f;
+    float eyelidFold = 0.5f;
+    float eyelidMargin = 0.5f;
+    float tearline = 0.5f;
     float toeCurl = 0.0f;
     const char* mode = nullptr;
     const char* pose = nullptr;
@@ -4218,12 +4229,80 @@ const std::vector<ValidationSweepFrame>& humanAnatomySweepFrames() {
                   {0.95f, -0.12f, -0.02f});
         addKeyDir("keydir_backlight_eyelid", "closeup-skin-eyelid",
                   {0.10f, -0.25f, 0.92f});
+        // Eyelid/eyelash/gaze state validation and nail grazing illumination.
+        auto addFaceState = [&](const char* name, const char* view,
+                                uint32_t flag, float value) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.flags = flag;
+            if (flag == kSweepSquint) frame.squint = value;
+            else if (flag == kSweepFrontalis) frame.frontalis = value;
+            else if (flag == kSweepGaze) frame.gazeYaw = value;
+            else if (flag == kSweepEyelidFold) frame.eyelidFold = value;
+            else if (flag == kSweepEyelidMargin) frame.eyelidMargin = value;
+            else if (flag == kSweepTearline) frame.tearline = value;
+            add(frame);
+        };
+        addFaceState("eye_squint", "closeup-eye-front", kSweepSquint, 1.0f);
+        addFaceState("eye_wide_open", "closeup-eye-front", kSweepFrontalis, 1.0f);
+        addFaceState("eye_fold_low", "closeup-eye-upper-lid", kSweepEyelidFold,
+                     0.05f);
+        addFaceState("eye_fold_high", "closeup-eye-upper-lid", kSweepEyelidFold,
+                     0.95f);
+        addFaceState("eye_margin_low", "closeup-eye-upper-lid",
+                     kSweepEyelidMargin, 0.05f);
+        addFaceState("eye_margin_high", "closeup-eye-upper-lid",
+                     kSweepEyelidMargin, 0.95f);
+        addFaceState("eye_tearline_low", "closeup-eye-lower-lid",
+                     kSweepTearline, 0.05f);
+        addFaceState("eye_tearline_high", "closeup-eye-lower-lid",
+                     kSweepTearline, 0.95f);
+        addFaceState("eye_gaze_left", "closeup-eye-front", kSweepGaze, -30.0f);
+        f.back().gazePitch = 0.0f;
+        addFaceState("eye_gaze_right", "closeup-eye-front", kSweepGaze, 30.0f);
+        f.back().gazePitch = 0.0f;
+        addFaceState("eye_gaze_up", "closeup-eye-front", kSweepGaze, 0.0f);
+        f.back().gazePitch = 24.0f;
+        addFaceState("eye_gaze_down", "closeup-eye-front", kSweepGaze, 0.0f);
+        f.back().gazePitch = -24.0f;
+        addPose("eye_expression_smile", "closeup-eye-front", "smile");
+        addPose("eye_expression_surprise", "closeup-eye-front", "surprise");
+        addPose("eye_expression_sadness", "closeup-eye-front", "sadness");
+        addKeyDir("nail_grazing_left", "closeup-nail-finger-left",
+                  {0.92f, -0.28f, -0.05f});
         return f;
     }();
     return frames;
 }
 
 }  // namespace
+
+void MyApp::setAnatomyKeyDirOverride(bool enabled, const glm::vec3& dir) {
+    if (enabled) {
+        if (glm::length(dir) <= 1.0e-4f) return;
+        if (!anatomyKeyDirBaselineValid_) {
+            if (lighting::LightCollection* lights = activeLightCollection()) {
+                lights->withFirstDirectional(
+                    [&](const lighting::DirectionalLight& light) {
+                        anatomyKeyDirBaseline_ = light.getDirection();
+                        anatomyKeyDirBaselineValid_ = true;
+                    });
+            }
+        }
+        anatomyKeyDirOverride_ = glm::normalize(dir);
+        anatomyKeyDirOverrideActive_ = true;
+        return;
+    }
+    anatomyKeyDirOverrideActive_ = false;
+    if (!anatomyKeyDirBaselineValid_) return;
+    if (lighting::LightCollection* lights = activeLightCollection()) {
+        lights->withFirstDirectional(
+            [&](lighting::DirectionalLight& light) {
+                light.setDirection(anatomyKeyDirBaseline_);
+            });
+    }
+}
 
 void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
     if (!humanCharacterController_.configured()) return;
@@ -4266,6 +4345,15 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             edit.face.blinkLeft = base.face.blinkLeft;
             edit.face.blinkRight = base.face.blinkRight;
             edit.face.squint = base.face.squint;
+            edit.face.frontalis = base.face.frontalis;
+            edit.face.gazeYawDeg = base.face.gazeYawDeg;
+            edit.face.gazePitchDeg = base.face.gazePitchDeg;
+            edit.face.eyelidOpenLeft = base.face.eyelidOpenLeft;
+            edit.face.eyelidOpenRight = base.face.eyelidOpenRight;
+            edit.face.eyelidFoldProminence = base.face.eyelidFoldProminence;
+            edit.face.eyelidMarginDefinition =
+                base.face.eyelidMarginDefinition;
+            edit.face.tearlineAppearance = base.face.tearlineAppearance;
             edit.leftFoot.toeCurl = base.leftFoot.toeCurl;
             edit.rightFoot.toeCurl = base.rightFoot.toeCurl;
             const uint32_t flags = sweepFrame->flags;
@@ -4276,7 +4364,9 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
                 kSweepFreckle)) != 0u;
             const bool faceChanged = (flags & (kSweepUpperLash |
                 kSweepLowerLash | kSweepBlinkLeft | kSweepBlinkRight |
-                kSweepSquint)) != 0u;
+                kSweepSquint | kSweepGaze | kSweepFrontalis |
+                kSweepEyelidFold | kSweepEyelidMargin |
+                kSweepTearline)) != 0u;
             const bool feetChanged = (flags & kSweepToeCurl) != 0u;
             if (flags & kSweepMelanin) edit.skin.melanin = sweepFrame->melanin;
             if (flags & kSweepRoughness) edit.skin.roughness = sweepFrame->roughness;
@@ -4305,6 +4395,18 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             if (flags & kSweepBlinkLeft) edit.face.blinkLeft = sweepFrame->blinkLeft;
             if (flags & kSweepBlinkRight) edit.face.blinkRight = sweepFrame->blinkRight;
             if (flags & kSweepSquint) edit.face.squint = sweepFrame->squint;
+            if (flags & kSweepFrontalis)
+                edit.face.frontalis = sweepFrame->frontalis;
+            if (flags & kSweepGaze) {
+                edit.face.gazeYawDeg = sweepFrame->gazeYaw;
+                edit.face.gazePitchDeg = sweepFrame->gazePitch;
+            }
+            if (flags & kSweepEyelidFold)
+                edit.face.eyelidFoldProminence = sweepFrame->eyelidFold;
+            if (flags & kSweepEyelidMargin)
+                edit.face.eyelidMarginDefinition = sweepFrame->eyelidMargin;
+            if (flags & kSweepTearline)
+                edit.face.tearlineAppearance = sweepFrame->tearline;
             if (flags & kSweepToeCurl) {
                 edit.leftFoot.toeCurl.fill(sweepFrame->toeCurl);
                 edit.rightFoot.toeCurl.fill(sweepFrame->toeCurl);
@@ -4319,6 +4421,31 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             if (sweepFrame->pose) posePresetFromKey(sweepFrame->pose, preset);
             humanCharacterController_.applyPosePreset(preset);
             humanCharacterAppliedPoseKey_ = posePresetKey(preset);
+            // Pose presets reset facial expression weights; re-apply
+            // frame-specific facial state after the pose so blink, squint,
+            // wide-open, gaze, fold/margin/tearline and lash edits survive.
+            if (flags & kSweepUpperLash)
+                edit.face.upperEyelashDensity = sweepFrame->upperLash;
+            if (flags & kSweepLowerLash)
+                edit.face.lowerEyelashDensity = sweepFrame->lowerLash;
+            if (flags & kSweepBlinkLeft)
+                edit.face.blinkLeft = sweepFrame->blinkLeft;
+            if (flags & kSweepBlinkRight)
+                edit.face.blinkRight = sweepFrame->blinkRight;
+            if (flags & kSweepSquint)
+                edit.face.squint = sweepFrame->squint;
+            if (flags & kSweepFrontalis)
+                edit.face.frontalis = sweepFrame->frontalis;
+            if (flags & kSweepGaze) {
+                edit.face.gazeYawDeg = sweepFrame->gazeYaw;
+                edit.face.gazePitchDeg = sweepFrame->gazePitch;
+            }
+            if (flags & kSweepEyelidFold)
+                edit.face.eyelidFoldProminence = sweepFrame->eyelidFold;
+            if (flags & kSweepEyelidMargin)
+                edit.face.eyelidMarginDefinition = sweepFrame->eyelidMargin;
+            if (flags & kSweepTearline)
+                edit.face.tearlineAppearance = sweepFrame->tearline;
             if (skinChanged || faceChanged || feetChanged) {
                 uint64_t dirty = 0;
                 if (skinChanged) dirty |= kAllCharacterRegionsMask;
@@ -4342,11 +4469,9 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
                 humanCharacterController_.commitAnatomyEdit(dirty);
             }
             if (sweepFrame->hasKeyDir) {
-                glm::vec3 dir = sweepFrame->keyDir;
-                if (glm::length(dir) > 1.0e-4f) {
-                    anatomyKeyDirOverride_ = glm::normalize(dir);
-                    anatomyKeyDirOverrideActive_ = true;
-                }
+                setAnatomyKeyDirOverride(true, sweepFrame->keyDir);
+            } else {
+                setAnatomyKeyDirOverride(false);
             }
             std::cout << "[HumanCharacter] validation sweep frame="
                       << frameIndex << " name=" << sweepFrame->name
@@ -4561,8 +4686,7 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             if (std::sscanf(value, "%f,%f,%f", &x, &y, &z) == 3) {
                 glm::vec3 dir(x, y, z);
                 if (glm::length(dir) > 1.0e-4f) {
-                    anatomyKeyDirOverride_ = glm::normalize(dir);
-                    anatomyKeyDirOverrideActive_ = true;
+                    setAnatomyKeyDirOverride(true, dir);
                 }
             }
         }
