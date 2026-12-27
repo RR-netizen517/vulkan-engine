@@ -33,6 +33,10 @@ struct CharacterPrimitive {
     CharacterBoneId bone = CharacterBoneId::Root;
     CharacterRegion region = CharacterRegion::Head;
     float blendRadius = 0.0f;
+    // Explicit geometric surface/connectivity group (0 = legacy layer group;
+    // see CharacterSurfaceGroupId). Regions are editing/deformation tags and
+    // are intentionally not used as connectivity keys.
+    uint32_t surfaceGroup = 0u;
     float bevel = 0.0f;
     uint32_t depthLayer = 0;  // muscle depth: 0 superficial, 1 intermediate, 2 deep
     std::vector<CharacterSweepSample> sweep;

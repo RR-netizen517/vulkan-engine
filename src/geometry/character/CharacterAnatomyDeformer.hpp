@@ -15,6 +15,7 @@
 #include "src/core/character/SkeletonPose.hpp"
 #include "src/geometry/character/CharacterAnatomyDeformerDiagnostics.hpp"
 #include "src/geometry/character/CharacterPrimitive.hpp"
+#include "src/geometry/character/CharacterSdfModel.hpp"
 
 // Multilayer anatomy evaluator/deformer. Caches per-region deformed
 // primitives, rebuilds only dirty granular regions on profile edits (e.g.
@@ -53,6 +54,9 @@ public:
     const CharacterAnatomyDeformerDiagnostics& diagnostics() const {
         return diagnostics_;
     }
+    const CharacterSdfModel& sdfModel() const { return model_; }
+    uint32_t surfaceGroupCount() const { return model_.surfaceGroupCount(); }
+    uint32_t domainCount() const { return model_.domainCount(); }
 
     // Layered SDF evaluation in character space (rest-walk metres, root at
     // pose root). Smooth union within a layer, hard min across layers.
@@ -84,5 +88,6 @@ private:
     std::array<std::vector<CharacterPrimitive>, kCharacterRegionCount>
         regionPrimitives_;
     std::vector<CharacterPrimitive> allPrimitives_;
+    CharacterSdfModel model_;
     CharacterAnatomyDeformerDiagnostics diagnostics_;
 };

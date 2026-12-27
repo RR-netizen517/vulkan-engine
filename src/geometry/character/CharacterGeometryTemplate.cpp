@@ -210,6 +210,7 @@ void CharacterGeometryTemplate::sanitizeAndComputeBounds() {
     const float pad = 0.002f + maxBlend * 0.25f;
     localBoundsMin = any ? mn - glm::vec3(pad) : glm::vec3(0.0f);
     localBoundsMax = any ? mx + glm::vec3(pad) : glm::vec3(0.0f);
+    model_.build(primitives, 1.0f);
 }
 
 float CharacterGeometryTemplate::smoothMinDistance(float a, float b,
@@ -230,10 +231,15 @@ float CharacterGeometryTemplate::evaluatePrimitive(
         const glm::vec3 safe(std::max(p.radii.x, 1.0e-5f),
                              std::max(p.radii.y, 1.0e-5f),
                              std::max(p.radii.z, 1.0e-5f));
-        const float k = glm::length(q / safe);
-        // Conservative signed distance: (k - 1) * min radius underestimates
-        // the true distance for non-spherical ellipsoids.
-        return (k - 1.0f) * std::min(safe.x, std::min(safe.y, safe.z));
+        // First-order ellipsoid distance (IQ approximation) regularized
+        // inside the core so the field stays continuous at the centre.
+        const float minR = std::min(safe.x, std::min(safe.y, safe.z));
+        const float k0 = glm::length(q / safe);
+        const float k1 = glm::length(q / (safe * safe));
+        const float s = k1 > 1.0e-9f ? k0 / k1 : minR;
+        const float t = std::clamp((k0 - 0.35f) / 0.50f, 0.0f, 1.0f);
+        const float w = t * t * (3.0f - 2.0f * t);
+        return (k0 - 1.0f) * glm::mix(minR, s, w);
     }
     if (p.kind == CharacterPrimitiveKind::RoundedBox) {
         const glm::vec3 half(std::max(p.radii.x, 1.0e-5f),
@@ -313,84 +319,31 @@ void CharacterGeometryTemplate::computePrimitiveBounds(
 
 float CharacterGeometryTemplate::evaluateLocal(
     const glm::vec3& localPoint) const {
-    if (primitives.empty()) return 1.0e30f;
-    std::array<float, kAnatomicalLayerCount> layerDistance;
-    layerDistance.fill(1.0e30f);
-    std::array<bool, kAnatomicalLayerCount> layerUsed{};
-    for (const CharacterPrimitive& p : primitives) {
-        const size_t li = static_cast<size_t>(p.layer);
-        if (li >= kAnatomicalLayerCount) continue;
-        const float d = evaluatePrimitive(p, localPoint);
-        if (!layerUsed[li]) {
-            layerDistance[li] = d;
-            layerUsed[li] = true;
-        } else if (p.blendRadius > 0.0f) {
-            layerDistance[li] = smoothMinDistance(layerDistance[li], d,
-                                                  p.blendRadius);
-        } else {
-            layerDistance[li] = std::min(layerDistance[li], d);
-        }
-    }
-    float result = 1.0e30f;
-    for (size_t li = 0; li < kAnatomicalLayerCount; ++li) {
-        if (layerUsed[li]) result = std::min(result, layerDistance[li]);
-    }
-    return result;
+    return model_.evaluate(localPoint, kAllAnatomicalLayersMask);
 }
 
 float CharacterGeometryTemplate::evaluateLayerLocal(
     const glm::vec3& localPoint, AnatomicalLayer layer) const {
-    const size_t wanted = static_cast<size_t>(layer);
-    if (wanted >= kAnatomicalLayerCount) return 1.0e30f;
-    float value = 1.0e30f;
-    bool used = false;
-    for (const CharacterPrimitive& p : primitives) {
-        if (p.layer != layer) continue;
-        const float d = evaluatePrimitive(p, localPoint);
-        if (!used) {
-            value = d;
-            used = true;
-        } else if (p.blendRadius > 0.0f) {
-            value = smoothMinDistance(value, d, p.blendRadius);
-        } else {
-            value = std::min(value, d);
-        }
-    }
-    return value;
+    return model_.evaluateLayer(localPoint, layer);
 }
 
 float CharacterGeometryTemplate::evaluateLocalWithLayer(
     const glm::vec3& localPoint, AnatomicalLayer& outLayer) const {
-    std::array<float, kAnatomicalLayerCount> layerDistance;
-    layerDistance.fill(1.0e30f);
-    std::array<bool, kAnatomicalLayerCount> layerUsed{};
-    for (const CharacterPrimitive& p : primitives) {
-        const size_t li = static_cast<size_t>(p.layer);
-        if (li >= kAnatomicalLayerCount) continue;
-        const float d = evaluatePrimitive(p, localPoint);
-        if (!layerUsed[li]) {
-            layerDistance[li] = d;
-            layerUsed[li] = true;
-        } else if (p.blendRadius > 0.0f) {
-            layerDistance[li] = smoothMinDistance(layerDistance[li], d,
-                                                  p.blendRadius);
-        } else {
-            layerDistance[li] = std::min(layerDistance[li], d);
-        }
-    }
-    float best = 1.0e30f;
-    AnatomicalLayer bestLayer = AnatomicalLayer::SkinDermis;
-    bool any = false;
-    for (size_t li = 0; li < kAnatomicalLayerCount; ++li) {
-        if (!layerUsed[li]) continue;
-        if (!any || layerDistance[li] < best) {
-            best = layerDistance[li];
-            bestLayer = static_cast<AnatomicalLayer>(li);
-            any = true;
-        }
-    }
-    outLayer = bestLayer;
-    return any ? best : 1.0e30f;
+    CharacterMaterialStyle style = CharacterMaterialStyle::Skin;
+    uint32_t group = 0u;
+    return model_.evaluateWithLayerAndStyle(localPoint,
+                                            kAllAnatomicalLayersMask, outLayer,
+                                            style, group);
+}
+
+float CharacterGeometryTemplate::evaluateLocalWithStyle(
+    const glm::vec3& localPoint, AnatomicalLayer& outLayer,
+    CharacterMaterialStyle& outStyle, uint32_t* outSurfaceGroup) const {
+    uint32_t group = 0u;
+    const float d = model_.evaluateWithLayerAndStyle(
+        localPoint, kAllAnatomicalLayersMask, outLayer, outStyle, group);
+    if (outSurfaceGroup) *outSurfaceGroup = group;
+    return d;
 }
 
 glm::vec3 CharacterGeometryTemplate::normalLocal(
@@ -398,18 +351,11 @@ glm::vec3 CharacterGeometryTemplate::normalLocal(
     const glm::vec3 size = localBoundsMax - localBoundsMin;
     const float extent = std::max(size.x, std::max(size.y, size.z));
     const float eps = std::max(0.0005f, extent * 0.001f);
-    // Central differences give symmetric, stable gradients across smooth
-    // union seams and swept-tube segment boundaries.
-    const float fx = evaluateLocal(localPoint + glm::vec3(eps, 0.0f, 0.0f)) -
-                     evaluateLocal(localPoint - glm::vec3(eps, 0.0f, 0.0f));
-    const float fy = evaluateLocal(localPoint + glm::vec3(0.0f, eps, 0.0f)) -
-                     evaluateLocal(localPoint - glm::vec3(0.0f, eps, 0.0f));
-    const float fz = evaluateLocal(localPoint + glm::vec3(0.0f, 0.0f, eps)) -
-                     evaluateLocal(localPoint - glm::vec3(0.0f, 0.0f, eps));
-    glm::vec3 gradient(fx, fy, fz);
-    const float length = glm::length(gradient);
-    if (!(length > 1.0e-8f)) return glm::vec3(0.0f, 1.0f, 0.0f);
-    return gradient / length;
+    glm::vec3 normal(0.0f, 1.0f, 0.0f);
+    if (!model_.evaluateNormal(localPoint, normal, kAllAnatomicalLayersMask,
+                               eps))
+        return glm::vec3(0.0f, 1.0f, 0.0f);
+    return normal;
 }
 
 float CharacterGeometryTemplate::conservativeWorldDistance(
@@ -435,7 +381,7 @@ uint64_t CharacterGeometryTemplate::computeContentHash() const {
             << p.rotation.z << "," << p.rotation.w
             << "|" << p.radii.x << "," << p.radii.y << "," << p.radii.z
             << "|" << p.blendRadius << "|" << p.bevel
-            << "|" << p.depthLayer;
+            << "|" << p.depthLayer << "|" << p.surfaceGroup;
         if (p.kind == CharacterPrimitiveKind::SweptTube) {
             out << "|s" << p.sweep.size();
             for (const CharacterSweepSample& s : p.sweep) {

@@ -8,6 +8,7 @@
 #include "src/core/character/AnatomicalLayer.hpp"
 #include "src/core/character/GeometryTemplateKey.hpp"
 #include "src/geometry/character/CharacterPrimitive.hpp"
+#include "src/geometry/character/CharacterSdfModel.hpp"
 
 // Immutable reusable organic SDF geometry template. Every region instance
 // references a key in CharacterGeometryLibrary; evaluation is local and
@@ -31,6 +32,13 @@ public:
                              AnatomicalLayer layer) const;
     float evaluateLocalWithLayer(const glm::vec3& localPoint,
                                  AnatomicalLayer& outLayer) const;
+    float evaluateLocalWithStyle(const glm::vec3& localPoint,
+                                 AnatomicalLayer& outLayer,
+                                 CharacterMaterialStyle& outStyle,
+                                 uint32_t* outSurfaceGroup = nullptr) const;
+    uint32_t surfaceGroupCount() const { return model_.surfaceGroupCount(); }
+    uint32_t domainCount() const { return model_.domainCount(); }
+    const CharacterSdfModel& sdfModel() const { return model_; }
     glm::vec3 normalLocal(const glm::vec3& localPoint) const;
     float conservativeWorldDistance(float localDistance,
                                     const glm::vec3& scale) const;
@@ -41,4 +49,7 @@ public:
                                    const glm::vec3& localPoint);
     static void computePrimitiveBounds(const CharacterPrimitive& primitive,
                                        glm::vec3& outMin, glm::vec3& outMax);
+
+private:
+    CharacterSdfModel model_;
 };

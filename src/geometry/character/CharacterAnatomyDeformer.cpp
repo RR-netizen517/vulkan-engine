@@ -61,6 +61,7 @@ bool CharacterAnatomyDeformer::configure(
     lastTime_ = 0.0f;
     for (auto& v : regionPrimitives_) v.clear();
     allPrimitives_.clear();
+    model_.clear();
     diagnostics_.reset();
     diagnostics_.configured = true;
     return true;
@@ -196,6 +197,8 @@ bool CharacterAnatomyDeformer::update(const SkeletonPose& pose,
             }
         }
         diagnostics_.version++;
+        model_.build(allPrimitives_,
+                     profile_.morphology.effectiveSurfaceBlendScale());
     }
     diagnostics_.lastRebuiltRegionCount = rebuiltCount;
     diagnostics_.totalPrimitiveCount =
@@ -212,91 +215,31 @@ bool CharacterAnatomyDeformer::update(const SkeletonPose& pose,
 
 float CharacterAnatomyDeformer::evaluateSdf(const glm::vec3& point,
                                              uint32_t layerMask) const {
-    if (allPrimitives_.empty() || layerMask == 0u) return 1.0e30f;
-    std::array<float, kAnatomicalLayerCount> layerDistance;
-    layerDistance.fill(1.0e30f);
-    std::array<bool, kAnatomicalLayerCount> used{};
-    for (const CharacterPrimitive& p : allPrimitives_) {
-        const size_t li = static_cast<size_t>(p.layer);
-        if (li >= kAnatomicalLayerCount) continue;
-        if ((layerMask & (1u << li)) == 0u) continue;
-        const float d = CharacterGeometryTemplate::evaluatePrimitive(p, point);
-        if (!used[li]) {
-            layerDistance[li] = d;
-            used[li] = true;
-        } else if (p.blendRadius > 0.0f) {
-            layerDistance[li] = CharacterGeometryTemplate::smoothMinDistance(
-                layerDistance[li], d, p.blendRadius);
-        } else {
-            layerDistance[li] = std::min(layerDistance[li], d);
-        }
-    }
-    float result = 1.0e30f;
-    for (size_t li = 0; li < kAnatomicalLayerCount; ++li) {
-        if (used[li]) result = std::min(result, layerDistance[li]);
-    }
-    return result;
+    if (!model_.valid() || layerMask == 0u) return 1.0e30f;
+    return model_.evaluate(point, layerMask);
 }
 
 float CharacterAnatomyDeformer::evaluateLayerSdf(
     const glm::vec3& point, AnatomicalLayer layer) const {
-    const size_t wanted = static_cast<size_t>(layer);
-    if (wanted >= kAnatomicalLayerCount) return 1.0e30f;
-    float result = 1.0e30f;
-    bool used = false;
-    for (const CharacterPrimitive& p : allPrimitives_) {
-        if (p.layer != layer) continue;
-        const float d = CharacterGeometryTemplate::evaluatePrimitive(p, point);
-        if (!used) {
-            result = d;
-            used = true;
-        } else if (p.blendRadius > 0.0f) {
-            result = CharacterGeometryTemplate::smoothMinDistance(
-                result, d, p.blendRadius);
-        } else {
-            result = std::min(result, d);
-        }
-    }
-    return result;
+    if (!model_.valid()) return 1.0e30f;
+    return model_.evaluateLayer(point, layer);
 }
 
 void CharacterAnatomyDeformer::evaluateLayerDistances(
     const glm::vec3& point,
     std::array<float, kAnatomicalLayerCount>& outDistances) const {
-    outDistances.fill(1.0e30f);
-    std::array<bool, kAnatomicalLayerCount> used{};
-    for (const CharacterPrimitive& p : allPrimitives_) {
-        const size_t li = static_cast<size_t>(p.layer);
-        if (li >= kAnatomicalLayerCount) continue;
-        const float d = CharacterGeometryTemplate::evaluatePrimitive(p, point);
-        if (!used[li]) {
-            outDistances[li] = d;
-            used[li] = true;
-        } else if (p.blendRadius > 0.0f) {
-            outDistances[li] = CharacterGeometryTemplate::smoothMinDistance(
-                outDistances[li], d, p.blendRadius);
-        } else {
-            outDistances[li] = std::min(outDistances[li], d);
-        }
+    if (!model_.valid()) {
+        outDistances.fill(1.0e30f);
+        return;
     }
+    model_.evaluateLayerDistances(point, outDistances);
 }
 
 bool CharacterAnatomyDeformer::evaluateNormal(const glm::vec3& point,
                                               glm::vec3& outNormal,
                                               uint32_t layerMask) const {
-    if (allPrimitives_.empty()) return false;
-    const float eps = 0.0007f;
-    const float fx = evaluateSdf(point + glm::vec3(eps, 0.0f, 0.0f), layerMask) -
-                     evaluateSdf(point - glm::vec3(eps, 0.0f, 0.0f), layerMask);
-    const float fy = evaluateSdf(point + glm::vec3(0.0f, eps, 0.0f), layerMask) -
-                     evaluateSdf(point - glm::vec3(0.0f, eps, 0.0f), layerMask);
-    const float fz = evaluateSdf(point + glm::vec3(0.0f, 0.0f, eps), layerMask) -
-                     evaluateSdf(point - glm::vec3(0.0f, 0.0f, eps), layerMask);
-    glm::vec3 gradient(fx, fy, fz);
-    const float len = glm::length(gradient);
-    if (!(len > 1.0e-10f)) return false;
-    outNormal = gradient / len;
-    return true;
+    if (!model_.valid() || layerMask == 0u) return false;
+    return model_.evaluateNormal(point, outNormal, layerMask, 0.0007f);
 }
 
 float CharacterAnatomyDeformer::conservativeStep(float approximateDistance,
