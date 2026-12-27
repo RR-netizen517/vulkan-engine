@@ -43,6 +43,7 @@ const char* kSections[] = {
     "Hand Editor",
     "Foot Editor",
     "Pose and Expression Presets",
+    "Biomechanics & Movement",
     "Anatomy Explorer",
     "Validation Cameras",
     "Character Diagnostics",
@@ -169,8 +170,9 @@ void HumanCharacterStudioWidget::render() {
         case 12: renderHandEditor(); break;
         case 13: renderFootEditor(); break;
         case 14: renderPresetsEditor(); break;
-        case 15: renderAnatomyExplorer(); break;
-        case 16: renderValidationCameras(); break;
+        case 15: renderBiomechanicsEditor(); break;
+        case 16: renderAnatomyExplorer(); break;
+        case 17: renderValidationCameras(); break;
         default: renderDiagnostics(); break;
     }
 }
@@ -1196,6 +1198,228 @@ void HumanCharacterStudioWidget::renderPresetsEditor() {
                 controller_->leftEyeBlink(), controller_->rightEyeBlink());
 }
 
+void HumanCharacterStudioWidget::renderBiomechanicsEditor() {
+    CharacterAnatomyProfile& profile = controller_->editProfile();
+    CharacterBiomechanicsProfile& bio = profile.biomechanics;
+    ImGui::TextDisabled("Deterministic musculoskeletal approximation "
+                        "(analytic activation, coupling, soft tissue, folds)");
+    bool bioChanged = false;
+    bioChanged |= ImGui::SliderFloat("Pose Activation Gain",
+                                     &bio.poseActivationGain, 0.0f, 2.0f);
+    bioChanged |= ImGui::SliderFloat("Antagonist Co-contraction",
+                                     &bio.antagonistCoContraction, 0.0f, 0.75f);
+    bioChanged |= ImGui::SliderFloat("Soft Tissue Compliance",
+                                     &bio.softTissueCompliance, 0.0f, 1.0f);
+    bioChanged |= ImGui::SliderFloat("Joint Fold Strength",
+                                     &bio.jointFoldStrength, 0.0f, 1.0f);
+    bioChanged |= ImGui::SliderFloat("Skin Tension Coupling",
+                                     &bio.skinTensionCoupling, 0.0f, 1.0f);
+    bioChanged |= ImGui::SliderFloat("Corrective Constraint Strength",
+                                     &bio.correctiveConstraintStrength,
+                                     0.0f, 1.0f);
+    bioChanged |= ImGui::Checkbox("Automatic Pose Activation",
+                                  &bio.automaticActivationEnabled);
+    bioChanged |= ImGui::Checkbox("Corrective Constraints",
+                                  &bio.correctiveConstraintsEnabled);
+    if (bioChanged)
+        controller_->commitAnatomyEdit(kAllCharacterRegionsMask);
+    if (ImGui::Button("Reset Biomechanics & Activation"))
+        controller_->resetBiomechanicsControls();
+    ImGui::SameLine();
+    if (ImGui::Button("Clear Explicit Activation"))
+        controller_->clearMuscleActivationOverrides();
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Anatomy / deformation layer presets");
+    if (ImGui::Button("Full Anatomy"))
+        controller_->setVisualizationLayers(
+            CharacterVisualizationMode::Complete, 0u);
+    ImGui::SameLine();
+    if (ImGui::Button("Skeleton"))
+        controller_->setVisualizationLayers(CharacterVisualizationMode::Skeleton, 0u);
+    ImGui::SameLine();
+    if (ImGui::Button("Muscles"))
+        controller_->setVisualizationLayers(CharacterVisualizationMode::Muscles, 0u);
+    if (ImGui::Button("Skin Only"))
+        controller_->setVisualizationLayers(CharacterVisualizationMode::Skin, 0u);
+    ImGui::SameLine();
+    if (ImGui::Button("Skin + Muscle"))
+        controller_->setVisualizationLayers(
+            CharacterVisualizationMode::JointDeformation,
+            characterVisualizationLayerMask(CharacterVisualizationMode::Skin) |
+                anatomicalLayerBit(AnatomicalLayer::Muscle) |
+                anatomicalLayerBit(AnatomicalLayer::Tendon));
+    ImGui::SameLine();
+    if (ImGui::Button("Joint Deformation"))
+        controller_->setVisualizationLayers(
+            CharacterVisualizationMode::JointDeformation, 0u);
+    if (ImGui::Button("Facial"))
+        controller_->setVisualizationLayers(CharacterVisualizationMode::Facial, 0u);
+    ImGui::SameLine();
+    if (ImGui::Button("Restore All Layers")) {
+        controller_->editProfile().visibleLayerMask =
+            kAllAnatomicalLayersMask;
+        controller_->commitAnatomyEdit(0);
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Full-body validation poses");
+    static const PosePreset kPoses[] = {
+        PosePreset::Neutral, PosePreset::RelaxedStanding,
+        PosePreset::ArmsRaised, PosePreset::ArmsExtended,
+        PosePreset::Squatting, PosePreset::DeepSquat, PosePreset::Lunge,
+        PosePreset::Kneeling, PosePreset::Sitting, PosePreset::ForwardBending,
+        PosePreset::BackwardExtension, PosePreset::LateralBending,
+        PosePreset::TorsoRotation, PosePreset::CombinedBendRotation,
+        PosePreset::OneLegBalance, PosePreset::HeadRotation};
+    const int poseCount = static_cast<int>(sizeof(kPoses) / sizeof(kPoses[0]));
+    for (int i = 0; i < poseCount; ++i) {
+        if (ImGui::Button(posePresetDisplayName(kPoses[i])))
+            controller_->applyPosePreset(kPoses[i]);
+        if (i + 1 < poseCount && (i % 3) != 2) ImGui::SameLine();
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Joint articulation");
+    const CharacterSkeleton& skeleton = controller_->character().skeleton();
+    selectedBone_ = std::clamp(selectedBone_, 0,
+                               static_cast<int>(skeleton.boneCount()) - 1);
+    if (ImGui::BeginCombo("Joint",
+                          characterBoneDisplayName(
+                              skeleton.boneAt(static_cast<size_t>(selectedBone_)).id))) {
+        for (size_t i = 0; i < skeleton.boneCount(); ++i) {
+            const SkeletonBone& b = skeleton.boneAt(i);
+            if (ImGui::Selectable(characterBoneDisplayName(b.id),
+                                  static_cast<int>(i) == selectedBone_))
+                selectedBone_ = static_cast<int>(i);
+        }
+        ImGui::EndCombo();
+    }
+    SkeletonPose& pose = controller_->character().pose();
+    const CharacterBoneId joint = skeleton.boneAt(
+        static_cast<size_t>(selectedBone_)).id;
+    glm::vec3 euler = glm::degrees(glm::eulerAngles(
+        pose.localRotations[static_cast<size_t>(joint)]));
+    if (ImGui::DragFloat3("Joint Euler (deg)", &euler.x, 0.5f, -180.0f,
+                          180.0f)) {
+        pose.localRotations[static_cast<size_t>(joint)] =
+            quatFromEulerDeg(euler.x, euler.y, euler.z);
+        controller_->commitPoseEdit();
+    }
+    const auto& jointDef = skeleton.boneAt(static_cast<size_t>(selectedBone_)).joint;
+    ImGui::TextDisabled("Limits X [%.0f, %.0f]  Y [%.0f, %.0f]  Z [%.0f, %.0f]",
+                        jointDef.limitMinDeg.x, jointDef.limitMaxDeg.x,
+                        jointDef.limitMinDeg.y, jointDef.limitMaxDeg.y,
+                        jointDef.limitMinDeg.z, jointDef.limitMaxDeg.z);
+    if (ImGui::Button("Reset Joint"))
+        controller_->applyPosePreset(PosePreset::RelaxedStanding);
+    ImGui::SameLine();
+    if (ImGui::Button("Neutral Pose"))
+        controller_->applyPosePreset(PosePreset::Neutral);
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Hand & foot poses");
+    for (size_t g = 0; g < kHandGestureCount; ++g) {
+        const auto gesture = static_cast<HandGesture>(g);
+        ImGui::PushID(static_cast<int>(g) + 500);
+        if (ImGui::Button(handGestureDisplayName(gesture))) {
+            controller_->setHandGesture(true, gesture);
+            controller_->setHandGesture(false, gesture);
+        }
+        ImGui::PopID();
+        if (g + 1 < kHandGestureCount && (g % 3) != 2) ImGui::SameLine();
+    }
+    ImGui::PushID(900);
+    if (ImGui::Button("Foot Dorsiflexion")) {
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftAnkle)] =
+            quatFromEulerDeg(22.0f, 0.0f, 0.0f);
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::RightAnkle)] =
+            quatFromEulerDeg(22.0f, 0.0f, 0.0f);
+        controller_->commitPoseEdit();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Foot Plantarflexion")) {
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftAnkle)] =
+            quatFromEulerDeg(-24.0f, 0.0f, 0.0f);
+        pose.localRotations[static_cast<size_t>(CharacterBoneId::RightAnkle)] =
+            quatFromEulerDeg(-24.0f, 0.0f, 0.0f);
+        controller_->commitPoseEdit();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Toes Flat")) {
+        controller_->editProfile().leftFoot.toeCurl.fill(0.0f);
+        controller_->editProfile().rightFoot.toeCurl.fill(0.0f);
+        uint64_t mask = characterRegionBit(CharacterRegion::LeftFoot) |
+                        characterRegionBit(CharacterRegion::RightFoot) |
+                        characterRegionBit(CharacterRegion::LeftFootToes) |
+                        characterRegionBit(CharacterRegion::RightFootToes);
+        controller_->commitAnatomyEdit(mask);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Toes Curled")) {
+        controller_->editProfile().leftFoot.toeCurl.fill(0.55f);
+        controller_->editProfile().rightFoot.toeCurl.fill(0.55f);
+        uint64_t mask = characterRegionBit(CharacterRegion::LeftFoot) |
+                        characterRegionBit(CharacterRegion::RightFoot) |
+                        characterRegionBit(CharacterRegion::LeftFootToes) |
+                        characterRegionBit(CharacterRegion::RightFootToes);
+        controller_->commitAnatomyEdit(mask);
+    }
+    ImGui::PopID();
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Antagonistic activation (explicit overrides)");
+    struct Pair { const char* label; const char* a; const char* b; };
+    static const Pair kPairs[] = {
+        {"Left elbow", "BicepsLeft", "TricepsLeft"},
+        {"Right elbow", "BicepsRight", "TricepsRight"},
+        {"Left knee", "QuadricepsLeft", "HamstringsLeft"},
+        {"Right knee", "QuadricepsRight", "HamstringsRight"},
+    };
+    for (const Pair& pair : kPairs) {
+        float a = controller_->muscleActivationByAlias(pair.a);
+        float b = controller_->muscleActivationByAlias(pair.b);
+        ImGui::PushID(pair.label);
+        ImGui::TextDisabled("%s (effective %.2f / %.2f)",
+                            pair.label,
+                            controller_->effectiveMuscleActivationByAlias(pair.a),
+                            controller_->effectiveMuscleActivationByAlias(pair.b));
+        if (ImGui::SliderFloat(pair.a, &a, 0.0f, 1.0f, "%.2f"))
+            controller_->setMuscleActivationByAlias(pair.a, a);
+        ImGui::SameLine();
+        if (ImGui::SliderFloat(pair.b, &b, 0.0f, 1.0f, "%.2f"))
+            controller_->setMuscleActivationByAlias(pair.b, b);
+        ImGui::PopID();
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Self-intersection & corrective diagnostics");
+    const CharacterIntersectionReport& report = controller_->intersectionReport();
+    ImGui::Text("Issues: %zu   Max penetration: %.1f mm   Analysis: %.2f ms",
+                report.issues.size(), report.maxPenetration * 1000.0f,
+                controller_->diagnostics().lastIntersectionAnalysisMs);
+    ImGui::Text("Last pose corrections: %u   Regions rebuilt: %u   "
+                "Unitary/partial rebuilds: %llu/%llu",
+                controller_->lastPoseCorrectionCount(),
+                controller_->diagnostics().lastRebuiltRegionCount,
+                static_cast<unsigned long long>(
+                    controller_->diagnostics().fullUnitaryRebuilds),
+                static_cast<unsigned long long>(
+                    controller_->diagnostics().partialPoseRebuilds));
+    if (ImGui::Button("Analyze Self-Intersections Now"))
+        controller_->analyzeSelfIntersections();
+    const size_t shown = std::min<size_t>(report.issues.size(), 6u);
+    for (size_t i = 0; i < shown; ++i) {
+        const CharacterIntersection& issue = report.issues[i];
+        ImGui::Text("  %s: %s / %s  %.1f mm", issue.pairKey.c_str(),
+                    characterRegionDisplayName(issue.regionA),
+                    characterRegionDisplayName(issue.regionB),
+                    issue.penetration * 1000.0f);
+    }
+    if (report.issues.empty())
+        ImGui::TextDisabled("No severe surface intersections in the current pose.");
+}
+
 void HumanCharacterStudioWidget::renderAnatomyExplorer() {
     const auto& landmarks = controller_->landmarks();
     const auto& muscles = controller_->muscleCatalogue();
@@ -1346,6 +1570,18 @@ void HumanCharacterStudioWidget::renderDiagnostics() {
                                     static_cast<AnatomicalLayer>(i)),
                     d.anatomyLayerCounts[i]);
     }
+    ImGui::Separator();
+    ImGui::Text("Biomechanics timing: deformer %.3f ms (regions %.3f, "
+                "model %.3f)  intersections %.3f ms",
+                d.lastDeformerUpdateMs, d.lastRegionBuildMs,
+                d.lastModelBuildMs, d.lastIntersectionAnalysisMs);
+    ImGui::Text("Rebuilds: %llu unitary, %llu partial pose  auto activations %u  "
+                "pose corrections %u",
+                static_cast<unsigned long long>(d.fullUnitaryRebuilds),
+                static_cast<unsigned long long>(d.partialPoseRebuilds),
+                d.automaticActivationCount, d.lastPoseCorrectionCount);
+    ImGui::Text("Self intersections: %u (max %u mm)",
+                d.intersectionIssueCount, d.intersectionMaxPenetrationMm);
     ImGui::Separator();
     ImGui::Text("Scene time: %.3f s", d.sceneTimeSeconds);
     ImGui::Text("Ignored Character.* properties: %u", d.ignoredPropertyCount);

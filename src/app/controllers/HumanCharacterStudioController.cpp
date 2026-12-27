@@ -1,6 +1,8 @@
 #include "src/app/controllers/HumanCharacterStudioController.hpp"
 
 #include "src/geometry/character/CharacterSdfModel.hpp"
+#include "src/geometry/character/CharacterIntersectionDetector.hpp"
+#include "src/core/character/BiomechanicalPoseSolver.hpp"
 #include "src/geometry/character/CharacterSkinGpuSidecar.hpp"
 #include "src/geometry/character/CharacterSdfPackedField.hpp"
 #include "src/geometry/character/CharacterSdfQueryStats.hpp"
@@ -263,6 +265,8 @@ void HumanCharacterStudioController::clear() {
     cameras_.clear();
     validationCameraIndex_ = 0;
     diagnostics_ = CharacterDiagnostics{};
+    intersectionReport_.clear();
+    lastPoseCorrectionCount_ = 0u;
 }
 
 bool HumanCharacterStudioController::configure(const SceneDocument* document) {
@@ -406,6 +410,7 @@ void HumanCharacterStudioController::refreshAfterEdit() {
     character_.updateAnatomy(&activation_, sceneTimeSeconds_,
                              breathingArgument(), false);
     rebuildBodies();
+    analyzeSelfIntersections();
     poseDirty_ = false;
     profileDirty_ = false;
     activationDirty_ = false;
@@ -791,11 +796,16 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
         std::abs(sceneTimeSeconds - lastUpdateTime_) > 1.0e-6f;
     if (poseDirty_ || profileDirty_ || activationDirty_ || bodiesDirty_ ||
         timeChanged) {
+        const bool hadGeometryDirty =
+            poseDirty_ || profileDirty_ || activationDirty_ || bodiesDirty_;
         character_.updateAnatomy(&activation_, sceneTimeSeconds,
                                  breathingArgument(), false);
         const uint64_t version =
             character_.anatomyDeformer().diagnostics().version;
-        if (version != lastUploadedVersion_ || bodiesDirty_ || timeChanged) {
+        const bool timeGeometry =
+            timeChanged && editProfile_.microMotionEnabled;
+        if (version != lastUploadedVersion_ || hadGeometryDirty ||
+            timeGeometry || lastUploadedVersion_ == ~uint64_t{0}) {
             rebuildBodies();
         }
         poseDirty_ = false;
@@ -1045,6 +1055,85 @@ bool HumanCharacterStudioController::setVisualizationMode(
         return false;
     editProfile_.visualizationMode = mode;
     return commitAnatomyEdit(0);
+}
+
+bool HumanCharacterStudioController::setVisualizationLayers(
+    CharacterVisualizationMode mode, uint32_t additionalLayerMask) {
+    if (!configured_) return false;
+    if (static_cast<uint32_t>(mode) >= kCharacterVisualizationModeCount)
+        return false;
+    const uint32_t modeMask = characterVisualizationLayerMask(mode);
+    editProfile_.visualizationMode = mode;
+    editProfile_.visibleLayerMask = (additionalLayerMask == 0u
+        ? modeMask
+        : (modeMask & additionalLayerMask)) & kAllAnatomicalLayersMask;
+    return commitAnatomyEdit(0);
+}
+
+bool HumanCharacterStudioController::clearMuscleActivationOverrides() {
+    if (!configured_) return false;
+    activation_.clear();
+    activationChannelValues_.clear();
+    activationDirty_ = true;
+    bodiesDirty_ = true;
+    refreshAfterEdit();
+    return true;
+}
+
+bool HumanCharacterStudioController::resetBiomechanicsControls() {
+    if (!configured_) return false;
+    editProfile_.biomechanics = CharacterBiomechanicsProfile{};
+    activation_.clear();
+    activationChannelValues_.clear();
+    activationDirty_ = true;
+    bodiesDirty_ = true;
+    return commitAnatomyEdit(kAllCharacterRegionsMask);
+}
+
+void HumanCharacterStudioController::analyzeSelfIntersections() {
+    if (!configured_) {
+        intersectionReport_.clear();
+        return;
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const CharacterAnatomyProfile& profile = character_.anatomyProfile();
+    const SkeletonPose effective = CharacterAnatomyBuilder::effectivePose(
+        character_.skeleton(), profile, character_.pose(), sceneTimeSeconds_);
+    intersectionReport_ = CharacterIntersectionDetector::analyze(
+        character_.anatomyDeformer().primitives(), &character_.skeleton(),
+        &effective, 1.0f);
+    diagnostics_.lastIntersectionAnalysisMs =
+        std::chrono::duration<float, std::milli>(Clock::now() - start).count();
+    diagnostics_.intersectionIssueCount =
+        static_cast<uint32_t>(intersectionReport_.issues.size());
+    diagnostics_.intersectionMaxPenetrationMm = static_cast<uint32_t>(
+        std::max(0.0f, intersectionReport_.maxPenetration) * 1000.0f + 0.5f);
+    uint32_t corrections = 0u;
+    (void)BiomechanicalPoseSolver::solve(character_.skeleton(), profile,
+                                         character_.pose(), &corrections);
+    lastPoseCorrectionCount_ = corrections;
+    diagnostics_.lastPoseCorrectionCount = corrections;
+}
+
+float HumanCharacterStudioController::effectiveMuscleActivation(
+    const std::string& muscleId) const {
+    if (!configured_ || muscleId.empty()) return 0.0f;
+    return character_.anatomyDeformer().effectiveActivation().activation(
+        muscleId);
+}
+
+float HumanCharacterStudioController::effectiveMuscleActivationByAlias(
+    const std::string& alias) const {
+    if (!configured_) return 0.0f;
+    std::string ids[6];
+    const size_t count =
+        MuscleActivationState::muscleIdsForChannelAlias(alias, ids, 6);
+    if (count == 0) return 0.0f;
+    float sum = 0.0f;
+    for (size_t i = 0; i < count; ++i)
+        sum += effectiveMuscleActivation(ids[i]);
+    return sum / static_cast<float>(count);
 }
 
 bool HumanCharacterStudioController::setLayerVisible(AnatomicalLayer layer,
@@ -1499,5 +1588,17 @@ void HumanCharacterStudioController::updateDiagnostics() {
         diagnostics_.currentVisualizationMode =
             static_cast<uint32_t>(profile.visualizationMode);
         diagnostics_.activeLayerMask = profile.effectiveLayerMask();
+        diagnostics_.lastDeformerUpdateMs = dd.lastUpdateMs;
+        diagnostics_.lastRegionBuildMs = dd.lastRegionBuildMs;
+        diagnostics_.lastModelBuildMs = dd.lastModelBuildMs;
+        diagnostics_.fullUnitaryRebuilds = dd.fullUnitaryRebuilds;
+        diagnostics_.partialPoseRebuilds = dd.partialPoseRebuilds;
+        diagnostics_.automaticActivationCount =
+            dd.lastActivationResolvedCount;
+        diagnostics_.intersectionIssueCount =
+            static_cast<uint32_t>(intersectionReport_.issues.size());
+        diagnostics_.intersectionMaxPenetrationMm = static_cast<uint32_t>(
+            std::max(0.0f, intersectionReport_.maxPenetration) * 1000.0f +
+            0.5f);
     }
 }

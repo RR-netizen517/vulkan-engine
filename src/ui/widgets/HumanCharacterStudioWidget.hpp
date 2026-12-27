@@ -7,8 +7,8 @@ class HumanCharacterStudioController;
 // Anatomically structured Human Character Studio editor panel. Organized into
 // non-tabbed sections selected from a Section combo: Overview, Visualization
 // Modes, Body, Skeleton, Joint, Muscle, Tendon/Fascia, Fat, Skin, Face,
-// Ear/Nose, Hand, Foot, Pose/Expression Presets, Anatomy Explorer, Validation
-// Cameras and Diagnostics. Controls edit the controller's actual anatomy
+// Ear/Nose, Hand, Foot, Pose/Expression Presets, Biomechanics & Movement,
+// Anatomy Explorer, Validation Cameras and Diagnostics. Controls edit the controller's actual anatomy
 // profile/pose and trigger incremental per-region rebuilds.
 class HumanCharacterStudioWidget : public Widget {
 public:
@@ -33,6 +33,7 @@ private:
     void renderHandEditor();
     void renderFootEditor();
     void renderPresetsEditor();
+    void renderBiomechanicsEditor();
     void renderAnatomyExplorer();
     void renderValidationCameras();
     void renderDiagnostics();

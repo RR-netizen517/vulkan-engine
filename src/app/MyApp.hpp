@@ -706,6 +706,7 @@ public:
     // Validation-scene pose/mode/camera selection state (document defaults,
     // VULKAN_HUMAN_ANATOMY_VIEW/POSE/MODE and widget camera changes).
     std::string humanCharacterAppliedPoseKey_;
+    std::string humanCharacterAppliedBiomechKey_;
     std::string humanCharacterAppliedModeKey_;
     std::string humanCharacterAppliedViewKey_;
     std::string humanCharacterAppliedSkinEnvKey_;

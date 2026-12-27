@@ -26,6 +26,8 @@
 #include "src/world/scenes/SceneInitialEnvironmentApplicator.hpp"
 #include "src/world/scenes/document/SceneDocument.hpp"
 #include "src/world/characters/HumanWalkAnimation.hpp"
+#include "src/world/characters/CharacterGait.hpp"
+#include "src/core/character/CharacterGaitParameters.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
@@ -4045,6 +4047,8 @@ struct ValidationSweepFrame {
     float faceAsymmetry = 0.0f;
     const char* mode = nullptr;
     const char* pose = nullptr;
+    const char* gait = nullptr;
+    float gaitTime = 0.0f;
     bool hasKeyDir = false;
     glm::vec3 keyDir{0.0f};
 };
@@ -4426,6 +4430,120 @@ const std::vector<ValidationSweepFrame>& humanAnatomySweepFrames() {
                         {0.85f, -0.30f, 0.10f});
         addFacialKeyDir("facial_light_nose", "closeup-nose-bridge-tip",
                         {0.75f, -0.40f, -0.25f});
+        // Full-body biomechanics / movement validation sequence. All frames
+        // use the same Maximum-mode scene, deterministic skeleton and analytic
+        // deformation model; the "biomech_" prefix filters the sweep.
+        auto addBiomechPose = [&](const char* name, const char* view,
+                                  const char* pose) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.pose = pose;
+            add(frame);
+        };
+        addBiomechPose("biomech_upper_shoulder_abduction", "front",
+                       "shoulder-abduction");
+        addBiomechPose("biomech_upper_shoulder_rotation", "three-quarter",
+                       "shoulder-rotation");
+        addBiomechPose("biomech_upper_elbow_flexion",
+                       "closeup-muscle-upper-arm", "elbow-flexion");
+        addBiomechPose("biomech_upper_forearm_pronation", "closeup-hand-left",
+                       "forearm-pronation");
+        addBiomechPose("biomech_upper_forearm_supination", "closeup-hand-left",
+                       "forearm-supination");
+        addBiomechPose("biomech_upper_wrist_flexion", "closeup-hand-left",
+                       "wrist-flexion");
+        addBiomechPose("biomech_upper_wrist_extension", "closeup-hand-left",
+                       "wrist-extension");
+        addBiomechPose("biomech_upper_fist", "closeup-hand-left",
+                       "closed-fist");
+        addBiomechPose("biomech_upper_pinch", "closeup-hand-left", "pinch");
+        addBiomechPose("biomech_lower_hip_flexion", "closeup-leg-left",
+                       "lunge");
+        addBiomechPose("biomech_lower_hip_extension", "three-quarter",
+                       "hip-extension");
+        addBiomechPose("biomech_lower_hip_abduction", "front",
+                       "hip-abduction");
+        addBiomechPose("biomech_lower_knee_flexion",
+                       "closeup-muscle-thigh", "squatting");
+        addBiomechPose("biomech_lower_ankle_dorsiflexion", "closeup-foot-left",
+                       "ankle-dorsiflexion");
+        addBiomechPose("biomech_lower_ankle_plantarflexion",
+                       "closeup-foot-left", "ankle-plantarflexion");
+        {
+            ValidationSweepFrame frame;
+            frame.name = "biomech_lower_toe_articulation";
+            frame.viewKey = "closeup-nails-toes-left";
+            frame.flags = kSweepToeCurl;
+            frame.toeCurl = 0.55f;
+            add(frame);
+        }
+        addBiomechPose("biomech_torso_forward_bend", "three-quarter",
+                       "forward-bending");
+        addBiomechPose("biomech_torso_backward_extension",
+                       "closeup-torso", "backward-extension");
+        addBiomechPose("biomech_torso_lateral_bend", "front",
+                       "lateral-bending");
+        addBiomechPose("biomech_torso_rotation", "three-quarter",
+                       "torso-rotation");
+        addBiomechPose("biomech_torso_combined_bend_rotation", "three-quarter",
+                       "combined-bend-rotation");
+        addBiomechPose("biomech_body_relaxed_standing", "three-quarter",
+                       "relaxed-standing");
+        addBiomechPose("biomech_body_arms_extended", "front",
+                       "arms-extended");
+        addBiomechPose("biomech_body_deep_squat", "three-quarter",
+                       "deep-squat");
+        addBiomechPose("biomech_body_lunge", "three-quarter", "lunge");
+        addBiomechPose("biomech_body_kneeling", "three-quarter", "kneeling");
+        addBiomechPose("biomech_body_sitting", "three-quarter", "sitting");
+        addBiomechPose("biomech_body_one_leg_balance", "three-quarter",
+                       "one-leg-balance");
+        addBiomechPose("biomech_joint_shoulder_closeup", "closeup-shoulder-left",
+                       "arms-raised");
+        addBiomechPose("biomech_joint_elbow_closeup",
+                       "closeup-muscle-upper-arm", "elbow-flexion");
+        addBiomechPose("biomech_joint_wrist_hand_closeup", "closeup-hand-left",
+                       "forearm-pronation");
+        addBiomechPose("biomech_joint_hip_closeup", "closeup-muscle-thigh",
+                       "deep-squat");
+        addBiomechPose("biomech_joint_knee_closeup", "closeup-leg-left",
+                       "squatting");
+        addBiomechPose("biomech_joint_ankle_foot_closeup", "closeup-foot-left",
+                       "squatting");
+        addBiomechPose("biomech_joint_neck_head_closeup", "head-left-profile",
+                       "head-combined");
+        {
+            ValidationSweepFrame frame;
+            frame.name = "biomech_expression_head_turn";
+            frame.viewKey = "head-three-quarter-left";
+            frame.pose = "torso-rotation";
+            frame.expression = "happy";
+            frame.flags = kSweepExpression;
+            add(frame);
+        }
+        auto addBiomechGait = [&](const char* name, const char* view,
+                                  const char* gait, float time) {
+            ValidationSweepFrame frame;
+            frame.name = name;
+            frame.viewKey = view;
+            frame.pose = "relaxed-standing";
+            frame.gait = gait;
+            frame.gaitTime = time;
+            add(frame);
+        };
+        addBiomechGait("biomech_walk_contact_left", "three-quarter",
+                       "walk", 0.0f);
+        addBiomechGait("biomech_walk_passing_left", "three-quarter",
+                       "walk", 0.25f);
+        addBiomechGait("biomech_walk_contact_right", "three-quarter",
+                       "walk", 0.50f);
+        addBiomechGait("biomech_walk_passing_right", "three-quarter",
+                       "walk", 0.75f);
+        addBiomechGait("biomech_run_contact_left", "three-quarter",
+                       "run", 0.0f);
+        addBiomechGait("biomech_run_passing_left", "three-quarter",
+                       "run", 0.25f);
         return f;
     }();
     return frames;
@@ -4476,6 +4594,28 @@ void MyApp::setAnatomyKeyDirOverride(bool enabled, const glm::vec3& dir) {
 
 void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
     if (!humanCharacterController_.configured()) return;
+    const char* biomechOffEnv = std::getenv("VULKAN_HUMAN_ANATOMY_BIOMECH_OFF");
+    const std::string biomechKey =
+        (biomechOffEnv && *biomechOffEnv &&
+         std::strcmp(biomechOffEnv, "0") != 0) ? "off" : "on";
+    if (biomechKey != humanCharacterAppliedBiomechKey_) {
+        humanCharacterAppliedBiomechKey_ = biomechKey;
+        CharacterBiomechanicsProfile off{};
+        if (biomechKey == "off") {
+            off.poseActivationGain = 0.0f;
+            off.antagonistCoContraction = 0.0f;
+            off.softTissueCompliance = 0.0f;
+            off.jointFoldStrength = 0.0f;
+            off.skinTensionCoupling = 0.0f;
+            off.correctiveConstraintStrength = 0.0f;
+            off.automaticActivationEnabled = false;
+            off.correctiveConstraintsEnabled = false;
+            off.articulationCouplingEnabled = false;
+        }
+        humanCharacterController_.editProfile().biomechanics = off;
+        humanCharacterSweepBaseValid_ = false;
+        humanCharacterController_.commitAnatomyEdit(kAllCharacterRegionsMask);
+    }
     const char* sweepEnv = std::getenv("VULKAN_HUMAN_ANATOMY_SWEEP");
     const bool sweepActive = sweepEnv && *sweepEnv &&
                              !humanAnatomySweepFrames().empty();
@@ -4597,6 +4737,21 @@ void MyApp::syncHumanCharacterValidationState(const SceneDocument* document) {
             if (sweepFrame->pose) posePresetFromKey(sweepFrame->pose, preset);
             humanCharacterController_.applyPosePreset(preset);
             humanCharacterAppliedPoseKey_ = posePresetKey(preset);
+            if (sweepFrame->gait) {
+                const bool run = std::strcmp(sweepFrame->gait, "run") == 0;
+                const CharacterGaitParameters gaitParams = run
+                    ? CharacterGaitParameters::running()
+                    : CharacterGaitParameters{};
+                SkeletonPose gaitPose;
+                GaitSample gaitSample;
+                if (CharacterGait::evaluate(
+                        humanCharacterController_.character().skeleton(),
+                        gaitParams, sweepFrame->gaitTime, gaitPose,
+                        &gaitSample)) {
+                    humanCharacterController_.character().pose() = gaitPose;
+                    humanCharacterController_.commitPoseEdit();
+                }
+            }
             // Pose presets reset facial expression weights; re-apply
             // frame-specific facial state after the pose so blink, squint,
             // wide-open, gaze, fold/margin/tearline and lash edits survive.
@@ -5027,6 +5182,7 @@ void MyApp::syncCinematicSceneRuntime(float sceneTimeSeconds) {
             humanCharacterController_.configuredDocument() != document) {
             humanCharacterController_.configure(document);
             humanCharacterAppliedPoseKey_.clear();
+            humanCharacterAppliedBiomechKey_.clear();
             humanCharacterAppliedModeKey_.clear();
             humanCharacterAppliedViewKey_.clear();
             humanCharacterAppliedCameraIndex_ = -1;

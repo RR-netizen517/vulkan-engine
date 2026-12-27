@@ -26,6 +26,7 @@
 #include "src/core/character/TendonDefinition.hpp"
 #include "src/core/character/TendonCatalogue.hpp"
 #include "src/geometry/character/CharacterGeometryLibrary.hpp"
+#include "src/geometry/character/CharacterIntersectionReport.hpp"
 #include "src/render/passes/octree/DynamicSdfRecord.hpp"
 #include "src/world/characters/CharacterDiagnostics.hpp"
 #include "src/world/characters/CharacterInstance.hpp"
@@ -85,6 +86,19 @@ public:
     bool setRegionVisible(CharacterRegion region, bool visible);
     bool isRegionVisible(CharacterRegion region) const;
     bool setVisualizationMode(CharacterVisualizationMode mode);
+    bool setVisualizationLayers(CharacterVisualizationMode mode,
+                                uint32_t additionalLayerMask);
+    bool resetBiomechanicsControls();
+    bool clearMuscleActivationOverrides();
+    void analyzeSelfIntersections();
+    const CharacterIntersectionReport& intersectionReport() const {
+        return intersectionReport_;
+    }
+    float effectiveMuscleActivation(const std::string& muscleId) const;
+    float effectiveMuscleActivationByAlias(const std::string& alias) const;
+    uint32_t lastPoseCorrectionCount() const {
+        return lastPoseCorrectionCount_;
+    }
     CharacterVisualizationMode visualizationMode() const {
         return character_.anatomyProfile().visualizationMode;
     }
@@ -163,6 +177,8 @@ private:
     float sceneTimeSeconds_ = 0.0f;
     float lastUpdateTime_ = -1.0e9f;
     uint64_t lastUploadedVersion_ = ~uint64_t{0};
+    CharacterIntersectionReport intersectionReport_;
+    uint32_t lastPoseCorrectionCount_ = 0;
 
     MuscleActivationState activation_;
     std::unordered_map<std::string, float> activationChannelValues_;

@@ -44,6 +44,18 @@ struct CharacterDiagnostics {
     uint32_t lastRebuiltRegionCount = 0;
     uint32_t currentVisualizationMode = 0;
     uint32_t activeLayerMask = 0;
+    // Biomechanics diagnostics.
+    float lastDeformerUpdateMs = 0.0f;
+    float lastRegionBuildMs = 0.0f;
+    float lastModelBuildMs = 0.0f;
+    float lastGpuPackMs = 0.0f;
+    float lastIntersectionAnalysisMs = 0.0f;
+    uint64_t fullUnitaryRebuilds = 0;
+    uint64_t partialPoseRebuilds = 0;
+    uint32_t automaticActivationCount = 0;
+    uint32_t intersectionIssueCount = 0;
+    uint32_t intersectionMaxPenetrationMm = 0;
+    uint32_t lastPoseCorrectionCount = 0;
 
     // Combined-field composition and spatial acceleration diagnostics
     // (measured on the CPU mirror of the exact GPU BVH/evaluator).
