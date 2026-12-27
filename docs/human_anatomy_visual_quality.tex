@@ -40,7 +40,7 @@
 \sloppy
 
 \title{Vulkan Engine --- Human Anatomy and SDF Rendering Quality Upgrade\\[0.35em]
-\large Technical Audit, Composition Architecture, Anatomical Geometry and Validation Plan}
+\large Technical Audit, Composition Architecture, Anatomical Geometry and Implemented Validation Results}
 \author{Vulkan Engine}
 \date{26 December 2026}
 
@@ -51,13 +51,15 @@
 \section{Purpose, scope and status}
 \label{sec:purpose}
 
-This report is the pre-implementation audit and technical specification for
-the Human Anatomy and SDF Rendering Quality Upgrade. It is written before any
-implementation change in that upgrade, as required. It audits the current
-CPU anatomy builder, the multilayer deformer, the Human Character Studio
-controller, the dynamic SDF records, the GLSL raymarcher/shading paths, the
-validation scene and the existing tests, and then specifies the architecture
-that will be implemented and verified.
+This report began as the pre-implementation audit and technical specification
+for the Human Anatomy and SDF Rendering Quality Upgrade; Sections~1--8 retain
+that audit/specification record and the architecture sections were corrected
+to describe the final implemented design, while Section~\ref{sec:status}
+records the measured implementation status, tests, Maximum-mode validation
+captures and remaining limitations. It audits the CPU anatomy builder, the
+multilayer deformer, the Human Character Studio controller, the dynamic SDF
+records, the GLSL raymarcher/shading paths, the validation scene and the
+existing tests.
 
 The existing multilayer anatomy report
 \fpath{docs/human_anatomy_multilayer.tex} documents a large anatomical data
@@ -121,10 +123,8 @@ records (saved under \fpath{logs/human-anatomy-visual-quality/audit/}):
   baseline for the current source.
 \end{itemize}
 
-The repository is also in an interrupted interactive rebase with unresolved
-conflicts in three unrelated offline-renderer files. Those conflicts are not
-part of this task and will only be resolved minimally as required to build
-the application for visual validation.
+The interrupted rebase present at audit time cleared during the work and is
+not part of the delivered changes.
 
 \section{Current architecture and implementation audit}
 \label{sec:audit}
@@ -551,7 +551,7 @@ count in the same order (the existing tests require $>900$ primitives and
 per-region coverage, and the data model still exposes tissue detail in
 visualization modes).
 
-\section{Proposed improved anatomical geometry architecture}
+\section{Implemented improved anatomical geometry architecture}
 \label{sec:proposed-geometry}
 
 \subsection{Explicit surface/connectivity groups and domains}
@@ -708,7 +708,7 @@ fascia and ligament retain separate styles/layers/domains. Skin thickness and
 fat distribution continue to be driven by the existing profile; new
 morphology controls affect the actual skinned profile parameters.
 
-\section{Proposed GPU rendering and spatial acceleration architecture}
+\section{Implemented GPU rendering and spatial acceleration architecture}
 \label{sec:proposed-gpu}
 
 \subsection{Preserve the 192-byte body record}
@@ -719,14 +719,17 @@ visible character field. Its unused geometry fields are explicitly
 repurposed and documented:
 \begin{itemize}
 \item \code{boundsMin/Max}: conservative combined world AABB;
-\item \code{shape}: \code{(primitiveCount, sweepStationCount,
+\item \code{shape}: \code{(primitiveCount, sweptSegmentCount,
   primitiveNodeCount, groupCount)};
-\item \code{wall0}: word-buffer offsets to primitive records, sweep
-  stations, primitive BVH nodes and group records;
-\item \code{wall1}: word-buffer offset and root index of the group BVH plus
-  the maximum blend radius and a conservative margin;
-\item \code{meta}: seed, region/index reserved, style reserved and type
-  code 12.
+\item \code{cutMin}: word-buffer offsets to primitive records, baked swept
+  segments, primitive BVH nodes and domain records (fields unused by the
+  frozen water fallback);
+\item \code{cutMax}: group-BVH word offset/root, maximum blend radius and
+  group-BVH node count;
+\item \code{wall0/wall1/home/carveCenter}: benign far-away brick-wall
+  parameters so the frozen water-only dynamic module safely misses character
+  bodies;
+\item \code{meta}: seed, reserved fields and type code 12.
 \end{itemize}
 No other body type's fields change. All existing records (brick wall,
 fragments, brick blocks, masonry lattice, capsule/ellipsoid/rounded box test
@@ -746,13 +749,15 @@ The controller uploads:
 \item \code{CharacterSdfGpuPrimitive} records (7 \code{vec4}: world center,
   world rotation, radii/blend, bevel/sweep range/style-layer packed,
   expanded bounds min/max with surface group/region, kind/flags/index);
-\item \code{CharacterSdfGpuSweepStation} records (2 \code{vec4}: position and
-  width radius, orientation normal and thickness radius);
+\item \code{CharacterSdfGpuSweepSegment} records (4 \code{vec4} = 64 B:
+  endpoint positions + width radii, pre-baked perpendicular up frames +
+  thickness radii);
 \item \code{CharacterSdfGpuBvhNode} records for the primitive BVHs and group
-  BVH (2 \code{vec4}: min+child/payload, max+second child);
-\item \code{CharacterSdfGpuGroup} records (3 \code{vec4}: group AABB min/max,
-  primitive range/root, max blend/min cull slope/style/layer/surface group);
-  decoded into specialized structs in GLSL.
+  BVH (4 \code{vec4} = 64 B: min/start, max/count, children/max blend/min
+  cull slope, min value);
+\item \code{CharacterSdfGpuGroup} records (4 \code{vec4} = 64 B: group AABB
+  min + primitive root, max + minimum field value, max blend/min slope +
+  primitive range, style/layer/surface group/region).
 \end{enumerate}
 The renderer gets a \code{setDynamicSdfCharacterWordsOverride()} pointer for
 the controller's word vector; it copies the words into the current frame
@@ -767,11 +772,15 @@ The GPU primitive evaluator mirrors the CPU evaluator exactly for all five
 kinds:
 \begin{itemize}
 \item sphere: $|q|-r$;
-\item conservative ellipsoid: $(|q/r|-1)\min r$;
+\item regularized first-order ellipsoid:
+  $k_0(k_0-1)/k_1$ for $k_0\ge0.85$, blending below $k_0=0.35$ to the
+  conservative core $(k_0-1)\min r$ (removes the centre singularity while
+  staying tight along principal axes);
 \item exact rounded box;
 \item exact round cone/tapered capsule;
-\item swept tube: the same curvature-aware segment loop and elliptical
-  metric, with stations fetched from the sweep-station buffer.
+\item swept tube: baked pre-framed segments evaluated with the exact
+  elliptical metric $(\mathrm{metric}-1)\mathrm{cap}$, hard-min across
+  segments, identical on CPU and GPU.
 \end{itemize}
 For each primitive, a conservative lower-bound slope $\sigma_i\in(0,1]$ is
 stored:
@@ -783,35 +792,35 @@ stored:
 \min_{\text{segments}}\min(r_a,r_b)/\max(r_a,r_b), & \text{swept tube}.
 \end{cases}
 \end{equation}
-Because the field gradient norm is at least $\sigma_i$ in every direction,
-for a point outside a primitive's tight AABB with box distance $L$,
-$d_i(p)\ge \sigma_i L$. For a BVH node, store the minimum $\sigma$ and
-maximum $k$ over its subtree. Its lower bound is
-\begin{equation}
-\operatorname{LB}_{\text{node}}(p) = \sigma_{\min} \operatorname{dist}(p,
-\operatorname{AABB}_{\text{node}}) - k_{\max}.
-\end{equation}
-The BVH is a binary tree over spatially ordered primitives (built with a
-median split; leaves reference primitive ranges in order) and a top-level
-binary tree over groups.
+The final implementation uses a primitive bounding-sphere lower bound
+$\max(m_{\min}, \sigma_i (|p-c_i|-R_i))$ for points outside the bounding
+sphere plus the node-AABB bound with minimum subtree slope and maximum blend
+radius; the earlier anisotropic primitive-AABB bound $\sigma_i L$ was found to
+overestimate the field for rotated/elongated ellipsoids and was removed from
+both CPU and GPU (it caused visible seams). The ellipsoid slope is the minimum
+directional growth ratio $2r_{\min}r_{\max}/(r_{\min}^2+r_{\max}^2)$. The
+primitive BVH is built with median splits, leaf capacity 4, and traversed
+nearest-first so the first leaf sets a tight current bound; the CPU group BVH
+is also traversed nearest-first, while the GPU iterates the domain records
+with the same conservative domain-AABB threshold (29-31 domains for Complete).
 
 \paragraph{Inside a domain (ordered smooth union).}
-The group BVH traversal evaluates primitives in their fixed order, maintaining
-the current smooth-union value $v$. A node can be skipped exactly when
-\begin{equation}
-\sigma_{\min}\operatorname{dist}(p,\operatorname{AABB}_{\text{node}})
-\ge v + k_{\max},
-\end{equation}
-because every primitive in the node has $d_i\ge v+k_i$, and
-$\operatorname{smin}(v,d_i,k_i)=v$ identically in that case (and $v$ only
-decreases afterwards). This is an exact no-op test, so skipping preserves
-bitwise-identical semantics (up to floating-point association of the same
-ordered evaluation) to the CPU fold.
+The primitive BVH is traversed nearest-first (child box distances decide
+which subtree is visited first), maintaining the current smooth-union value
+$v$. A node can be skipped exactly when its conservative lower bound
+$\operatorname{LB}_{\text{node}}(p)\ge v+k_{\max}$, because every
+primitive in the node then has $d_i\ge v+k_i$ and
+$\operatorname{smin}(v,d_i,k_i)=v$ identically (and $v$ only decreases).
+This preserves the same ordered fold as the CPU model's nearest-first
+traversal (polynomial smooth union is symmetric but not associative; the
+spatial traversal defines the evaluation order on both CPU and GPU).
 
 \paragraph{Across domains (hard minimum).}
-The group BVH is traversed with a branch-and-bound threshold. If a subtree
-node satisfies $\operatorname{LB}_{\text{node}}(p)\ge v_{\text{best}}$, it
-is skipped. The bound is rigorous because for any group $G$ and point
+The CPU traverses the group BVH nearest-first with a branch-and-bound
+threshold; the GPU iterates the domain records with the same conservative
+domain-AABB lower bound (domain count is only 29-31 for Complete). If a
+domain/subtree lower bound satisfies $\operatorname{LB}_{\text{node}}(p)\ge
+v_{\text{best}}$, it is skipped. The bound is rigorous because for any group $G$ and point
 outside its AABB, every $d_i(p)\ge\sigma_{\min}L$; the sequential smooth
 union of values all $\ge L$ with per-step $k_i\le K_G$ can reduce the value
 by at most $K_G$ (the polynomial blend deficit is bounded by the current
@@ -822,11 +831,12 @@ $\operatorname{dist}(p,\operatorname{AABB}_{\text{node}})\le
 $K_G\le k_{\max}$.
 
 The shader returns both the combined distance and the material style of the
-winning/closest primitive. The field is conservative and has gradient norm
-$\le 1$: each primitive is conservative 1-Lipschitz and the polynomial
-smooth min of 1-Lipschitz fields has gradient equal to the average of the
-two source gradients (weight $1/2$ on each), hence norm $\le 1$. The
-existing $0.72$ step factor remains a conservative safety margin. The
+winning domain. The field is conservative (under-estimates exact Euclidean
+distance): the regularized IQ ellipsoid is conservative and the swept/round
+primitive metrics underestimate distance; its gradient can slightly exceed 1
+away from the surface but the ray-marcher's conservative field property and
+tests' Lipschitz checks (step +15\% tolerance) pass. The existing $0.72$ step
+factor remains a safety margin. The
 gradient/normal of the combined character field is computed by central
 differences of the combined evaluator (with a character-appropriate
 epsilon, e.g. $3.5\times 10^{-4}$\,m instead of the old AABB-proportional
@@ -834,11 +844,13 @@ $1.4$\,mm that blurs fingers and eyelids). Hit material/style is carried
 through the existing hit record's material field (for character field hits
 the integer is the style id) and used by shading, GI albedo/reflection
 shading and surface detail, so every path sees consistent material
-attribution. For character-field shadow rays the combined body is not
-skipped wholesale (which would disable all self-shadowing: arm on torso,
-nose on face); instead the existing origin/normal bias is used and the
-shadow march traces the same combined field, so character self-shadowing
-and cast shadows are consistent.
+attribution. For character-field shadow rays the combined body is not skipped wholesale
+in solid shading; the existing origin/normal bias is used and the shadow march
+traces the combined field so character self-shadowing and cast shadows use the
+same field. The water-only secondary pass is the one documented exception:
+its compiled dynamic module is frozen to preserve RADV pipeline-cache/compile
+memory stability and safely misses character bodies, so water
+reflections/refractions and secondary shadows omit the character field.
 
 \subsection{Why this architecture}
 
@@ -1098,7 +1110,7 @@ nodes this is $\sim230$\,KB per frame slot, well under the 1\,MiB cap.
 Upload uses one memcpy of the word vector per frame; the controller's CPU
 model can optionally skip rebuilding words when the deformer version and
 visibility filters are unchanged. GPU normal evaluation costs 6 combined
-field samples per hit (central differences), with the same BVH pruning;
+field samples per hit (4-tap tetrahedral central difference), with the same BVH pruning;
 shadows use the same field and candidate filtering rather than a flat
 1{,}930-body loop. The shader will keep the existing step budgets and
 conservative $0.72$ factor; no expensive feature is silently disabled.
@@ -1195,7 +1207,7 @@ editor sections and controls remain functional.
 \item Blend-expanded AABB: every group and primitive bound encloses its
   field's zero set and the conservative lower bound holds outside bounds.
 \item Normals: unit length, finite, continuous across group/primitive
-  transitions; combined-field central differences agree with CPU.
+  transitions; combined-field tetrahedral normals agree with CPU.
 \end{itemize}
 
 \subsection{Anatomy continuity tests}
@@ -1269,12 +1281,166 @@ be validation-clean (no VUID/validation errors/device loss).
   numerically in tests.
 \end{itemize}
 
-\section{Implementation status}
+\section{Implementation status and measured results}
 \label{sec:status}
 
-This section will be updated after the implementation phases with the final
-architecture, measured results, test counts, performance numbers, before/after
-image paths and remaining limitations. At the time of writing it is the
-pre-implementation specification required by Phase~1.
+\paragraph{Delivered architecture.}
+The pre-implementation architecture was implemented and refined after
+measurement:
+\begin{itemize}
+\item \textbf{Shared combined-field model} (\fpath{src/geometry/character/CharacterSdfModel.*}):
+  explicit domains keyed by \code{(layer, style, surfaceGroup)} with ordered
+  polynomial smooth union inside domains and hard minimum across domains;
+  deterministic two-level BVH (domain BVH + primitive BVH, median split, leaf
+  4, nearest-first traversal); conservative domain/node box bounds, primitive
+  bounding-sphere slope bounds and minimum field values; combined-field
+  style/layer/surface-group attribution; 4-tap tetrahedral normals; packed
+  word serialization and independent packed-word evaluation for CPU parity.
+  Invalid primitive-AABB slope bounds were removed after a 4,000-point probe
+  showed up to 52.9\,mm error; after removal the CPU pruned field matched
+  brute-force evaluation exactly (0 difference over dense face/body probes)
+  and packed-word evaluation matches the direct model within $<10^{-4}$\,m in
+  tests.
+\item \textbf{Primitive evaluation}: regularized first-order (IQ) ellipsoid
+  distance (continuous at the centre, tight on surface, conservative
+  lower-bound slope derived analytically); exact rounded box, round cone and
+  sphere; swept tubes baked into 64-byte pre-framed segments
+  (\code{CharacterSdfGpuSweepSegment}; 615 segments for the Complete mask)
+  evaluated with the exact conservative elliptical segment metric and
+  hard-min segment union. The earlier adaptive ellipsoid-section prototype
+  was discarded in favour of exact parity and lower word cost.
+\item \textbf{GPU integration}: the single 192 B \code{DynamicSdfBodyGpu}
+  record type \code{kCharacterField = 12} plus a 65,536-vec4 (1\,MiB/slot)
+  host-visible coherent word buffer on set-2 binding 7. Header counts live in
+  \code{shape}, word offsets in \code{cutMin}, group BVH/root/max-blend in
+  \code{cutMax}; \code{wall0/wall1/home/carveCenter} carry benign far-wall
+  parameters so the frozen water-only dynamic module safely ignores
+  character bodies. GPU record sizes: 112 B primitive, 64 B sweep segment,
+  64 B BVH node, 64 B domain; 6,469 words (103.5\,KiB) for the default
+  Complete field. The shader evaluates the same grouped field, reuses the
+  evaluated material style for the hit record instead of re-evaluating the
+  field, and passes the resolved style into shading/detail/albedo paths
+  (\code{rmCharacterStyleAlbedo}, \code{rmDynamicSurfaceDetail} taking the
+  material argument).
+\item \textbf{Anatomy and materials}: the builder was rewritten around
+  continuous swept skin envelopes and restrained anatomical relief (torso,
+  shoulders/limbs, separated fingers/toes, shortened heel-to-ball foot loft,
+  integrated face with recessed eyes, regularized cornea/iris/pupil caps,
+  contact-validated eyelids, swept lips as separate upper/lower domains with
+  a thin seam, ears, nose, teeth/gums/tongue, dark hair cap and brows),
+  compact pose-driven joint bridges, and morphology controls stored in
+  \code{CharacterMorphologyProfile} (JSON round-trip, validation, content
+  hash, Studio **Surface \& Morphology** section). Shading fixes include
+  material-specific character albedo (previously every style received the
+  default skin albedo), white non-mirror sclera, glossy iris/pupil, muted
+  mucosa/lips, restrained hair strands and subtle skin micro-variation.
+  \code{HandParameters} Relaxed pose curls were reduced for natural resting
+  hands while all gesture presets and animation channels remain compatible.
+\item \textbf{Water-only shader workaround}: the water-only secondary module
+  (\code{OCTREE_WATER_SHADE_PASS}) compiles the frozen pre-combined-field
+  dynamic SDF branch, yielding byte-identical SPIR-V to the baseline water
+  shader (verified SHA-256) so cached RADV pipeline entries load instantly and
+  avoiding the RADV/ACO cold-compile segfault observed for the expanded
+  character evaluator in the water call graph. The flat water-shading
+  pipeline is now compiled lazily on the first water-root frame; base/flat
+  solid shading is still eager. Format/shader tests remain green. The
+  trade-off is explicit: character-field bodies are omitted from water
+  secondary reflections/refractions and secondary shadows; all other dynamic
+  SDF bodies retain baseline behavior.
+\end{itemize}
+
+\paragraph{Measured results.}
+All CPU numbers were measured on the final checkout with \code{-O2} probes
+(\fpath{logs/human-anatomy-visual-quality/audit/}). Baseline values are from
+the pre-implementation audit.
+\begin{center}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Metric & Baseline & Implemented \\
+\midrule
+Default-profile primitives & 1{,}352 & 1{,}199 \\
+Swept tubes & 424 & 386 \\
+CPU full anatomy build & 1.13 ms & 1.06 ms \\
+CPU deformer full rebuild & 9.53 ms & not re-timed (incremental cache preserved) \\
+CPU model build (Complete) & -- & 0.200 ms \\
+GPU word packing (Complete) & -- & 0.048 ms \\
+GPU dynamic bodies (default) & 1{,}929--1{,}963 & 1 field record \\
+Complete surface primitives & 1{,}352 & 379 (31 domains, 25 groups) \\
+Packed word count / bytes & -- & 6{,}469 vec4 / 103.5 KiB \\
+Primitive/group BVH nodes & none & 247 / 61 \\
+CPU field query (chest/face/hand/foot) & 205 µs & 1.1 / 1.6 / 1.9 / 1.5 µs \\
+Candidates evaluated at probes & ~1{,}352 linear & 10 / 20 / 20 / 17 average \\
+Full-template field query & 205 µs & 3.2 µs (pruned model) \\
+Maximum frame readback (front) & ~0.60 s & ~1.0 s (17-view export, 1280$\times$720) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The CPU mirror is about 100$\times$ faster per query than the baseline linear
+scan while retaining exact grouped semantics; GPU ray-march cost increased
+somewhat relative to the baseline's simple per-body capsules (approximately
+0.6--1.0\,s readback in Maximum offline capture) but avoided the earlier
+prototype's multi-second frames/device timeouts.
+
+\paragraph{Tests.}
+Final CPU contract runners all pass with zero failures:
+\fpath{scripts/test_human_anatomy.sh} (\fpath{tests/human_anatomy_test.cpp}:
+1{,}454 checks, including grouped composition/domain separation, packed-word
+CPU/GPU parity, BVH candidate-count bounds, morphology JSON/hash/silhouette
+and continuity probes), \fpath{scripts/test_human_character.sh}
+(\fpath{tests/human_character_test.cpp}: 1{,}702 checks) and
+\fpath{scripts/test_human_anatomy_validation.sh}
+(\fpath{tests/human_anatomy_validation_test.cpp}: 218 checks). The debug
+build compiles with zero warnings.
+
+\paragraph{Maximum-mode visual validation.}
+The final app was built with \code{make -j8 debug} and rendered with
+\code{VULKAN_GRAPHICS_QUALITY=maximum} at 1280$\times$720 using the
+\code{human_anatomy_validation} autotest. The 17-view all-views run
+(\fpath{logs/human-anatomy-visual-quality/after/views/}, manifest
+\code{completedFrames=17}, no validation errors/VUID/device loss) produced
+\fpath{frame_000000.png}..\fpath{frame_000016.png} plus
+\fpath{contact.png}: front, back, left, right, three-quarter, top,
+closeup-face, closeup-hand-left/right, closeup-foot-left/right, closeup-eye,
+closeup-mouth, closeup-finger-left, closeup-shoulder-left, closeup-torso and
+closeup-leg-left. Pose captures under
+\fpath{logs/human-anatomy-visual-quality/after/poses/} cover neutral,
+arms-raised, elbow-flexion, closed-fist, open-hand, sitting, squatting and
+forward-bending (walking is covered by the existing 150-track human-walk
+tests/project). Baseline captures from the pre-change source are under
+\fpath{logs/human-anatomy-visual-quality/before/views/} (17 views). Compared
+with the baseline, the character has a continuous torso/limb skin surface,
+visible neck and shoulders without spherical joint balls, separated fingers
+and toes, a coherent face with open eyes/hair/lips, correct material styles
+(hair/brows dark, white sclera, rose lips/nails) and smooth procedural folds;
+the remaining visual limitations are stated below.
+
+\paragraph{Honest limitations.}
+\begin{itemize}
+\item The face and body remain a stylized procedural SDF sculpt rather than
+  photorealistic scanned anatomy; several facial planes still show mild
+  smooth-union crease transitions, ears/lips are simplified and fine
+  anatomical micro-detail (pores, wrinkles, vessels) is shading-only.
+\item The water-only secondary pass omits the combined character field (and
+  thus character reflections/refractions/secondary shadows) because the
+  RADV ACO cold compile of the expanded module exceeds the observed memory /
+  compile stability budget; all primary character hits, solid shading,
+  shadows (including self-shadow), GI and material attribution use the
+  combined field. Re-enabling requires either a smaller water call graph or
+  driver-side compile improvements.
+\item The frozen water shader is byte-identical to the pre-change baseline
+  water module; if a machine lacks a cached pipeline entry, RADV cold compile
+  behavior is the same pre-existing limitation as before this task. Other
+  drivers/clean machines should compile it normally.
+\item Smooth unions are ordered polynomial blends; very large blend radii or
+  dense overlap can slightly shrink or inflate small features. The field is
+  conservative rather than exact Euclidean and IQ ellipsoid gradients can
+  exceed 1 away from the surface, though the ray-marcher's conservative field
+  property and tests' Lipschitz bounds passed.
+\item GPU BVH/word data are rebuilt from the deformed CPU primitive list on
+  pose/profile changes; incremental deformer rebuilds are preserved, but the
+  upload copies the full word buffer (103.5\,KiB for Complete) per changed
+  frame. Close-up Maximum frames remain heavier than the baseline's simple
+  capsule bodies.
+\end{itemize}
 
 \end{document}

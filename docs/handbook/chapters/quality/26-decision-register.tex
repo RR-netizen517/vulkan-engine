@@ -1023,6 +1023,31 @@ reprojection with depth disocclusion rejection and debug views bypass history.
 \fpath{shaders/renderer/volumetric/}, \fpath{docs/volumetric_sunlight.tex},
 \fpath{scripts/test_volumetric_sunlight.sh}.
 
+
+\paragraph{Combined grouped character SDF field, regularized IQ ellipsoids and frozen water secondary module.}
+The character is published as one 192-byte \code{kCharacterField = 12} record
+plus a binding-7 word buffer (65,536 vec4/slot) instead of ~1,930 expanded
+dynamic bodies. Grouped composition uses ordered polynomial smooth union per
+\code{(layer, style, surfaceGroup)} domain and hard minimum across domains;
+nearest-first primitive/group BVHs prune by conservative sphere/box bounds and
+minimum field values (anisotropic primitive-AABB slope bounds were rejected
+because they overestimated the field and caused surface seams). Ellipsoids use
+first-order IQ distance regularized below \code{k0=0.35} to avoid the centre
+singularity; swept tubes bake 64-byte pre-framed segments evaluated with the
+exact elliptical metric. Normals use 4-tap tetrahedral differences on CPU/GPU.
+The water-only secondary pipeline keeps a frozen pre-combined-field dynamic
+module (SPIR-V byte-compatible with the baseline cache) and character body
+records are encoded with benign far-wall parameters so water secondary rays
+miss character bodies without cold-compiling the expanded module on RADV; the
+combined field remains authoritative for primary hits, solid shading, shadows
+and GI. \textbf{Consequences:} character water reflections/secondary shadows
+are omitted until RADV cold compile memory permits re-enabling; CPU mirror
+queries drop from 205 µs to 1.1--2.6 µs and 10--20 candidates at probes.
+\textbf{Evidence:} \fpath{src/geometry/character/CharacterSdfModel.*},
+\fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
+\fpath{tests/human_anatomy_test.cpp} (1454 checks, 0 failures),
+\fpath{docs/human_anatomy_visual_quality.tex}.
+
 \section{Retired and rejected approaches}
 
 \begin{retiredbox}[History only]

@@ -675,27 +675,35 @@ nails/tendons/gestures/thumb, feet/arches/toes, posture, proportions,
 asymmetry, muscle activation/overrides, visualization modes, pose presets,
 validation cameras and a persistent profile JSON with legacy migration. The
 complete full-body SDF pass documented in
-\fpath{docs/human_anatomy_complete_sdf.tex} adds the curvature-aware
-\code{SweptTube} primitive with variable elliptical cross-sections (424 swept
-structures in the default profile), swept skin/muscle/tendon construction,
-anatomical surface detail (torso, limbs, face, hands, feet), pose-driven
-joint soft-tissue bridges, an \code{anatomyDetail} LOD/detail control,
-18 visualization modes and 17 validation cameras. The 1.75 m default profile
-builds about \textbf{1352 layered primitives}
-(\fpath{src/geometry/character/CharacterAnatomyBuilder.*});
-\code{CharacterGeometryTemplate} evaluates grouped polynomial smooth unions
-within each tissue layer with hard cross-layer boundaries, rounded-box kind 11,
-swept-tube kind 4, central-difference normals and material styles 0--24
-(including \code{EyeCornea}); the controller publishes swept primitives as
-bounded analytic capsule chains on the unchanged dynamic-SDF path
-($\approx$1933 bodies of 2048). \code{CharacterAnatomyDeformer} caches deformed
-primitives per granular region and performs incremental dirty-region rebuilds
-with pose, volume-scaled muscle contraction, tendon trajectories, breathing,
-heartbeat, postural sway, facial/digit/jaw motion and diagnostics. The dynamic
-SDF body capacity is raised consistently in C++/GLSL to \textbf{2048}; the
-studio widget exposes 17 sections, visualization modes, validation cameras,
-landmarks and joint axes and filters visible primitives by mode/layer/region
-before upload.
+\fpath{docs/human_anatomy_complete_sdf.tex} and the visual-quality upgrade in
+\fpath{docs/human_anatomy_visual_quality.tex} add the curvature-aware
+\code{SweptTube} primitive with variable elliptical cross-sections (386 swept
+structures in the default profile), continuous swept skin/limb/torso envelopes,
+restrained torso/limb/face detail, integrated face/eyes/lips/ears/nose,
+articulated separated fingers and toes, pose-driven joint bridges, morphology
+controls (\code{torsoVolume}/\code{shoulderMorphology}/\code{limbVolume}/
+\code{jointDefinition}/\code{facialSoftness}/\code{handVolume}/\code{footVolume}/
+\code{surfaceBlendScale}/\code{surfaceContinuity}), an \code{anatomyDetail}
+LOD/detail control, 18 visualization modes and 17 validation cameras. The
+1.75 m default profile builds \textbf{1,199 layered primitives}
+(\fpath{src/geometry/character/CharacterAnatomyBuilder.*}); the Complete mask
+keeps 379 surface primitives in 31 domains / 25 surface groups packed into
+6,469 vec4 words (103.5 KiB) by the shared \code{CharacterSdfModel}
+(\fpath{src/geometry/character/CharacterSdfModel.*}). The controller publishes
+one 192 B \code{kCharacterField = 12} body record plus the set-2 binding-7
+word buffer instead of per-swept capsule chains. Composition uses ordered
+polynomial smooth union per \code{(layer, style, surfaceGroup)} domain and hard
+minimum across domains, nearest-first primitive/group BVH, conservative
+sphere/box bounds (invalid primitive-AABB culling removed), regularized
+first-order IQ ellipsoid distance and pre-framed 64 B swept segments. The water
+secondary pass compiles the frozen pre-combined-field dynamic module (byte
+compatible with the baseline water pipeline cache) and skips character bodies;
+the combined field is used by primary trace, solid shading, shadows and GI.
+\code{CharacterAnatomyDeformer} caches deformed primitives per granular region
+with incremental dirty-region rebuilds, pose, contraction, breathing,
+heartbeat, sway, facial/digit/jaw motion and measured diagnostics; the studio
+widget exposes 18 sections (including Surface \& Morphology), visualization
+modes, validation cameras, landmarks and joint axes.
 
 \code{HumanWalkAnimation} builds the deterministic 4.0 s / 30 FPS / 120-frame
 walking project with \textbf{150 tracks}: 86 gait-articulated skeleton rotation
@@ -718,31 +726,35 @@ the west goal while the camera glides through the entrance tunnel, orbits the
 walker, swoops to the goal mouth and exits above the open roof looking back at
 the stadium; see \fpath{docs/specs/stadium-human-walk.md}. The dedicated
 \code{human-anatomy-validation.vkscene} uses neutral studio lighting and
-\code{sceneConfiguration.anatomyValidation} metadata (11 catalogue views:
-front, back, left, right, three-quarter, top, closeup-face, closeup-hand-left/
-right, closeup-foot-left/right; 14 poses; complete visualization mode).
+\code{sceneConfiguration.anatomyValidation} metadata (17 catalogue views
+including eye/mouth/finger/shoulder/torso/leg close-ups; 14 poses; complete
+visualization mode).
 \code{HumanAnatomyValidationProject} builds a clean (empty overlay) PNG
-\code{ImageSequence} project with one frame per view (11 frames, or one frame
+\code{ImageSequence} project with one frame per view (17 frames, or one frame
 for a selected view) and constant camera tracks; the
 \code{VULKAN_ANIMATION_AUTOTEST=human_anatomy_validation} aliases
 (\code{human-anatomy-validation}, \code{human_anatomy}) request the scene,
 save \code{human_anatomy_validation.vkanim} + \code{manifest.json} +
-\code{frame_000.png}..\code{frame_010.png} into \code{VULKAN_ANIMATION_OUTPUT}
+\code{frame_000.png}..\code{frame_016.png} into \code{VULKAN_ANIMATION_OUTPUT}
 and exit. Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
 \code{VULKAN_HUMAN_ANATOMY_VALIDATION_SCENE=1}),
 \code{VULKAN_HUMAN_ANATOMY_VIEW}, \code{VULKAN_HUMAN_ANATOMY_POSE},
 \code{VULKAN_HUMAN_ANATOMY_MODE}, \code{VULKAN_ANIMATION_PREVIEW_FRAME} and
 \code{VULKAN_GENERATE_SCENE=human-anatomy-validation}. CPU coverage:
-\fpath{tests/human_anatomy_test.cpp} (\textbf{1253 checks}),
+\fpath{tests/human_anatomy_test.cpp} (\textbf{1454 checks}, including grouped
+composition/BVH parity and morphology/continuity contracts),
 \fpath{tests/human_character_test.cpp} (\textbf{1702 checks}) and
-\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{170 checks}), all
+\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{218 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
 kinematic contraction/shortening plus rigid skin/fat attachment with
-breathing/sway/modulation (not FEM or soft-body physics), and the dynamic SDF
-loop is linear across visible bodies. Maximum-mode GPU validation stills are
-run by the main validation pass, not claimed here; see
-\fpath{docs/specs/human-anatomy-validation.md} for exact commands.
+breathing/sway/modulation (not FEM or soft-body physics), and the combined-field
+character is evaluated through a BVH rather than a linear body loop; CPU mirror
+queries average 1.1--2.6 µs with 10--20 candidate primitives while builder
+build is ~1.06 ms. Maximum-mode GPU validation stills (17 views + poses) are
+stored under \fpath{logs/human-anatomy-visual-quality/after/} and the baseline
+under \fpath{before/views/}; see \fpath{docs/specs/human-anatomy-validation.md}
+and \fpath{docs/human_anatomy_visual_quality.tex}.
 
 \label{sec:animation-studio-offline}
 
