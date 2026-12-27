@@ -1,0 +1,771 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  columns=fullflexible,xleftmargin=0.4em,xrightmargin=0.4em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Full-Body Anatomical Integration, Biomechanical
+Deformation and Realistic Character Movement Upgrade}
+\author{Henrique Lopes Rocha\\\url{https://hdlopesrocha.github.io/}}
+\date{27 December 2026}
+
+\hypersetup{pdfauthor={Henrique Lopes Rocha},pdftitle={Vulkan Engine -- Full-Body Anatomical Integration, Biomechanical Deformation and Realistic Character Movement Upgrade}}
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Objective and initial architecture audit}
+\label{sec:audit}
+
+This phase integrates the previously independent anatomy upgrades into one
+articulated structure. The starting HEAD already contained the anthropometric
+calibration (1.75\,m reference stature), 133-bone skeleton, 36 granular
+regions, 15 tissue layers, superellipse loft construction, 230-muscle explicit
+route catalogue, 46 tendons, 64 fascia/ligament/capsule structures, procedural
+skin material v2 (212-vec4-word GPU sidecar), eyelids/eyelashes, curved-plate
+nails, landmark-anchored facial CSG anatomy, 46 continuous facial actions, 18
+action-composed facial expression presets, 87 validation cameras and the
+grouped combined-field analytic SDF renderer. All of these systems and their
+data formats were preserved; the task did not replace the renderer or migrate
+to a mesh, FEM or external physics architecture.
+
+The audit traced the full data flow from \code{CharacterAnatomyProfile} through
+\code{CharacterSkeleton}, \code{CharacterAnatomyBuilder}, the per-region
+\code{CharacterAnatomyDeformer}, \code{CharacterSdfModel}, packed GPU words and
+\code{RaymarchDynamicSdf.glsl}. It identified these concrete problems:
+
+\begin{itemize}
+\item \textbf{Incoherent anatomical frames.} Geometry code combined raw world
+  offsets, calibrated design coordinates, bone-local attachments and
+  region-local points manually; there was no explicit bone world-transform or
+  inverse helper and no tested bone-local/world contract for muscles and skin.
+  Limb proportion edits were authored against legacy constants instead of the
+  calibrated skeleton segment lengths.
+\item \textbf{Rigid primitive articulation.} Most joints only rotated one
+  primary bone. The clavicle/scapula were fixed torso children, forearm
+  pronation rotated the wrist without radius/ulna twist or forearm surface
+  twist, patella was a rigid child of the femur, subtalar motion did not move
+  the tarsals, and the spine detail segments did not follow torso bending.
+  Hip flexion was capped at $80^\circ$, preventing deep squats.
+\item \textbf{Independent muscles, activation and skin.} Runtime activation only
+  existed as explicit per-muscle values; pose shortening did not recruit
+  muscles and antagonists had no co-contraction coupling. Skin only followed
+  rigid bone deltas and joint sleeves: there was no soft-tissue compliance
+  response, joint-fold contouring, or pose-derived tension coupling.
+\item \textbf{No self-intersection diagnostics.} Combined poses could overlap
+  adjacent fingers, arm/torso, thigh/pelvis, opposite knees, foot/lower leg,
+  jaw/neck or facial components without any distinction between valid contact
+  and visible penetration, and there were no corrective pose offsets.
+\item \textbf{Coarse rebuilds.} Any pose or activation change rebuilt all 36
+  anatomy regions and recreated the whole combined SDF model; the catalogue
+  vectors were re-allocated on every region build. There was no root-motion
+  fast path and no region dependency mask.
+\item \textbf{Validation gaps.} The pose catalogue had only 14 presets, the
+  validation sweep had 143 frames with almost no articulated-movement coverage,
+  and the Studio had no dedicated biomechanics controls, effective-activation
+  readouts or collision diagnostics.
+\end{itemize}
+
+The implementation adds deterministic analytic approximations layered on the
+existing skeleton, builder, deformer and SDF path. It does not run a physical
+simulation: there are no mass--spring solvers, finite elements, contact
+dynamics, friction cones or time integration in the deformation model. Every
+response described below is a pure, repeatable function of profile, pose,
+activation and scene time, and can be ablated through the persisted
+\code{biomechanics} profile block. The new core files are
+\code{CharacterBiomechanicsProfile}, \code{CharacterMuscleActivationSolver},
+\code{BiomechanicalPoseSolver},
+\code{CharacterIntersectionDetector} and the intersection record/report pair;
+the builder, deformer, Studio controller/widget, pose catalogue, validation
+sweep and gait parameter presets were extended in place.
+
+\section{Coordinate system}
+\label{sec:coordinates}
+
+The world-space convention (metres, $+Y$ up, character forward $+Z$) is
+unchanged. The skeleton remains the authoritative rest frame: every bone owns
+a rest translation/frame and a local joint constraint, and a pose stores the
+root position/rotation plus per-bone local rotations and offsets. The
+following explicit, unit-tested contract now spans every layer:
+
+\begin{itemize}
+\item \code{CharacterSkeleton::boneWorldTransform(world, bone)} returns the
+  evaluated world matrix; \code{boneLocalPointToWorld} maps a bone-local
+  point (muscle origin/insertion, landmark, joint attachment) to world space;
+  \code{worldPointToBoneLocal} is its inverse; \code{evaluateBoneDeltas}
+  returns $W_{\mathrm{posed}} W_{\mathrm{rest}}^{-1}$ per bone for rigid
+  primitive transport.
+\item \code{CharacterMuscleActivationSolver::relativeLengthChange} evaluates
+  explicit muscle routes by transforming origin/insertion local anchors
+  through posed and rest world matrices and blending intermediate waypoints
+  between the two bone deltas, so path adaptation is exact at both attachments
+  and continuously interpolated in between.
+\item \code{CharacterAnatomyBuilder::effectivePose} applies posture, hand/foot
+  controls, jaw, micro-motion and biomechanical coupling to the same
+  \code{SkeletonPose} consumed by \code{evaluateWorld}. Limb proportions are
+  computed from the calibrated rest segment lengths
+  (\code{restLocalTranslation} of elbow/wrist/knee/ankle), not legacy authoring
+  constants, so skeleton and geometry stay coherent for every body profile.
+\item Anatomy primitives are generated directly in the posed world frame and
+  stored with their owning bone/region; \code{CharacterInstance} evaluates
+  \code{evaluateAnatomySdf} on those exact posed world primitives, matching the
+  GPU word pack. The root-motion deformer path analytically shifts and rotates
+  cached primitives by the exact root delta while stripping root motion from
+  local joint-dependency comparisons.
+\item Digit-local nail frames are still extracted from the posed
+  \code{CurvedPlate} primitives (20 frames) and appended to the skin sidecar;
+  facial geometry continues to derive its 47 craniofacial anchors in the head
+  frame, then follows the posed head/neck/skull bones. No independently
+  authored world-space facial offset bypasses the skeleton.
+\end{itemize}
+
+Contract tests verify round-trip bone-local/world transforms, left/right
+symmetric coordinates, muscle attachment agreement between world evaluation
+and bone-delta transport, root-translated CPU/GPU/instance parity, and
+proportion scaling of calibrated limb segments.
+
+\section{Skeletal articulation}
+\label{sec:skeleton}
+
+\paragraph{Joint ranges and constraints.}
+The joint taxonomy and per-bone local Euler limits remain stored on each
+\code{SkeletonBone} and applied by \code{CharacterSkeleton::clampPose}, which
+returns already-valid poses unchanged to avoid Euler drift at analytic IK
+targets. Two limits were widened to support real poses rather than archetypal
+stiff ones: hip flexion from $-80^\circ$ to $-110^\circ$ (extension to
+$+45^\circ$) for deep squats/lunges, and patella gliding/rotation limits
+(wider anterior glide and up to $55^\circ$ rotation) so patellar tracking is
+not clipped; clavicle/scapula limits were widened to admit
+scapulothoracic rhythm. Elbow, knee, ankle, wrist, finger and toe limits are
+preserved. All 36 pose presets are tested to clamp to finite, range-valid
+poses and the 133-bone hierarchy is unchanged.
+
+\paragraph{Coupled detail articulation.}
+\code{BiomechanicalPoseSolver::solve} is called at the end of
+\code{effectivePose}; it clamps the input, applies deterministic coupled detail
+motion when \code{articulationCouplingEnabled} is true, then applies
+corrective offsets when enabled. The coupling model contains:
+
+\begin{itemize}
+\item \textbf{Scapulothoracic rhythm.} Shoulder elevation (derived from the
+  authored shoulder pitch/abduction) above the neutral $7^\circ$ stance drives
+  symmetric clavicle rotation (up to $26^\circ$), scapula rotation (up to
+  $20^\circ$), protraction around $Y$ and a small glenoid offset added to the
+  shoulder local translation (up to $+4.5$\,mm lift, $\pm2$\,mm lateral). This
+  makes the arm chain move with a shoulder girdle instead of a fixed humeral
+  pivot.
+\item \textbf{Distributed axial follow-through.} Spine, chest and neck
+  rotations are distributed onto identity-rotation detail segments
+  (Lumbar1--3, Thoracic1--3, Cervical1--3) at 14\%, 12\% and 16\%
+  respectively. Explicitly authored detail rotations (for example from gait)
+  are preserved rather than overwritten.
+\item \textbf{Forearm pronation/supination.} Wrist local-$Y$ twist (clamped to
+  $\pm60^\circ$) drives radius ($55\%$) and ulna ($35\%$) pivot rotation, and
+  the forearm builder twists skin/fat/muscle/tendon primitives about the posed
+  elbow--wrist axis with a linear weight from elbow (zero) to wrist (matching
+  the hand).
+\item \textbf{Subtalar follow and patella tracking.} Ankle inversion/eversion
+  and yaw drive tarsal rotation up to $\pm14^\circ$; knee flexion drives the
+  patella to follow $35\%$ of knee rotation (capped at $45^\circ$) with an
+  anterior glide of up to 4\,mm.
+\item \textbf{Lightweight corrective offsets.} Up to five iterations check
+  sampled upper-arm segments against an ellipsoidal torso envelope
+  (half-width/depth derived from the profile's chest/waist proportions plus a
+  4\,cm arm soft-tissue allowance) and rotate the shoulder away in
+  $7^\circ\cdot$strength steps; bilateral knee crossing within 1.5\,cm and
+  9\,cm separation is opening-corrected on the hips in
+  $6^\circ\cdot$strength steps. The solver reports the number of corrections,
+  and neutral standing requires zero.
+\end{itemize}
+
+\section{Muscle deformation}
+\label{sec:muscles}
+
+Muscle construction retains the 230-muscle explicit-route catalogue, muscle
+architecture/pennation cross-sections, tendon fractions, aponeurosis shaping,
+volume-preserving contraction bulging and assignment of each muscle belly to
+its individual anatomical region. Every muscle uses explicit attachment
+anchors transformed by the posed skeleton and explicit waypoints interpolated
+between origin and insertion bone deltas; the route does not stretch a single
+chord uniformly between two nodes. The activation model modulates each
+muscle's contraction/stretch response, preserving architecture-specific
+bulging (fusiform, strap, convergent, pennate, multipennate and sphincter
+profiles) and approximate volume conservation.
+
+Two integration changes make muscle behaviour coherent across the body:
+
+\begin{itemize}
+\item \textbf{Pose-derived recruitment.} The builder no longer relies only on
+  explicit activation values. It resolves the activation state once per
+  update through \code{CharacterMuscleActivationSolver}, using posed route
+  shortening/stretch, resting tone, gain and antagonist coupling. The same
+  resolved state is passed to every rebuilt region, so partial rebuilds and
+  full builds produce identical geometry.
+\item \textbf{Superficial muscle-to-skin contour.} Activation pushes existing
+  skin primitives outward near active superficial muscle bellies of the same
+  region (bounded to 4.5\,mm at default influence, following the local belly
+  radius rather than a fixed halo) without adding one skin primitive per
+  muscle. The contour is applied after soft-tissue scaling and before the
+  combined SDF model is built, so it reaches both CPU and GPU evaluation and
+  the skin wrinkle/material sidecar derives from the same pose.
+\end{itemize}
+
+The new activation solver resolves more than 150 body muscles while excluding
+facial muscles and the diaphragm (which remain owned by the facial expression
+and breathing paths). Explicit runtime overrides always win and are preserved
+exactly; automatic activation is scaled by \code{poseActivationGain} with a
+deadband for numerical noise; passive stretch adds a small protective
+co-activation instead of leaving stretched muscles silent. Antagonist groups
+are defined for elbow, knee, ankle, wrist, hip and shoulder flexor/extensor
+pairs; same-side antagonists receive a fraction of agonist effort
+(\code{antagonistCoContraction}, default 0.16, clamped to 0.75) computed from a
+pre-coupling snapshot to avoid order dependence, while explicit antagonist
+overrides are never overwritten. Tests verify biceps/triceps co-contraction
+without contralateral leakage, disable control, exact override preservation and
+zero-gain invariance.
+
+\section{Tendon behaviour}
+\label{sec:tendons}
+
+The existing 46 explicit tendon trajectories (Achilles, biceps, triceps,
+patellar, quadriceps, wrist/finger bundles, rotator cuff and plantar band)
+remain connected at their origin/insertion bones and keep much smaller
+cross-sectional deformation than muscle bellies. In this integration they
+inherit the same anatomical frame contract: their waypoints follow posed bone
+deltas, their wrist/digit paths follow the existing hand/thumb/tendon
+visibility controls, and forearm pronation/supination applies the same graded
+elbow-to-wrist twist to tendon primitives in the forearm region so tendons do
+not detach from the rotating radius/ulna and hand frame. Tendon thickness,
+swept-tube station counts, material style and attachment topology are
+unchanged; no new tendon solver or extra GPU layout is introduced.
+
+\section{Skin and soft-tissue deformation}
+\label{sec:skin}
+
+The visible surface remains the continuous superellipse skin body and
+procedural skin v2 material sidecar. The builder adds a deterministic layered
+soft-tissue response on top of rigid bone deltas and matched joint sleeves:
+
+\begin{itemize}
+\item \textbf{Region-weighted compliance.} A
+  \code{softTissueCompliance} factor (default 0.55, $0\ldots1$) scales a
+  strain response derived from local joint angles: abdomen $1.15$, thorax
+  $0.85$, pelvis $0.90$, neck $0.78$, upper arm $0.86$, forearm $0.68$, thigh
+  $0.96$, calf $0.78$, hand $0.34$, foot $0.38$, toes $0.26$ and hand digits
+  $0.22$. Only non-facial epidermis, dermis and subcutaneous fat primitives
+  participate, applying a bounded radial scale ($0.90$--$1.06$) to sweep
+  samples, spheres and ellipsoidal axes. The response uses sub-degree
+  deadbands so the neutral rest pose is bit-exact under compliance changes.
+\item \textbf{Skin material coupling.} Existing \code{SkinParameters}
+  elasticity and tension scale the compliance response through
+  \code{skinTensionCoupling} (default 0.50), clamped to $0.55$--$1.45$; the
+  material shading, wrinkle drivers, pores and 212-word sidecar are not
+  duplicated. The skin sidecar continues to derive deformation wrinkle
+  drivers from posed bone bends.
+\item \textbf{Matched joint sleeves.} Shoulder, elbow, wrist, hip, knee and
+  ankle sleeves are generated from posed joint positions and segment
+  directions, with radii scaling on shoulder lift, elbow/hip/knee bend and
+  neck bend so adjacent regions overlap continuously. Rest pose geometry is
+  unchanged.
+\item \textbf{Joint-fold contours.} Elbow flexion adds an inner-crease
+  skin ridge and olecranon ellipsoid; knee flexion adds a patellar contour
+  and, beyond $16^\circ$, a popliteal fold; both scale with
+  \code{jointFoldStrength} and compliance. The neck sleeve softly expands on
+  combined head/neck bend. Facial skin is deliberately excluded from the
+  generic soft-tissue pass so facial landmarks, eyelids and expression
+  geometry remain stable.
+\end{itemize}
+
+Deformation continuity is verified across small joint-angle steps, partial
+region rebuilds keep untouched contralateral regions identical, and rest-pose
+geometry is invariant when compliance or joint-fold controls are disabled.
+
+\section{Joint-specific improvements}
+\label{sec:joints}
+
+\begin{itemize}
+\item \textbf{Shoulder.} Clavicle/scapula rhythm plus glenoid offset preserve
+  the chest--shoulder--upper-arm relationship during elevation and abduction;
+  the deltoid/shoulder sleeve scales with elevation and compliance, and the
+  arm-torso corrective constraint prevents severe upper-arm penetration.
+\item \textbf{Elbow.} Forearm twist follows radius/ulna pivot motion; elbow
+  sleeve and flexion-dependent crease/olecranon contours prevent the common
+  collapsing or disconnected surface while keeping the rest shape unchanged.
+\item \textbf{Wrist.} The hand remains attached to the twisted distal forearm;
+  the wrist sleeve bridges forearm and palm; explicit wrist flexor/extensor
+  antagonist coupling and the wrist flexion/extension presets validate the
+  range.
+\item \textbf{Hip.} The hip sleeve and pelvis/thigh soft-tissue response cover
+  flexion up to $110^\circ$, extension, abduction and deep squats; corrective
+  offsets prevent thigh crossing while preserving proportions.
+\item \textbf{Knee.} The patella tracks flexion with anterior glide, the knee
+  sleeve and patellar/popliteal contours preserve the quadriceps/hamstrings/
+  tibia/calf relationship through deep squats.
+\item \textbf{Ankle.} The ankle sleeve preserves malleolar/instep continuity,
+  subtalar tarsal follow rotates the rear foot with ankle inversion/eversion,
+  and the existing Achilles tendon sees only the graded twist/attachment
+  motion, not belly-like bulging.
+\item \textbf{Neck.} The neck sleeve and upper cervical detail follow head
+  rotation/flexion/extension/lateral tilt; the neck is not a rigid cylinder
+  and facial geometry remains in the head frame.
+\end{itemize}
+
+\section{Hand and foot integration}
+\label{sec:handsfeet}
+
+The hand remains a runtime-built articulated structure, not a rigid prop:
+palm, thenar/hypothenar, thumb saddle, five swept digits with metacarpal fan,
+tendons, creases, 20 curved-plate nails with beds/folds/cuticles and nail
+frames all follow their wrist/metacarpal/phalangeal bones. The existing six
+gesture presets (Open, Fist, Relaxed, Point, Pinch, Grip) remain available;
+per-digit curl, spread, length and thumb opposition/rotation produce pointing,
+finger spreading, individual finger flexion, fist, pinch and opposition, and
+the new \code{Pinch} pose preset combines bilateral pinch gestures with elbow
+flexion. Forearm pronation/supination now rotates the hand through the
+radius/ulna and twists forearm skin/fat/muscle/tendon continuously; wrist
+flexion/extension presets and joint limits validate the wrist. Adjacent-finger
+and finger-palm tolerances in the intersection detector catch severe grip
+overlaps without flagging intended contact.
+
+The foot preserves heel, arch, instep, metatarsal columns, five articulated
+toes, plantar pads, tendons and ten curved-plate toe nails. New validation and
+controls cover toe articulation, ankle dorsiflexion and plantarflexion, stance
+and weight-bearing during walking/running, and tarsal coupling; toes and nails
+stay attached to their distal phalanges in all 36 presets.
+
+\section{Facial integration}
+\label{sec:facial}
+
+The landmark-anchored facial CSG system, 47 facial landmarks, 46 continuous
+left/right actions, 18 action-composed expression presets, CSG nostril/oral/
+ear cavities, 14+14 teeth, gums, tongue and facial muscles are preserved.
+Facial geometry is generated in the head coordinate frame, so head rotation,
+neck bending, torso rotation and gait carry the face rigidly with the skull
+while jaw/blink/gaze/expression geometry behaves independently. The activation
+solver excludes all facial muscles and the diaphragm, preventing the generic
+limb/trunk activation model from leaking into expressions or breathing. The
+facial skin/fat primitives are excluded from the generic soft-tissue
+compliance pass so expressions do not drift. The new validation frame
+\code{biomech_expression_head_turn} combines a three-quarter head view,
+torso rotation and the \code{happy} expression to verify that face, neck and
+torso remain attached. Existing facial tests and the prior facial before/after
+evidence remain valid.
+
+\section{Activation model}
+\label{sec:activation}
+
+\code{CharacterMuscleActivationSolver::resolve} is deterministic and pure. For
+each non-special muscle it computes the signed relative arc-length change
+between rest and clamped posed skeleton, applies a small numerical deadband
+($5\times10^{-4}$), derives shortening ($-2.2\Delta L/L$) and stretch
+($1.8\Delta L/L$) terms, and combines the muscle's resting activation (at
+least \code{restingMuscleActivation}) with automatic recruitment:
+
+\begin{equation}
+a_{\mathrm{auto}} = a_{\mathrm{rest}} +
+  g \cdot 0.65 \cdot \mathrm{clamp}_0^1(2.2\,\max(0,-\Delta L/L)) +
+  g \cdot 0.06 \cdot \mathrm{clamp}_0^1(1.8\,\max(0,\Delta L/L)),
+\end{equation}
+
+clamped to $[0,1]$, where $g$ is \code{poseActivationGain} (default 1,
+$0\ldots2$). Explicit runtime overrides replace the automatic value for that
+muscle and are reported as explicit entries. Antagonist coupling then raises
+same-side opposing-group muscles from the pre-coupling snapshot by
+$\mathrm{coContraction}\cdot a_{\mathrm{agonist}}$, respecting explicit
+overrides and clamps. The resolver returns explicit/automatic/antagonist
+counts and the effective map; the deformer caches it for the update, exposes
+\code{effectiveActivation()}, and the Studio reports
+\code{effectiveMuscleActivation} / \code{effectiveMuscleActivationByAlias}
+alongside explicit sliders. Setting a slider writes the explicit override;
+the automatic value remains visible until overridden; clearing overrides
+restores automatic control. Explicit values always win, disabled automatic
+activation keeps rest values, and tests confirm repeatable identical output;
+this is a deterministic control approximation, not a biophysical model.
+
+\section{Movement validation}
+\label{sec:movement}
+
+\paragraph{Pose catalogue.} \code{PosePreset} expands from 14 to 36 presets:
+the original 14 are preserved and appended with RelaxedStanding,
+ArmsExtended, DeepSquat, Lunge, Kneeling, OneLegBalance, BackwardExtension,
+LateralBending, TorsoRotation, CombinedBendRotation, ShoulderAbduction,
+ShoulderRotation, ForearmPronation, ForearmSupination, WristFlexion,
+WristExtension, Pinch, HipAbduction, HipExtension, AnkleDorsiflexion,
+AnklePlantarflexion and HeadCombined. Both scene documents list all 36
+available poses for offline selection. Presets exercise the upper body,
+lower body, torso, head/neck and full-body combinations requested by the
+specification; each drives real skeleton/hand/facial state and passes through
+the same clamp/solver/deformer/GPU path.
+
+\paragraph{Gait and running.} The existing deterministic walking gait solver
+was not replaced. Its parameter struct gained
+\code{CharacterGaitParameters::running()} (2.6\,m/s, 0.68\,s cycle, 0.36
+stance fraction for a real flight phase, 0.15\,m swing lift, stronger
+arm/spine drive, bent elbows and higher cadence). Validation frames add four
+walking phases (left/right contact and passing) and two running phases
+(left contact and passing); unit tests verify finite bones/roots, monotonic
+root motion, non-negative knee hinges, stance/flight distribution and
+planted-ankle IK residuals. Locomotion is steady-state cyclic; separate
+acceleration, deceleration, turning and stopping profiles are not modelled by
+the current deterministic gait solver and are listed as a limitation.
+
+\paragraph{Validation sweep.} The complete validation sweep is now 185 frames:
+the previous 143 frames (17 full-body, skin/eye/nail/muscle/facial close-ups
+and facial expressions) are preserved in order and 42 \code{biomech_*} frames
+are appended: nine upper-body/arm/hand frames, eight lower-body/hip/knee/
+ankle/toe frames, five torso frames, seven complete-body poses, eight
+joint/integration close-ups (including an expression-during-head-turn frame)
+and six walking/running phases. The sweep remains selectable by exact name
+prefix through \code{VULKAN_HUMAN_ANATOMY_SWEEP}; the 87-view catalogue is
+unchanged. The validation scene provides the 36 poses and deterministic
+Maximum-mode capture path used for the before/after evidence below.
+
+\section{Self-intersection handling}
+\label{sec:intersections}
+
+\code{CharacterIntersectionDetector::analyze} samples conservative surface
+points from skin, dermis, nail, teeth/gum and facial surface primitives
+(swept tubes use cross-section extrema and endpoints; curved plates use
+corners/axes; ellipsoids/capsules use a 12-direction shell). It checks only
+anatomically relevant region pairs, with category-specific tolerances and
+joint-proximity exclusions so intended tissue continuity is not reported:
+finger--finger (5\,mm), finger--palm (16\,mm), arm--torso (18\,mm, excluding
+within 14\,cm of either shoulder), thigh--pelvis (15\,mm, excluding within
+16\,cm of hips), opposite-limb knee/thigh interactions (10\,mm, excluding hip
+and knee proximity), foot--lower-leg (10\,mm, excluding ankle proximity),
+jaw--neck (5\,mm, excluding skull proximity) and facial components (12\,mm).
+Bounding-sphere and AABB rejection run before point evaluation; the report
+stores pair key, regions, primitive indices, deepest penetration point/depth,
+sampled/checked counts and a capped 256-issue list, with deterministic
+sorting. The detector returns zero severe issues at rest and for all 36 pose
+presets; synthetic tests inject severe finger, arm--torso, jaw--neck and
+facial overlaps and confirm the correct categories, while separated fingers
+produce no issue.
+
+Corrective constraints in \code{BiomechanicalPoseSolver} are lightweight
+kinematic offsets (arm--torso shoulder rotation and bilateral thigh-crossing
+hip opening) with a persisted strength and enable toggle; they are not a
+general collision-resolution solver. The Studio exposes an explicit
+``Analyze Self-Intersections'' action, issue count, maximum penetration in
+mm, last analysis time and last pose correction count. This distinguishes
+valid anatomical contact from visible surface penetration and preserves
+proportions rather than pushing every overlap apart uniformly.
+
+\section{GPU representation and incremental evaluation}
+\label{sec:gpu}
+
+The analytic SDF GPU architecture is unchanged: one 192\,B
+\code{kCharacterField} dynamic body record references a packed word buffer on
+set-2 binding 7; primitives remain 112\,B records, sweep segments 64\,B,
+primitive/group BVH nodes 64\,B and domains 64\,B; the 212-word (3,392\,B)
+skin/material sidecar follows the combined-field words and keeps its offset in
+\code{cutMax.z}. No mesh reconstruction, marching cubes, dual contouring/QEF,
+FEM, separate skinning renderer or physics engine was introduced. The frozen
+flat water SPIR-V remains byte-identical with SHA-256
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+
+\paragraph{Incremental deformer.} \code{CharacterAnatomyDeformer} now builds a
+per-region bone dependency bitset from the rest anatomy, catalogues and
+joint-bridge dependencies. Each update resolves activation once, compares local
+bone world transforms with the root transform stripped, and marks only
+dependent regions dirty; pure root translation/rotation analytically transforms
+cached primitives of unaffected regions and records a root-transform update
+without rebuilding. Activation differences dirty only regions containing the
+changed muscles. Micro-motion dirties torso/upper-body regions, breathing
+dirties the torso mask. Catalogue vectors are cached on the deformer and
+passed to region builders instead of being reallocated per region; the
+combined \code{CharacterSdfModel} is rebuilt only when at least one region
+changed. Diagnostics expose full vs partial rebuilds, per-region versions,
+last rebuilt region list/count, region/model build times and root-transform
+updates. CPU/GPU packed words remain identical for the same primitives and the
+existing packed-word parity tests pass.
+
+The persisted \code{CharacterBiomechanicsProfile} is serialized under
+\code{anatomy.biomechanics} (six floats and three booleans, defaults above),
+sanitized/validated, included in profile content hash and migrated from older
+profiles with defaults. It provides deterministic ablation for validation
+(\code{VULKAN_HUMAN_ANATOMY_BIOMECH_OFF=1}) and user control in the Studio.
+
+\section{Test results}
+\label{sec:tests}
+
+All CPU suites pass with zero failures and no weakened checks:
+
+\begin{itemize}
+\item \code{scripts/test_human_anatomy.sh}: \textbf{1,884 checks, 0
+  failures}. The new biomechanics phase adds 54 checks for profile
+  round-trip/hash/migration/sanitization, bone-local/world transforms,
+  muscle attachment transport, coordinate/instance root-motion parity,
+  scapulothoracic/vertebral/forearm/patella coupling, corrective constraints
+  and disable control, activation overrides/facilitation/antagonist
+  co-contraction/gain-zero invariance, partial pose and activation rebuilds,
+  root-motion/no-rebuild behavior, rest-pose invariance and fold/compliance
+  response, forearm twist deformation, geometry-only detector tests and
+  zero-severe-intersection checks for rest plus all 36 presets.
+\item \code{scripts/test_human_anatomy_validation.sh}: \textbf{819 checks, 0
+  failures}, covering all 87 views, camera bounds/look-at, pose/scene
+  metadata, 36 available poses, validation project determinism and sweep
+  selection.
+\item \code{scripts/test_human_character.sh}: \textbf{1,711 checks, 0
+  failures}; adds 9 checks for deep-squat pelvis lowering, hip-abduction knee
+  separation, shoulder-abduction wrist displacement, bilateral pinch gesture,
+  opposing pronation/supination wrist twist, coherent calibrated limb
+  proportion scaling and running gait validity/flight/stance/IK/finiteness.
+\item \code{make -j8 debug} completes with zero compiler warnings (Maximum
+  preset verified in the validation runs).
+\end{itemize}
+
+The full sweep and new-frame tests were compiled and run from the debug build;
+the frozen water SPIR-V SHA-256 was rechecked after the build.
+
+\section{Before/after visual evidence}
+\label{sec:captures}
+
+All 42 \code{biomech_*} frames were rendered twice in one deterministic
+Maximum-mode pass each on the debug build
+(\code{VULKAN_GRAPHICS_QUALITY=maximum}, \code{VULKAN_HIDE_UI=1}, 1280$\times$720
+PNG ImageSequence, clean validation scene, identical pose presets, cameras and
+studio lighting): once with the default biomechanics profile
+(\code{logs/human-full-body-biomechanics-upgrade/after/biomech_sweep/}, 42
+frames, 118.719\,s, mean readback 2.79\,s, max 5.72\,s, mean encode 0.36\,s,
+clean log) and once with \code{VULKAN_HUMAN_ANATOMY_BIOMECH_OFF=1}
+(\code{before/biomech_sweep/}, 42 frames, 123.926\,s, mean readback 2.92\,s,
+max 6.32\,s, mean encode 0.29\,s, clean log). Both manifests report 42/42
+complete frames with zero missing frames, and neither log contains
+validation errors, VUIDs, device loss or error tokens. The capture logs,
+manifests, PNGs and \code{logs/human-full-body-biomechanics-upgrade/after/diff_summary.json}
+are preserved under the task folder; labelled contact sheets and paired
+before/after sheets are in \code{after/contact/} (\code{after_sheet_0..2.png},
+\code{before_after_0..6.png}).
+
+\paragraph{Measured differences.}
+Across the 42 before/after pairs the mean absolute RGB difference is 0.443
+levels (8-bit). Differences are intentionally concentrated around the joints
+and hands rather than the entire frame: the largest per-frame means are:
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrc}
+\toprule
+Frame & Mean abs (8-bit) & P99 & Changed $>8$ (\%) \\
+\midrule
+31 \code{biomech\_joint\_hip\_closeup} & 2.575 & 34.0 & 3.296 \\
+12 \code{biomech\_lower\_knee\_flexion} & 2.040 & 10.0 & 1.365 \\
+28 \code{biomech\_joint\_shoulder\_closeup} & 1.198 & 21.0 & 3.222 \\
+29 \code{biomech\_joint\_elbow\_closeup} & 1.057 & 7.0 & 1.032 \\
+02 \code{biomech\_upper\_elbow\_flexion} & 1.052 & 7.0 & 1.001 \\
+32 \code{biomech\_joint\_knee\_closeup} & 0.995 & 10.0 & 1.455 \\
+17 \code{biomech\_torso\_backward\_extension} & 0.993 & 7.0 & 1.040 \\
+08 \code{biomech\_upper\_pinch} & 0.939 & 13.0 & 1.896 \\
+04 \code{biomech\_upper\_forearm\_supination} & 0.888 & 11.0 & 1.565 \\
+06 \code{biomech\_upper\_wrist\_extension} & 0.821 & 11.0 & 1.428 \\
+03 \code{biomech\_upper\_forearm\_pronation} & 0.655 & 7.0 & 0.868 \\
+30 \code{biomech\_joint\_wrist\_hand\_closeup} & 0.653 & 7.0 & 0.845 \\
+\bottomrule
+\end{tabular}
+\caption{Before/after difference summary for the 42 biomechanics sweep frames
+(identical camera and lighting; before profile all biomechanics controls zero).}
+\end{table}
+
+\paragraph{Visual inspection.}
+The rendered frames were inspected individually and as paired sheets. The
+upper-body frames show coherent shoulder-girdle elevation and rotation with
+the deltoid/chest junction remaining connected, elbow flexion with continuous
+arm contours, and useful hand framing for pronation (palm view), supination
+(opposite forearm/hand twist), wrist flexion/extension, closed fist and pinch
+after correcting the pronation/supination pose to keep the hand in the fixed
+hand close-up camera. Lower-body frames show hip abduction with widened knee
+separation, lunge/deep-squat/kneeling/sitting/one-leg-balance with attached
+limbs and coherent knee/ankle contours, ankle dorsiflexion/plantarflexion and
+toe articulation with attached nails. Torso forward bend, backward extension,
+lateral bending, torso rotation and combined bend/rotation keep the neck and
+head attached and facial features stable; the \code{biomech_expression_head_turn}
+frame combines torso rotation, head view and the \code{happy} expression
+without detachment. Joint close-ups show subtle fold/contour differences
+between before and after (hip, knee, shoulder, elbow, wrist, ankle and neck),
+consistent with the deterministic soft-tissue approximation; the walking and
+running frames show alternating stance/flight phases and planted-foot
+silhouettes. Residual observations: the analytic SDF skin remains stylised and
+smooth at this resolution; some fixed catalogue close-up cameras view adjacent
+skin/thigh/arm surface rather than an isolated joint when a preset moves the
+limb (e.g. elbow/knee close-ups); the sitting preset has no chair prop; and
+the global-frame difference is subtle because soft-tissue displacement is
+bounded to millimetres while much of each frame is background. No severe
+surface intersections were reported by the detector at rest or for any of the
+36 presets, and no obvious detached skin patch or missing limb occurred in the
+captured sequence.
+
+\section{Performance measurements}
+\label{sec:performance}
+
+\paragraph{Deterministic geometry and layout.}
+The default calibrated 1.75\,m profile preserves the 192\,B dynamic-body
+record, 112\,B primitive record, 64\,B swept-segment/BVH/domain records,
+212-word (3,392\,B) skin sidecar and one combined-field body
+(\code{kCharacterField}) per character. The biomechanics phase adds no new GPU
+record or primitive type; it changes transforms, determinism/activation and
+incremental rebuilds only.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lrl}
+\toprule
+Quantity & Value & Notes \\
+\midrule
+All-layer primitives & 1460 & 230 muscles, 58 tendons, 244 fascia/ligaments/capsules, 7 cuts \\
+Complete-mask primitives & 581 & 27 domains, 22 surface groups, 1,984 swept segments \\
+Complete-mask BVH nodes & 373 primitive / 53 group & grouped combined-field BVH \\
+Complete packed words & 13815 & 221040\,B (combined-field words only) \\
+Complete words + sidecar & 14027 & 224432\,B (+212-word skin/nail sidecar) \\
+Full GPU frame snapshot & 224640\,B & +192\,B body +16\,B params; 1 MiB word buffer/slot \\
+All-layer words / bytes & 39060 / 624960 & 508 domains, 4,755 swept segments \\
+All-layer BVH nodes & 932 primitive / 1015 group & work/editor model \\
+Pose presets / regions / actions & 36 poses / 36 regions / 46 actions & 46 facial actions, 18 expression presets \\
+\bottomrule
+\end{tabularx}
+\caption{Deterministic geometry, packed GPU words and capacity counts from
+\code{scripts/bench_human_biomechanics.sh} (median of 9 interleaved runs;
+counts are exact and reproducible).}
+\end{table}
+
+\paragraph{CPU cost and update behaviour.}
+Table~\ref{tab:perf} lists median timings from the benchmark probe
+(\code{logs/human-full-body-biomechanics-upgrade/measurement/benchmark.json};
+9 interleaved runs; absolute timings are host-load sensitive, the machine also
+runs a desktop and other jobs). \code{buildAll} is one full builder pass
+(2.03\,ms median). The deformer's unchanged-pose update costs 0.043\,ms because
+activation is reused, no region is dirty and the combined model is not rebuilt.
+A pure root translation costs 0.081\,ms and rebuilds zero regions (one cached
+root-transform update transforms the cached primitives analytically). A
+left-elbow-only pose change dirties 15/36 regions and costs 3.53\,ms (above six
+dirty regions the deformer uses one shared builder pass and keeps only the
+dirty partitions; small masks use per-region builders). Full walking and
+running cycles dirty all 36 regions because pose-derived activation and
+time-driven torso/upper-body micro-motion change together, yet still cost only
+5.25/5.28\,ms per update (median; p95 5.31\,ms) using the single full-builder
+fast path, versus 10.7\,ms before the fast path was added during this task.
+Intersection analysis costs 4.24\,ms per call and is run on explicit edit
+refresh/Studio diagnostics, not in the per-frame GPU path. Mapping the
+224,640\,B snapshot into a host-visible buffer (the exact \code{memcpy}
+performed by \code{OctreeRaymarchRenderer::uploadDynamicSdf}) costs 0.019\,ms
+median.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lrl}
+\toprule
+Operation & Median & Measurement note \\
+\midrule
+\code{CharacterAnatomyBuilder::buildAll} & 2.029\,ms & full rest build, all layers \\
+\code{effectivePose} (posture/proportion/solver) & 0.025\,ms & includes pose solver \\
+\code{BiomechanicalPoseSolver::solve} & 0.017\,ms & pure pose solve \\
+\code{CharacterMuscleActivationSolver::resolve} & 2.243\,ms & standalone call incl. catalogue setup \\
+\code{CharacterSdfModel} build + GPU word pack & 0.355\,ms & Complete mask \\
+Deformer neutral/unchanged update & 0.043\,ms & 0 regions, no model rebuild \\
+Deformer root-translation update & 0.081\,ms & 0 regions, 1 root transform update \\
+Deformer left-elbow pose update & 3.531\,ms & 15 regions rebuilt \\
+Deformer walking update & 5.253\,ms & 36 regions, one shared builder pass \\
+Deformer running update & 5.276\,ms & 36 regions, one shared builder pass \\
+Self-intersection analysis (surface sampling) & 4.237\,ms & all-layer surface snapshot \\
+Host-visible snapshot copy (224,640\,B) & 0.019\,ms & mapped-buffer upload equivalent \\
+CPU SDF query (192 probes, Complete mask) & 19.0\,$\mu$s/probe & BVH + grouped evaluation \\
+\bottomrule
+\end{tabularx}
+\caption{CPU performance of the biomechanics pipeline (9-run medians).
+\textbf{Peak resident memory:} 19816\,KiB for the benchmark process; GPU word
+buffer capacity is fixed at 65,536 vec4 (1\,MiB) per frame slot (3 slots) with
+one 192\,B body record in the 2048-body dynamic layer.}
+\label{tab:perf}
+\end{table}
+
+\paragraph{GPU frame and capture timing.}
+A dedicated headless Maximum-mode interactive benchmark of the
+\code{human-anatomy-validation} scene (1280$\times$720, three-quarter camera,
+debug build, RADV Radeon 680M, 3 ready frames;
+\code{measurement/gpu_frame.log}) reports mean GPU frame time
+1,049.6\,ms, median 1,531.9\,ms and p95 1,563.6\,ms, split into traversal
+372.1\,ms and solid shading 667.5\,ms in the steady frames, with CPU update
+0.96\,ms and command recording 6.02\,ms per frame. Offline PNG capture of the
+42-frame movement sweep took 118.7\,s (after) and 123.9\,s (before), with mean
+GPU completion+readback 2.79/2.92\,s per frame and mean PNG encode
+0.36/0.29\,s; offline capture includes full readback/encode and is not a
+real-time frame-rate claim. The GPU frame cost is dominated by the existing
+Maximum-mode octree raymarch/shadows/GI path; the biomechanics integration adds
+no extra dynamic bodies, pipelines, shaders or geometry records, and its CPU
+deformer/pack/upload costs are below 6\,ms in the measured updates.
+
+\section{Remaining limitations}
+\label{sec:limitations}
+
+\begin{itemize}
+\item The model is a deterministic analytic approximation, not a physical
+  simulation. Muscle activation is a heuristic function of route shortening,
+  resting tone and antagonist gain; there is no neural control, Hill-type
+  force--velocity curve, fatigue, tendon compliance integration or contact
+  dynamics. Corrections are kinematic offsets with bounded iterations, not a
+  general collision resolver.
+\item Soft-tissue response is a region-weighted radial scaling of existing
+  analytic skin/fat primitives with joint-fold contours and sleeves. It does
+  not solve continuous volumetric deformation, skin sliding, pressure
+  distribution or tissue incompressibility, and it intentionally excludes
+  facial skin to preserve expression geometry.
+\item Scapulothoracic motion is a parametric elevation-driven rotation/offset
+  approximation; the skeleton retains its existing hierarchy (clavicle and
+  scapula are chest children), so coupling is applied through local rotations
+  and shoulder translation rather than a new joint chain. Patella tracking is
+  similarly a constrained child rotation/glide.
+\item Locomotion covers steady-state walking and a running approximation
+  through the existing deterministic gait solver (stance/flight and IK
+  validation); acceleration, deceleration, turning and stopping transitions
+  are not separately authored. Kinematic upper/lower-body relationships in
+  the complex full-body presets are validated by finite/solver/intersection
+  checks and visual inspection, not by balance/stability simulation.
+\item Self-intersection detection is a sampled point classification with
+  region-pair tolerances and joint exclusions. It may miss thin grazing
+  overlaps between sample points and reports only the capped 256 worst issues;
+  it is a diagnostic aid rather than an exact continuous collision proof.
+\item Maximum-mode captures are rendered on the available AMD Radeon 680M
+  (RADV) host under debug build; offline readback/PNG encode timings include
+  transfer overhead and host load varies. CPU timings are host-load sensitive;
+  the deterministic primitive/word/BVH counts and packed-word parity tests are
+  the exact cost comparison. Procedural skin/eye/lash/nail/muscle/facial
+  material tuning and photorealistic micro-anatomy remain outside this task.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{standring2020}
+S.~Standring (ed.), \emph{Gray's Anatomy: The Anatomical Basis of Clinical
+Practice}, 42nd ed., Elsevier, 2020.
+\bibitem{netter2019}
+F.~H. Netter, \emph{Atlas of Human Anatomy}, 7th ed., Elsevier, 2019.
+\bibitem{winter2009}
+D.~A. Winter, \emph{Biomechanics and Motor Control of Human Movement}, 4th
+ed., Wiley, 2009.
+\end{thebibliography}
+
+\end{document}

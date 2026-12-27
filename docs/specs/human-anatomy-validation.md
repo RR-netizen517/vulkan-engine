@@ -303,7 +303,7 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
   ./app
 ```
 
-`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 143-frame validation sweep
+`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 185-frame validation sweep (prefixes such as `facial_` or `biomech_` select subsets; `VULKAN_HUMAN_ANATOMY_BIOMECH_OFF=1` applies a zeroed biomechanics profile for before/after ablation)
 project (one process): the original 49 frames first (skin parameter low/high
 pairs, nose pore pairs, blink sequence, lash density, toe curl, SDF normals,
 tissue modes, muscle modes, poses and key-light directions), then 14 new
@@ -338,7 +338,18 @@ starts with `facial_` (the 36 facial expression/action/lighting frames) while
 keeping the same per-frame profile/view machinery. Key-light
 overrides are restored to the baseline light direction on sweep frames
 without `hasKeyDir`, so grazing/backlight frames cannot leak their lighting
-into later states. Interactive
+into later states.
+
+The 42 appended `biomech_*` movement frames render shoulder/elbow/forearm/
+wrist/hand, hip/knee/ankle/toe, torso bend/extension/lateral/rotation,
+relaxed standing/arms extended/deep squat/lunge/kneeling/sitting/one-leg
+balance, shoulder/elbow/wrist/hip/knee/ankle/neck joint close-ups,
+expression during head turn and four walking/two running gait phases. Select
+them with `VULKAN_HUMAN_ANATOMY_SWEEP=biomech_`; `VULKAN_HUMAN_ANATOMY_BIOMECH_OFF=1`
+zeroes the biomechanics profile for deterministic before/after ablation, and
+`VULKAN_HUMAN_ANATOMY_POSE` accepts all 36 keys. Complete before/after
+evidence lives under `logs/human-full-body-biomechanics-upgrade/` and the
+report is `docs/human_full_body_biomechanics_upgrade.tex`. Interactive
 validation hooks: `VULKAN_HUMAN_ANATOMY_SCENE=1` selects the
 validation scene; `VULKAN_HUMAN_ANATOMY_VIEW=<key>` sets the live camera;
 `VULKAN_HUMAN_ANATOMY_POSE=<pose-key>` applies a core pose preset once;
@@ -365,8 +376,8 @@ layered primitives (230 muscles, 46 tendons, 64 fascia structures; 1,318
 pre-upgrade). The facial-upgrade CPU measurement probe
 (`logs/human-facial-anatomy-upgrade/measurement/measure_facial.cpp` and
 `measure_facial.json`, seven interleaved runs in this session) measured a
-1.48 ms median `buildAll` (Face-region build 0.60 ms, Complete
-`CharacterSdfModel` build 0.31 ms, word packing 0.016 ms). The Complete mask
+2.31 ms median `buildAll` (Face-region build 1.11 ms, Complete
+`CharacterSdfModel` build 0.36 ms, word packing 0.106 ms). The Complete mask
 has 581 primitives / 27 domains / 22 surface groups / 1,984 baked swept
 segments / 373 primitive and 53 group BVH nodes, packing 13,815 combined-field
 words + 212 v2 sidecar words = 14,027 vec4 words = 224,432 B. The Muscle mask
@@ -374,10 +385,25 @@ has 230 primitives / 230 domains / 230 groups / 2,300 baked swept segments /
 14,486 packed words (231,776 B) / 230 primitive and 459 group BVH nodes; all
 layers total 1,460 primitives / 508 domains / 4,755 swept segments / 39,060
 packed words (624,960 B) / 932 primitive and 1,015 group BVH nodes. The
-192-probe Complete-mask CPU mirror averaged 15.8 us/probe with 117.4 evaluated
-primitives, 168.0 visited primitive nodes, 4.63 evaluated domains and 25.1
+192-probe Complete-mask CPU mirror averaged 33.5 us/probe with 235.6 evaluated
+primitives, 284.3 visited primitive nodes, 7.47 evaluated domains and 33.1
 visited group nodes; exact counts are deterministic, absolute timings are
-host-load sensitive. The previous musculature-phase baseline (Complete 494
+host-load sensitive. The full-body biomechanics benchmark
+(`scripts/bench_human_biomechanics.sh`, `logs/human-full-body-biomechanics-upgrade/measurement/benchmark.json`,
+nine interleaved runs) measured median `buildAll` 2.03 ms, `effectivePose`
+0.025 ms, pose solver 0.017 ms, Complete model build+pack 0.355 ms, neutral
+deformer update 0.043 ms, pure root-translation update 0.081 ms with zero
+regions rebuilt (one root-transform update), left-elbow partial pose update
+3.53 ms (15/36 regions), walking/running deformer updates 5.25/5.28 ms (all
+36 regions via one shared builder pass), surface self-intersection analysis
+4.24 ms, mapped snapshot copy (224,640 B) 0.019 ms, CPU SDF query 19.0
+us/probe and peak RSS 19,816 KiB. A headless Maximum-mode 3-frame interactive
+benchmark of `human-anatomy-validation` at 1280x720 on the RADV 680M measured
+mean GPU frame 1,049.6 ms, median 1,531.9 ms, p95 1,563.6 ms (traversal
+372.1 ms, solid 667.5 ms), CPU update 0.955 ms and command recording 6.015 ms
+(`logs/human-full-body-biomechanics-upgrade/measurement/gpu_frame.log`);
+42-frame offline before/after captures averaged 2.79/2.92 s GPU
+completion+readback per frame with clean logs. The previous musculature-phase baseline (Complete 494
 primitives / 23 domains / 18 groups / 1,753 segments / 12,018+212 words /
 195,680 B; all layers 1,362 primitives / 4,412 segments / 36,562 words) is
 recorded in `logs/human-muscle-anatomy-upgrade/`.
@@ -395,12 +421,12 @@ previous phase's 54-view and 88-frame Maximum-mode passes remain under
 mirrored into the eyelid/eyelash and nail task folders; the historical musculature-phase 68-view and 107-frame Maximum-mode passes
 are stored under `logs/human-muscle-anatomy-upgrade/before/` and
 `logs/human-muscle-anatomy-upgrade/after/`; the facial-upgrade 87-view and
-143-frame Maximum-mode evidence lives under
-`logs/human-facial-anatomy-upgrade/`. The
+The facial-phase 143-frame Maximum-mode evidence lives under
+`logs/human-facial-anatomy-upgrade/`; the full-body biomechanics phase 42-frame before/after Maximum captures (same `biomech_*` frames with the profile on/off) live under `logs/human-full-body-biomechanics-upgrade/after/biomech_sweep/` and `before/biomech_sweep/` with report `docs/human_full_body_biomechanics_upgrade.tex`. The
 `VULKAN_HUMAN_ANATOMY_KEY_DIR` override and sweep key-light frames are
 applied after `WeatherSystem::update()` so weather sun writes cannot erase
 them. Earlier baseline/completed anatomy captures remain under
-`logs/human-anatomy-quality-upgrade/`. The current 143-frame sweep (143 = 107 preserved + 36 facial expression/asymmetry/combined/lighting frames), the seven skin inspection modes and the 87-view catalogue (68 preserved + 19 facial anatomy views) are defined above; current eye/nail evidence lives under `logs/human-eyelid-eyelash-upgrade/` and `logs/human-nail-anatomy-upgrade/`; the musculature upgrade before/after 68-view and 107-frame Maximum-mode passes are stored under `logs/human-muscle-anatomy-upgrade/before/` and `logs/human-muscle-anatomy-upgrade/after/` (see also the musculature upgrade report `docs/human_muscle_anatomy_upgrade.tex`).
+`logs/human-anatomy-quality-upgrade/`. The current 185-frame sweep (185 = 143 previous frames including the 36 facial expression/asymmetry/combined/lighting frames + 42 appended `biomech_*` articulated movement/joint/gait frames), the 36 pose presets, the seven skin inspection modes and the 87-view catalogue (68 preserved + 19 facial anatomy views) are defined above; current eye/nail evidence lives under `logs/human-eyelid-eyelash-upgrade/` and `logs/human-nail-anatomy-upgrade/`; the musculature upgrade before/after 68-view and 107-frame Maximum-mode passes are stored under `logs/human-muscle-anatomy-upgrade/before/` and `logs/human-muscle-anatomy-upgrade/after/` (see also the musculature upgrade report `docs/human_muscle_anatomy_upgrade.tex`).
 
 ## Facial anatomy and structured facial actions (upgrade)
 
@@ -447,17 +473,51 @@ superioris, levator labii superioris alaeque nasi, levator anguli oris and
 depressor labii inferioris; 11 entries with left/right pairs and midline
 procerus) were added to the 230-muscle catalogue with curved orbicularis paths.
 
+## Full-body biomechanics, movement and self-intersection diagnostics
+
+The full-body integration adds a persisted `anatomy.biomechanics` block
+(`CharacterBiomechanicsProfile`: `poseActivationGain`, `antagonistCoContraction`,
+`softTissueCompliance`, `jointFoldStrength`, `skinTensionCoupling`,
+`correctiveConstraintStrength`, booleans `automaticActivationEnabled`,
+`correctiveConstraintsEnabled`, `articulationCouplingEnabled`), the
+deterministic `CharacterMuscleActivationSolver`,
+`BiomechanicalPoseSolver` and `CharacterIntersectionDetector`, 22 appended
+pose presets (36 total), `CharacterGaitParameters::running()`, 42 appended
+`biomech_*` sweep frames, per-region dependency-driven partial deformer
+rebuilds with an analytic root-motion fast path, and a Studio
+**Biomechanics & Movement** section (19 sections total). Automatic activation
+is a deterministic heuristic from route shortening/stretch, resting tone and
+same-side antagonist co-contraction; explicit activation overrides always win
+and facial/diaphragm pathways are excluded. Coupled articulation covers
+scapulothoracic rhythm, distributed lumbar/thoracic/cervical follow-through,
+radius/ulna and forearm-surface twist, subtalar tarsal follow and patella
+tracking; corrective constraints apply bounded arm-torso and thigh-crossing
+offsets. Self-intersection classification uses anatomical region-pair
+tolerances and joint-proximity exclusions for adjacent fingers, finger/palm,
+arm/torso, thigh/pelvis, opposite-limb knee/thigh, foot/lower-leg, jaw/neck
+and facial components; rest and all 36 presets report zero severe issues.
+Maximum-mode before/after captures for the 42 movement frames are stored under
+`logs/human-full-body-biomechanics-upgrade/{before,after}/biomech_sweep/`
+(same cameras/lighting, biomechanics profile off vs on) and performance is
+measured by `scripts/bench_human_biomechanics.sh` into
+`logs/human-full-body-biomechanics-upgrade/measurement/benchmark.json`.
+
 ## CPU tests
 
-- `scripts/test_human_character.sh` (`tests/human_character_test.cpp`):
-  skeleton/joints/templates/SDF/gait/walking project; checks the 150 tracks,
+- `scripts/test_human_character.sh` (`tests/human_character_test.cpp`,
+  **1,711 checks, 0 failures**):
+  skeleton/joints/templates/SDF/gait/walking project plus biomechanics
+  movement checks (9 added: deep-squat pelvis lowering, hip-abduction knee
+  separation, shoulder-abduction wrist displacement, bilateral pinch, opposing
+  pronation/supination twist, calibrated limb-proportion scaling, running gait
+  validity/flight/stance/IK/finiteness); checks the 150 tracks,
   all 86 gait-bone tracks matching `CharacterGait`, registration/controller
   mapping of every `Character.*` track, dynamic channel ranges, banner paths,
   deterministic round-trip and in-place loop.
 - `scripts/test_human_anatomy.sh` (`tests/human_anatomy_test.cpp`):
   multilayer anatomy core tests including extended 4 s gait plus facial
   microanatomy, procedural skin v2, advanced eye/nail and facial anatomy
-  upgrade checks (1786 total, 0 failures): eyelid margin globe contact/continuity/blink/partial/squint/
+  upgrade checks (1884 total, 0 failures): eyelid margin globe contact/continuity/blink/partial/squint/
   wide/independent closure, canthus/tearline/fold/margin controls and
   eye-adaptation contracts, five-station procedural eyelash curvature/taper/
   root spacing/eye clearance/blink/partial/squint/wide deformation/detail
@@ -483,7 +543,7 @@ procerus) were added to the 230-muscle catalogue with curved orbicularis paths.
   validation against the 87-view catalogue (68 previous views preserved in order + 19 facial anatomy/landmark views),
   pose preset reachability through `PosePresetCatalogue`, clean validation
   project/frame/camera-view bounds, single-view and unknown-view behaviour,
-  look-at orientation and deterministic round-trip (797 checks, 0 failures).
+  look-at orientation and deterministic round-trip (819 checks, 0 failures).
 - `scripts/test_scene_documents.sh`, `scripts/test_weather_documents.sh`,
   `scripts/test_animation_studio.sh --cpu`: built-in scene library (now
   including the validation scene and Tree Lab validation scene) and Animation
