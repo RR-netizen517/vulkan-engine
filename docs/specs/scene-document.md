@@ -649,10 +649,10 @@ glyphs, shadow maps, topology or GPU state.
 
 ## Tests
 
-- `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (399
-  checks, 0 failures): built-in library discovery (33 documents, including
+- `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (408
+  checks, 0 failures): built-in library discovery (34 documents, including
   `volumetric-sunlight`, `surface-water-weather`, `water-environments`,
-  `tree-lab-validation`, `human-anatomy-validation`, `madeira-river-cinematic`,
+  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `madeira-river-cinematic`,
   `matrix-sphere`, `wall-destruction`, `real-brick-wall-destruction` and the
   `.vkgeo` georeferences), schema/flag/
   camera/light/layer/terrain checks, deterministic canonical round-trip and
@@ -719,7 +719,7 @@ glyphs, shadow maps, topology or GPU state.
   `test_tree_botanical_library.sh` (732 checks),
   `test_human_anatomy.sh` (1786 checks),
   `test_human_anatomy_validation.sh` (797 checks),
-  `test_human_character.sh` (1702 checks) and
+  `test_human_character.sh` (1738 checks) and
   `test_madeira_cinematic.sh` (124 checks) cover the remaining document-scene
   and animation contracts described in `docs/README.md`.
 - `bin/server --scene assets/scenes/<type>.vkscene --export-glb ...` is a

@@ -720,6 +720,34 @@ shading variant remains lazily compiled with the flat variant bound until
 publication and why the flat variants are the validated hot path on this
 host.
 
+\section{Procedural human locomotion benchmark}
+\label{sec:perf-locomotion}
+
+The opt-in locomotion runtime is measured by
+\fpath{scripts/bench_human_locomotion.sh}
+(\fpath{tests/human_locomotion_benchmark.cpp}, 9 interleaved runs at
+\code{-O2}, host-load sensitive; deterministic counters exact) with JSON/log
+evidence under \fpath{logs/human-locomotion-animation-upgrade/measurement/}.
+On the current host the medians are: controller walk step 0.104\,ms (p95
+0.109\,ms) and run step 0.104\,ms (p95 0.106\,ms) per 120\,Hz fixed step;
+60\,Hz runtime advance (two fixed steps + one-step lookahead) 0.611\,ms;
+pure pose/IK/balance/activation evaluation 0.100\,ms (p95 0.139\,ms); full
+60\,Hz step+eval+sample cycle 0.626\,ms ($\sim$1{,}598\,Hz); deterministic
+2.5\,s seek/replay 61.7\,ms; existing deformer update for walk/run poses
+5.59/5.65\,ms; geometry rebuild 4.78\,ms; GPU word packing 0.330\,ms;
+mapped upload memcpy 0.039\,ms; snapshot 628{,}560\,B (39{,}060 combined
+field words + 212 skin sidecar words + 192\,B body/params); peak RSS
+14.20\,MB. Deterministic metrics over the 4\,s walk replay show 0.0000\,m
+maximum root difference between two runtimes, $4.4\times10^{-7}$\,m maximum
+IK residual, zero measured sole penetration, with 7.93$^\circ$ maximum
+local joint change per 120\,Hz step in running. No GPU pipeline, shader or dynamic-SDF layout is
+added by this layer, so GPU frame cost is governed by the existing
+Maximum-quality octree raymarch path; the Maximum-mode 18-sequence validation
+render logs both per-frame render/submit times (single-digit ms) and offline
+readback/encode elapsed time (about 1.2--1.5\,s per 960$\times$540 PNG
+frame on the RADV test host, dominated by GPU completion/readback, not the
+locomotion CPU update).
+
 \section{Measurement pitfalls and reproducibility checklist}
 
 \begin{pitfallbox}[Frequently misread measurements]

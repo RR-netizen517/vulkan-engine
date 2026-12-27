@@ -118,9 +118,9 @@ pitch-SDF readiness, builds/saves `stadium_human_walk_8s.vkanim` (default
 ## Validation
 
 - `scripts/test_stadium_human_walk.sh` — **91 checks, 0 failures**.
-- `scripts/test_scene_documents.sh` — **399 checks, 0 failures** (33 built-in
+- `scripts/test_scene_documents.sh` — **408 checks, 0 failures** (34 built-in
   scene documents including `football-stadium-human-walk`).
-- `scripts/test_human_character.sh` — **1702 checks, 0 failures** (shared
+- `scripts/test_human_character.sh` — **1,738 checks, 0 failures** (shared
   `appendGaitTracks` refactor preserves the 4 s 150-track walk project).
 - **Delivered render (24 December 2026):** `output/animations/stadium_human_walk_8s_banner.mp4`
   (46,344,606 bytes, H.264 CRF 18, 1280x720, 30/1 FPS, 240 frames, 8.000 s,

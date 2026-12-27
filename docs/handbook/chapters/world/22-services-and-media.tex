@@ -805,11 +805,11 @@ exclusions. The deformer resolves activation once per update, uses per-region
 bone dependency bitsets, transforms cached primitives analytically for pure
 root motion, dirties only activation-owning regions and caches catalogue
 vectors; it reports 54 new anatomy checks (1,884 total), 9 new character
-checks (1,711 total), 819 validation checks, zero severe intersections at rest
+checks (1,711 at that phase; 1,738 current including the 18-sequence locomotion validation project), 819 validation checks, zero severe intersections at rest
 and across all 36 presets, 42 appended \code{biomech_*} sweep frames (185
 total) and Maximum-mode before/after captures under
-\fpath{logs/human-full-body-biomechanics-upgrade/}. Studio adds a 19th
-non-tabbed section, \emph{Biomechanics \& Movement}, with profile controls,
+\fpath{logs/human-full-body-biomechanics-upgrade/}. Studio adds the
+19th non-tabbed section, \emph{Biomechanics \& Movement}, with profile controls,
 layer presets, validation poses, joint articulation, hand/foot presets,
 effective antagonist readouts, activation reset/clear and intersection
 diagnostics. All responses remain deterministic analytic approximations, not
@@ -889,9 +889,10 @@ regional parameters, new global/regional detail controls, serialization
 defaults, wrinkle crease-family/tension drivers, seven inspection modes/layer
 masks/shader ids, explicit 230-muscle routes/architecture/layer/compartment/contraction/skin-contour contracts, 46 facial actions/18 presets/47 landmarks, CSG nostril/mouth/ear cuts and CPU/GPU packed parity, Cupid's-bow LipVermilion lips, 28 teeth/gums/tongue, jaw articulation and directional brows,
 morphology/continuity contracts),
-\fpath{tests/human_character_test.cpp} (\textbf{1,711 checks}),
-\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{819 checks}) and
-\fpath{tests/scene_document_test.cpp} (\textbf{399 checks}), all
+\fpath{tests/human_character_test.cpp} (\textbf{1,738 checks}),
+\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{819 checks}),
+\fpath{tests/human_locomotion_test.cpp} (\textbf{205 checks}) and
+\fpath{tests/scene_document_test.cpp} (\textbf{408 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
 kinematic contraction/shortening plus rigid skin/fat attachment with
@@ -921,6 +922,62 @@ expression upgrade (47 landmarks, 46 actions/18 presets, CSG cavities,
 \fpath{logs/human-facial-anatomy-upgrade/}; see also
 \fpath{docs/specs/human-anatomy-validation.md} and
 \fpath{docs/human_anatomy_quality_upgrade.tex}.
+
+\paragraph{Procedural locomotion, balance, gait and full-body animation.}
+The opt-in locomotion upgrade (report
+\fpath{docs/human_locomotion_animation_upgrade.tex}) preserves all earlier
+anatomy/biomechanics/gait contracts and adds a separate deterministic
+procedural movement layer: the persisted
+\code{CharacterAnatomyProfile::movement} block (\code{CharacterMovementProfile}:
+walk/run speed, cadence, step length/width, arm swing, pelvic motion, trunk
+inclination, head stabilization, postural correction, bounded variation/seed,
+foot clearance/contact margin/ground alignment), the analytic
+\code{CharacterGroundSurface} presets (Flat/Incline/Decline/Uneven/Step) with
+the matching four-lane \code{human-locomotion-validation.vkscene} (34th
+built-in scene), \code{CharacterLocomotionIntent}/\code{State}/\code{Sample},
+\code{CharacterLocomotionIk} analytic two-bone leg/arm IK with shared-hinge
+frames and ground-aligned feet, the central
+\code{CharacterLocomotionController} (eight continuous gait phases,
+flight-capable running with speed-dependent blending, per-foot contact states
+and heel/midfoot/ball pivots with locked plants, swing clearance, pelvis reach
+drop, clamp-aware contact grounding, COM/support-polygon balance and impulse
+recovery, weight shift/single-leg, smooth sit/squat/kneel/turn/stop
+transitions, six gestures with finger articulation and object reach, bounded
+seeded variation and 24 grouped muscle activations) and the fixed-step
+\code{CharacterLocomotionRuntime} (120 Hz accumulator, 0.25 s delta clamp,
+one-step lookahead, shortest-arc pose/phase interpolation, pause/resume,
+deterministic timeline \code{advanceTo}/\code{seekTo} forward/backward replay,
+\code{stepOnce} and balance-impulse hooks). No physics engine, FEM, mesh
+reconstruction, marching cubes/dual contouring, skinning renderer or GPU
+layout change is introduced; the 192 B body record, 112 B primitive layout,
+212-word skin sidecar and frozen water SPIR-V remain unchanged.
+
+The Studio's 20th section, \emph{Locomotion}, edits the movement profile and
+live intent/ground controls, exposes enable/pause/reset/seek and balance
+impulse buttons, and reports mode/time/steps/alpha/gait/contact/COM/support/
+margin/weights/penetration/IK/activation diagnostics; per-frame updates sample
+the runtime pose into \code{CharacterInstance} and map grouped activations to
+the existing 24 \code{Character.Muscles.*.Activation} aliases without
+synchronous profile refresh/intersection analysis. Animation Studio gains 16
+\code{Character.Locomotion.*} registry/controller channels. The
+\code{HumanLocomotionValidationProject} builder bakes 18 deterministic 30 FPS
+sequences from the fixed-step runtime (walk three-quarter/side/front/rear,
+run, walk-run-walk, stop, walk-turn, turn-in-place, sit/squat/kneel, single-leg
+balance, balance recovery, gesture/object reach and terrain incline/decline/
+step) with root, all 132 non-root bones, 24 muscle activations, 10 constants,
+tracking camera and daylight environment tracks. CPU coverage:
+\fpath{tests/human_locomotion_test.cpp} (205 checks),
+\fpath{tests/human_character_test.cpp} (1,738 checks including 27 project
+checks), existing 1,884-check anatomy/819-check validation suites and updated
+408-check scene library; Maximum-mode captures and CPU measurements live under
+\fpath{logs/human-locomotion-animation-upgrade/} (9-run medians: 0.104\,ms
+controller fixed step, 0.100\,ms pose/IK/balance/activation evaluation,
+0.626\,ms full 60\,Hz update cycle, 61.7\,ms deterministic 2.5\,s seek,
+5.59\,ms walk deformer update, 628,560\,B snapshot, 14.2\,MB RSS,
+$4.4\times10^{-7}$\,m maximum IK residual, zero measured sole penetration). The system remains a
+deterministic kinematic approximation (no physical contact/friction solver,
+FEM or dynamic foot-placement re-planning); limits are documented in the
+report.
 
 \label{sec:animation-studio-offline}
 

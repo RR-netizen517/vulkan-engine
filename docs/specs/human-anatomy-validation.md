@@ -502,10 +502,60 @@ Maximum-mode before/after captures for the 42 movement frames are stored under
 measured by `scripts/bench_human_biomechanics.sh` into
 `logs/human-full-body-biomechanics-upgrade/measurement/benchmark.json`.
 
+### Procedural locomotion validation (`human_locomotion_validation`)
+
+The separate opt-in procedural movement system is validated by
+`HumanLocomotionValidationProject` and `CharacterLocomotionRuntime`; it
+preserves `CharacterGait`/`HumanWalkAnimation` and the 87-view anatomy
+validation project unchanged.
+
+- Scene: `assets/scenes/human-locomotion-validation.vkscene` (`sceneType`
+  `human-locomotion-validation`, `sceneKind` `human-character`): same human
+  character configuration as `human-character.vkscene` with four ground lanes
+  matching `CharacterGroundSurface` presets — flat ground, 6-degree incline
+  ramp, 6-degree decline ramp and a 0.12 m step at `z = 1.5` (lanes centred
+  at `x = -6, -2, 2, 6`, with a narrow centre flat strip at `x = 0` for
+  the interactive Studio default pose/ground). Select it with `VULKAN_HUMAN_LOCOMOTION_SCENE=1` or
+  `VULKAN_GENERATE_SCENE=human-locomotion-validation`.
+- Project: 18 sequences at 30 FPS, each baked from 120 Hz fixed-step
+  `CharacterLocomotionRuntime` stepping sampled through
+  `samplePose(interpolationAlpha)` into `Character.Root.Position/Rotation`,
+  `Character.Pelvis.VerticalOffset`, `Character.Body.Breathing`, all 132
+  non-root articulated bone rotations, 24 grouped muscle activation channels,
+  10 anatomy constants, tracking `camera.position/target/fov` keys and 12
+  daylight environment tracks: `walk_three_quarter`, `walk_side`, `walk_front`,
+  `walk_rear`, `run_three_quarter`, `walk_run_walk`, `walk_stop`, `walk_turn`,
+  `turn_in_place`, `sit_stand`, `squat_stand`, `kneel_stand`,
+  `single_leg_balance`, `balance_recovery`, `gesture_reach_wave`,
+  `terrain_incline`, `terrain_decline`, `terrain_step`.
+- CPU tests: `scripts/test_human_locomotion.sh` (205 checks),
+  `scripts/test_human_character.sh` (1,738 checks including 27 project/track
+  checks) and `scripts/bench_human_locomotion.sh`
+  (`logs/human-locomotion-animation-upgrade/measurement/benchmark.{json,log}`).
+- Maximum-quality visual render command (from `bin/`, the app selects the
+  custom validation scene and renders all sequences into one folder per
+  sequence slug under the output directory; set
+  `VULKAN_HUMAN_LOCOMOTION_SEQUENCE=<key|index>` for a single sequence):
+
+```bash
+mkdir -p ../logs/human-locomotion-animation-upgrade/renders/full
+VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
+  VULKAN_ANIMATION_AUTOTEST=human_locomotion_validation \
+  VULKAN_HUMAN_LOCOMOTION_SCENE=1 \
+  VULKAN_ANIMATION_WIDTH=960 VULKAN_ANIMATION_HEIGHT=540 \
+  VULKAN_ANIMATION_OUTPUT="$PWD/../logs/human-locomotion-animation-upgrade/renders/full" \
+  ./app
+```
+
+The project document, per-sequence PNG frames and `manifest.json` files are
+written under the task folder; see
+`docs/human_locomotion_animation_upgrade.tex` and
+`logs/human-locomotion-animation-upgrade/` for the validation evidence.
+
 ## CPU tests
 
 - `scripts/test_human_character.sh` (`tests/human_character_test.cpp`,
-  **1,711 checks, 0 failures**):
+  **1,738 checks, 0 failures**):
   skeleton/joints/templates/SDF/gait/walking project plus biomechanics
   movement checks (9 added: deep-squat pelvis lowering, hip-abduction knee
   separation, shoulder-abduction wrist displacement, bilateral pinch, opposing
@@ -513,7 +563,20 @@ measured by `scripts/bench_human_biomechanics.sh` into
   validity/flight/stance/IK/finiteness); checks the 150 tracks,
   all 86 gait-bone tracks matching `CharacterGait`, registration/controller
   mapping of every `Character.*` track, dynamic channel ranges, banner paths,
-  deterministic round-trip and in-place loop.
+  deterministic round-trip and in-place loop, plus the 18-sequence
+  `HumanLocomotionValidationProject` track/range/camera/scenario/determinism/
+  JSON-round-trip checks.
+- `scripts/test_human_locomotion.sh` (`tests/human_locomotion_test.cpp`,
+  **205 checks, 0 failures**): movement profile, analytic ground, walking
+  eight-phase gait/contact/IK/slip/roll/COM, running flight, speed/flag
+  transitions, stop, turning, standing/weight-shift/single-leg/balance impulse
+  recovery, sit/squat/kneel and mixed posture timelines, gestures/release/
+  point fingers/wave/object reach, grouped activation response, analytic
+  terrain, full-precision uint32 variation seeds, combined-posture normalization,
+  single-leg support-side toggle stability, independent object reach without
+  a gesture, non-finite interpolation-alpha sanitization, paused seek
+  preservation and fixed-step runtime seek/advanceTo/frame-rate/
+  interpolation/pause/stepOnce/export sampling.
 - `scripts/test_human_anatomy.sh` (`tests/human_anatomy_test.cpp`):
   multilayer anatomy core tests including extended 4 s gait plus facial
   microanatomy, procedural skin v2, advanced eye/nail and facial anatomy

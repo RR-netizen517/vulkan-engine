@@ -1,0 +1,727 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  columns=fullflexible,xleftmargin=0.4em,xrightmargin=0.4em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\newcommand{\degree}{^\circ}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Procedural Human Locomotion, Balance, Gait and
+Full-Body Animation Upgrade}
+\author{Henrique Lopes Rocha\\\url{https://hdlopesrocha.github.io/}}
+\date{27 December 2026}
+
+\hypersetup{pdfauthor={Henrique Lopes Rocha},pdftitle={Vulkan Engine -- Procedural Human Locomotion, Balance, Gait and Full-Body Animation Upgrade}}
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Objective, preserved architecture and scope}
+\label{sec:objective}
+
+This upgrade adds realistic, deterministic procedural human locomotion and
+full-body movement to the existing multilayer analytic SDF character. The
+starting HEAD already contained the 133-bone calibrated skeleton, 36 granular
+regions, 15 tissue layers, 230-muscle explicit-route catalogue, 46 tendons, 64
+fascia/ligament structures, 212-word v2 skin GPU sidecar, facial anatomy and
+actions, eyelids/lashes, curved nails, full-body biomechanical coupling,
+87-view validation project, 185-frame validation sweep and the legacy
+150-track \code{HumanWalkAnimation}. Every one of these committed systems and
+data formats is preserved.
+
+The locomotion system is a new opt-in layer built on the same
+\code{CharacterSkeleton}, \code{CharacterAnatomyProfile},
+\code{CharacterAnatomyBuilder}/\code{CharacterAnatomyDeformer} and dynamic SDF
+pipeline. It is a deterministic procedural approximation: there is no finite
+element solver, no separate rigid-body physics engine, no mesh
+reconstruction/marching-cubes/dual-contouring path, no unrelated skinning
+renderer and no per-frame physics dependency. The existing 192-byte
+\code{DynamicSdfBodyGpu} record, 112-byte character primitive layout, 212-word
+skin sidecar and frozen water SPIR-V
+(\code{SHA-256 41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1})
+are untouched. \code{CharacterGait} and \code{HumanWalkAnimation} retain their
+exact 150 tracks, byte-identical output and existing tests; the new
+\code{HumanLocomotionValidationProject} is a separate 18-sequence project and
+does not alter the 87-view / 185-frame anatomy validation semantics.
+
+\section{Controller architecture and data flow}
+\label{sec:architecture}
+
+The procedural movement pipeline is intentionally split into explicit layers
+that communicate through plain copyable data, never through hidden global
+state:
+
+\begin{enumerate}
+\item \textbf{Layer 0 --- persistent controls.}
+  \code{CharacterMovementProfile} lives in \code{CharacterAnatomyProfile::movement},
+  is sanitized/validated, serialized under the \code{movement} JSON block,
+  defaults when old profiles omit it and participates in
+  \code{CharacterAnatomyProfile::contentHash()}. Its 15 fields control walk/run
+  speed, cadence, step length/width, arm swing, pelvic motion, trunk
+  inclination, head stabilization, postural correction, bounded variation and
+  seed, foot clearance, contact margin and ground alignment.
+\item \textbf{Layer 1 --- locomotion intent.}
+  \code{CharacterLocomotionIntent} supplies character-local forward/strafe
+  velocity, turn rate, explicit run preference, sit/squat/kneel amounts,
+  weight shift, single-leg amount/support side, upper-body gesture weight and
+  optional world-space object reach target. Intent is separate from simulation
+  state; it is sanitized before use and is the only input to the runtime.
+\item \textbf{Layer 2 --- deterministic movement state.}
+  \code{CharacterLocomotionState} stores clock/step count, mode, world root
+  position/yaw/velocity/yaw rate, smoothed forward speed/acceleration,
+  stopping flag, gait phase/cycle/run blend/move blend, spring-driven posture
+  and balance states, world foot plants/next plants/yaws/stance flags,
+  balance offset/velocity, COM/support centre/margin, gesture state/time and
+  reach target. It contains no wall clock, RNG, pointer or GPU handle and is
+  freely copyable for lookahead/seek/replay.
+\item \textbf{Layer 3 --- central controller.}
+  \code{CharacterLocomotionController::step()} is the single coordinator. It
+  updates posture/balance springs and mode, integrates root motion and yaw
+  from the smoothed velocity, advances cadence/stride and the eight-phase
+  gait, decides per-foot stance/swing and predicted landing plants, applies
+  weight shift/single-leg/turning, updates gesture blending/targets and then
+  runs the balance/COM feedback controller. \code{evaluateState()} is a pure
+  function of a saved state that produces the final \code{SkeletonPose} and
+  \code{CharacterLocomotionSample}; this is what makes lookahead, seeking and
+  deterministic export possible.
+\item \textbf{Layer 4 --- gait and foot contact.}
+  Walking uses a 62\% stance fraction (no flight); running compresses stance
+  to 34\% and produces true flight frames. Each leg is classified into eight
+  continuous phases and each foot into \code{Swing}, \code{HeelContact},
+  \code{LoadingResponse}, \code{FlatSupport}, \code{HeelOff}, \code{ToeOff}
+  and \code{ForefootContact}. Stance targets lock the chosen pivot anchor
+  (heel, midfoot or metatarsal ball) to a world plant and rotate the foot
+  around it, so heel strike, loading, flat support, heel-off and toe-off roll
+  naturally without sliding the plant. Swing interpolates between start/end
+  plants with an analytic clearance arc and toe lift.
+\item \textbf{Layer 5 --- balance and posture.}
+  The support polygon is built from the active contact regions of each foot
+  (heel/loading/flat/ball-toe or the down-knee point during kneeling) and its
+  convex hull, centre and signed COM margin are measured every evaluation.
+  A critically damped pelvis-offset spring drives the COM toward the support
+  centre for standing, weight shift, single-leg support and posture recovery;
+  during dynamic walking the correction is deliberately scaled down because
+  the COM legitimately crosses outside the instantaneous single-support
+  polygon. Impulses are injected deterministically into the same spring.
+\item \textbf{Layer 6 --- whole-body IK.}
+  \code{CharacterLocomotionIk} provides analytic two-bone leg/arm solving. Both
+  bone frames are built from a shared hinge axis (the plane normal of the
+  two-bone bend), so knee/elbow local rotations are pure local-X hinges and
+  stay inside the existing joint limits instead of acquiring twist that
+  clamping would turn into end-effector drift. Targets are clamped to the
+  reachable shell; near-full-extension cases trigger a small pelvis drop
+  instead of hard IK saturation. Feet are solved to a ground-aligned world
+  rotation; arms are solved for gesture/reach targets with a relaxed
+  condyloid wrist offset. A clamp-aware grounding pass raises any foot whose
+  evaluated sole still clears below the surface after joint-limit clamping.
+\item \textbf{Layer 7 --- activation and final pose.}
+  \code{evaluateState()} computes 24 grouped muscle activations from gait
+  phase, stance/loading, toe-off, knee flexion, acceleration, run blend,
+  posture load, arm swing/IK and gesture participation. The final pose is
+  clamped by \code{CharacterSkeleton::clampPose} and forwarded unchanged to
+  the existing anatomy builder/deformer/GPU pack pipeline. In Studio, the
+  sample's activation channels are mapped onto the existing 24 muscle-channel
+  aliases so deformation and the muscle visualization respond to movement.
+\end{enumerate}
+
+\section{Movement profile and persistent controls}
+\label{sec:profile}
+
+\begin{table}[h]
+\centering
+\small
+\caption{Movement profile controls (\code{CharacterMovementProfile}, JSON block \code{movement}).}
+\label{tab:profile}
+\begin{tabularx}{\linewidth}{lrrY}
+\toprule
+Field & Default & Range & Effect \\
+\midrule
+\code{walkSpeed} & 1.25\,m/s & 0.20--2.20 & Steady walking speed \\
+\code{runSpeed} & 3.20\,m/s & 1.00--6.50 & Steady running speed \\
+\code{cadenceScale} & 1.00 & 0.60--1.80 & Phase-rate multiplier \\
+\code{stepLengthScale} & 1.00 & 0.60--1.45 & Stride/step reach scale \\
+\code{stepWidth} & 0.095\,m & 0.06--0.20 & Half stance width \\
+\code{armSwingAmplitude} & 1.00 & 0--2 & Opposing arm swing scale \\
+\code{pelvicMotion} & 1.00 & 0--1.8 & Pelvis yaw/roll/bob/sway scale \\
+\code{trunkInclinationDeg} & 0$\degree$ & -10--25 & Extra forward trunk lean \\
+\code{headStabilization} & 0.85 & 0--1 & Head counter-rotation \\
+\code{posturalCorrection} & 0.75 & 0--1.5 & Balance spring gain \\
+\code{movementVariation} & 0.35 & 0--1 & Bounded deterministic variation \\
+\code{variationSeed} & 1 & uint32 & Variation phase seed \\
+\code{footClearance} & 0.085\,m & 0.02--0.25 & Swing clearance baseline \\
+\code{footContactMargin} & 0.0015\,m & 0--0.02 & Sole-ground safety margin \\
+\code{groundAlignment} & 1.00 & 0--1 & Foot alignment to ground normal \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\code{sanitize()} clamps non-finite and out-of-range values; \code{valid()}
+is checked by \code{CharacterAnatomyProfile::validate()}. Profile JSON
+round-trips preserve the movement block and content hash; legacy profiles
+without \code{movement} load defaults and still validate. The Human Character
+Studio's Locomotion section edits the same persistent profile through
+\code{commitAnatomyEdit}, alongside a reset button that restores defaults.
+
+\section{Gait model: phases, walking, running and transitions}
+\label{sec:gait}
+
+Gait is driven by one continuous cycle phase in $[0,1)$, with the right leg
+offset by $0.5$. Cadence follows the requested speed and stride base
+($1.05$\,m walk, $2.00$\,m run) with bounded deterministic variation, then the
+phase advances by $dt/\text{cycleSeconds}$. The per-leg phase is classified
+into the eight standard phases: \code{InitialContact}, \code{LoadingResponse},
+\code{MidStance}, \code{TerminalStance}, \code{PreSwing},
+\code{InitialSwing}, \code{MidSwing} and \code{TerminalSwing}.
+
+Walking uses a 62\% stance fraction and never produces flight. Running is a
+distinct gait: 34\% stance fraction, a forward lean, deeper knee flexion,
+faster cadence, stronger opposing arm swing/elbow flexion and genuine flight
+frames where both feet are airborne. \code{walkRunBlend} approaches its
+target continuously (0.18\,s time constant); the run target is selected by an
+explicit run request at speed or automatically above
+\code{walkSpeed*1.35}. Walking and running therefore share one continuous
+phase and transition through blended stance fractions and foot targets rather
+than switching animations. In the transition replay, a small pelvis reach
+drop keeps the swing/planted foot target inside the leg sphere when a
+run-length plant is carried into the longer walking stance, avoiding the
+near-full-extension IK knee snap.
+
+Root motion and heading integrate the smoothed velocity/yaw each fixed step.
+The root stays on the sampled analytic ground height; stride, step length and
+cadence diagnostics are derived from the actual smoothed speed and cycle
+time. Bounded deterministic variation modulates stride, step width, arm/pelvis
+and head offsets with seed-derived sinusoidal phases; the same seed is
+bit-reproducible and different seeds produce visibly different but bounded
+motion.
+
+\section{Foot-ground contact, roll and no-slide}
+\label{sec:contact}
+
+\code{CharacterGroundSurface} supplies analytic \code{Flat}, \code{Incline},
+\code{Decline}, \code{Uneven} and \code{Step} surfaces with height, point and
+normal queries. Foot targets are built from four sole reference points
+(heel, midfoot/arch, metatarsal ball and toe pads) relative to the ankle:
+
+\begin{itemize}
+\item heel strike anchors the heel at ground contact with positive
+  dorsiflexion pitch and descends onto the flat foot;
+\item loading/floor support anchors the midfoot/arch and keeps the sole flat;
+\item heel-off/toe-off anchors the ball/toe pads and rotates the foot about
+  that pivot while raising the heel;
+\item swing travels between the old and new plants with a clearance arc,
+  toe lift and ground clearance adjustment;
+\item each contact state's active region contributes its sole corners (or
+  toe-ball region) to the support polygon used for balance.
+\end{itemize}
+
+\code{CharacterLocomotionSample} reports target and actual ankle/sole points,
+contact anchors, state, pitch, penetration, IK residual and contact weights.
+The clamp-aware grounding pass nudges any penetrating foot target upward and
+re-solves the leg, so both planted and transient posture feet remain above
+the surface. During steady walking the tracked contact anchor stays horizontal-locked on
+the sampled ground while the foot rolls around heel, midfoot and toe pivots;
+the CPU contract bounds same-state anchor drift to $<2$\,mm and consecutive
+anchor slip to $<3$\,mm (measured sole penetration is zero to printed
+precision), and running/terrain cases keep IK residuals below $10^{-3}$\,m
+(reported zero at 3-decimal precision).
+
+\section{Leg and arm IK, ground alignment and reach}
+\label{sec:ik}
+
+The analytic two-bone solver computes the joint position from the target
+distance and pole direction, builds an orthonormal frame for the upper and
+lower segments using one shared hinge axis, converts them to local rotations
+via the evaluated parent world rotation and writes the end bone's local
+rotation from its requested world rotation. Because both frames share the
+hinge axis, the knee/elbow local rotation is a pure X angle; the existing
+hip/knee/ankle/shoulder/elbow/wrist limits are respected without Euler
+reconstruction drift. Shoulder and ankle limits were modestly widened in
+\code{CharacterSkeleton} (shoulder $\pm$ flexion/abduction/rotation and ankle
+plantar/dorsiflexion/inversion range) so deep gestures, running and kneeling
+do not clamp a solved target into a different pose.
+
+Legs solve to the foot target with a knee pole direction derived from the
+root yaw; the foot end rotation comes from \code{groundAlignedFootRotation},
+which slerps a yaw/pitch/roll-oriented foot toward the surface normal by the
+profile's \code{groundAlignment}. Arms in gestures use the same solver with an
+elbow pole derived from the torso frame, target clamping to the reachable arm
+sphere, torso yaw/pitch participation and finger pose blending; an explicit
+object reach target overrides the local hand offset and is reached exactly
+when inside reach (measured wrist error 0.000\,m) and safely clamped when
+unreachable. Wrist local rotation is kept at a relaxed small bend because the
+condyloid wrist rotation does not move the wrist point and avoids Euler-limit
+pops. When a foot target would otherwise approach full leg extension during
+transitions or terrain, the controller lowers the pelvis by the small required
+amount, preserving planted anchors and a bent knee instead of saturating IK.
+
+\section{Standing balance, COM and support polygon}
+\label{sec:balance}
+
+Standing evaluates the support hull from both flat feet, computes an
+approximate Dempster segment-mass COM and measures its signed distance to the
+hull. The balance controller drives a critically damped pelvis offset spring
+toward the support centre (with a gain of 5.5 and bounded $0.16$\,m target
+offset), while the pose IK keeps both feet locked. The result:
+\begin{itemize}
+\item neutral standing has a positive balance margin
+  ($\approx 0.093$\,m) with the COM over the support centre;
+\item \code{weightShift} moves the pelvis/COM toward the requested foot and
+  raises that foot's load weight while keeping the margin positive;
+\item \code{singleLegAmount} with left or right support lifts the swing foot
+  clear (sole $>0.1$\,m above ground), loads the stance foot 100\%, solves
+  both legs cleanly and keeps the single-support margin positive
+  ($\approx 0.027$\,m);
+\item applying a horizontal impulse through
+  \code{CharacterLocomotionRuntime::applyBalanceImpulse()} injects velocity
+  into the same deterministic spring; the COM/pelvis excursion peaks and
+  recovers to the pre-impulse offset/COM with near-zero velocity, while
+  \code{clearBalancePerturbation()} resets the spring;
+\item during dynamic walking/running the controller deliberately reduces the
+  postural correction so it does not drag the pelvis behind the root, because
+  the COM legitimately passes outside the instantaneous single-support
+  polygon; settling/stop returns to full standing correction.
+\end{itemize}
+
+\section{Postures and smooth transitions}
+\label{sec:postures}
+
+Sitting, squatting and kneeling are continuous spring-driven posture amounts
+in the same controller state rather than separate fixed animations. Their
+pelvis vertical/backward offsets, trunk/pelvis inclination, arm support and
+foot targets blend continuously. Kneeling lowers both the pelvis and the right
+knee near the floor and places the trailing right foot at an achievable
+plantarflexed toe-down pitch with the shin nearly horizontal; the foot target
+is grounded at that achievable pitch and the down-knee contact point is added
+to the support polygon. A posture request issued while walking first keeps
+stepping, decelerates into a two-foot stance and then cross-fades feet, pelvis
+and toe articulation from the gait stance into the posture, so there is no
+plant teleport or hip pop (verified by the mixed walk/sit/stand/walk replay).
+
+Standing, walking, running, stopping, sitting, squatting, kneeling and turning
+all hand off through their shared state and blends. Measured maximum local
+joint change per 120\,Hz step stays around $7.7\degree$ in walking,
+$7.9\degree$ in running, $\le 4.1\degree$ in sit/squat and $\le 5.3\degree$ in
+kneel transitions (the 0.12\,m analytic step edge produces a bounded
+$\approx 15.4\degree$ local knee step while lifting over the step) (with toe-articulation blended by posture weight rather
+than a boolean branch), while all transitions keep zero printed penetration
+and IK residual.
+
+\section{Walking, running, stopping and turning}
+\label{sec:turning}
+
+The high-level mode follows actual gait activity. Walking/running requests set
+the root velocity/yaw target with acceleration limits; a stop request
+decelerates and continues stepping until both feet are in stance in a double
+support window before settling to Standing. The mode reports Standing as soon
+as gait settles even while the decorative move blend eases out. Turn rate is
+integrated into root yaw and feeds the gait speed (so in-place turning still
+steps), the foot plants are predicted in the yaw-rotated frame, and the
+profile's step width/cadence handle the crossing. Turning in place rotates
+180$\degree$ in 2\,s at 90$\degree$/s, settles to Standing and remains planted
+and balanced; walking with a 60$\degree$/s turn follows a curved path, returns
+to Standing on stop and keeps zero penetration/residual.
+
+\section{Upper-body gestures, fingers and object reach}
+\label{sec:gestures}
+
+Six gestures (\code{ReachForward}, \code{ReachSide}, \code{RaiseBothArms},
+\code{Point}, \code{Wave}, \code{Combined}) overlay the locomotion pose
+through a smoothly spring-blended weight. The torso/chest/spine participate in
+the gesture direction, both arms can be solved independently with the same
+two-bone IK, fingers blend between the baseline curl and gesture-specific
+finger poses (index extension/other-finger curl for Point, spread oscillation
+for Wave, relaxed reach fingers, etc.). Releasing a gesture keeps the last
+active gesture and reach target alive while the blend spring fades to zero,
+which eliminated the release snap: maximum joint change per fixed step during
+activation/release is now $\approx 1.4$--$3.0\degree$ across all six gestures.
+\code{Wave} moves the raised wrist through a visible arc;
+\code{ReachForward}/\code{ReachSide}/\code{RaiseBothArms} solve their targets
+with near-zero reach error and no residual sole motion; an explicit world
+reach target is reached by the right wrist (error $<0.003$\,m, measured 0.000)
+and releases smoothly back to neutral. Gestures combine with walking without
+disturbing stepping, foot retention, penetration or IK residual.
+
+\section{Muscle activation and anatomy/deformer integration}
+\label{sec:activation}
+
+The controller outputs 24 grouped activations in $[0,1]$:
+quadriceps, hamstrings, gastrocnemius, soleus, gluteus, deltoid, biceps,
+triceps (left/right), rectus abdominis/core, erector spinae, trapezius,
+latissimus dorsi, pectoralis major, diaphragm and thenar (left/right). They
+combine baseline resting activation, gait stance/loading envelopes, knee
+flexion amount, toe-off push, acceleration, running boost, posture load, arm
+swing/IK and gesture participation; stance/load envelopes are gated by the
+moving blend so resting standing retains only baseline postural tone.
+Measured behaviour: walking stance activates calf more than swing, walking
+raises quadriceps/calf over neutral standing, running raises quadriceps and
+calf further over walking, and squatting raises quadriceps and gluteals over
+standing while keeping every value finite and in $[0,1]$.
+
+In Studio the sample values are written through the existing 24
+\code{Character.Muscles.*.Activation} aliases into the existing
+\code{MuscleActivationState}, so the committed anatomy deformer, skin contour
+response, muscle visualization and biomechanical activation pipeline consume
+them through the same path as animation tracks. No new deformer, skinning
+renderer or GPU shader was introduced; the 192-byte body record and 212-word
+skin sidecar remain unchanged.
+
+\section{Deterministic bounded variation}
+\label{sec:variation}
+
+Variation never calls a per-step RNG or wall clock. Five smooth channels use
+seeded hash-derived phases from the 32-bit profile seed and two fixed
+sinusoidal harmonics, modulated by bounded amplitudes for arm swing, pelvis,
+head, idle sway x/z. Same-seed/amplitude replays reproduce identical root and
+joint poses; different seeds produce different stride/motion while staying
+bounded (walking max joint step remains below $7.5\degree$ and stride
+difference below $0.15$\,m in the contract test); zero variation amplitude
+makes the seed irrelevant.
+
+\section{Fixed-step runtime, interpolation, seeking and export}
+\label{sec:runtime}
+
+\code{CharacterLocomotionRuntime} wraps the controller with a strict
+fixed-step (default 120\,Hz) accumulator:
+\begin{itemize}
+\item \code{advance(renderDelta, ...)} accumulates render time (clamped to
+  0.25\,s and up to 240 steps per call), commits whole fixed steps with the
+  stored input and updates a one-step lookahead state/pose/sample. Render
+  poses come from \code{samplePose(interpolationAlpha())} which slerps
+  normalized bone/root quaternions (shortest arc), lerps root positions and
+  local offsets and blends diagnostics including circular gait phase/yaw;
+\item 30, 60, 144 and 240\,Hz render loops over the same 2\,s walk commit the
+  same 240 fixed steps (144\,Hz within one step due to non-integer frame
+  boundaries) and produce identical root/phase state;
+\item \code{seekTo(time, inputAt)} resets and replays deterministic input
+  timeline steps, then positions the accumulator for fractional interpolation
+  and recomputes lookahead; backward targets reset/replay from zero;
+  \code{advanceTo(time, inputAt)} steps forward from the current time and
+  seeks backward, with chunking independence and exact integer-step
+  simulation time; seek and advanceTo produce matching root/phase/sample
+  diagnostics and bone poses;
+\item pause/resume stops accumulator integration without changing state;
+  \code{stepOnce()} commits exactly one fixed step; balance impulses applied
+  through the runtime update lookahead and recover deterministically;
+\item \code{HumanLocomotionValidationProject::appendLocomotionTracks()} uses
+  this runtime to bake 18 deterministic 30\,FPS sequences: it steps the
+  runtime to each frame time, samples the interpolated pose/sample and writes
+  \code{Character.Root.Position/Rotation}, pelvis vertical offset, breathing,
+  all 132 non-root articulation tracks, 24 muscle activation tracks, 10
+  anatomy constants, tracking camera position/target/FOV and 12 daylight
+  environment tracks. Two project builds and a JSON save/load round-trip are
+  deterministic and all keyframes are finite and ordered.
+\end{itemize}
+
+\section{Studio and Animation Studio integration}
+\label{sec:studio}
+
+\code{HumanCharacterStudioController} owns the runtime, intent, ground and
+sample. It advances locomotion from its scene-time update delta only when
+enabled and not paused; each frame it samples the interpolated pose into the
+character's \code{SkeletonPose} and maps grouped activations to the 24 muscle
+aliases, marking pose/bodies/activation dirty so the existing deferred
+\code{update()} path rebuilds anatomy/SDF once per frame rather than calling
+synchronous profile refresh/intersection analysis on every step. Enabling,
+resetting, seeking and applying a balance impulse publish a refreshed pose;
+disabling leaves the current pose editable.
+
+The Studio's new Locomotion section (20th section, between Biomechanics \&
+Movement and Anatomy Explorer) exposes movement-profile sliders with reset,
+enable/pause/reset/seek time controls, analytic ground preset and lane
+parameters, all movement intent controls (speed/strafe/turn/run, sit/squat/
+kneel, weight shift, single-leg support side, gesture combo/weight and object
+reach target), balance impulse/clear buttons and live readouts for mode, time,
+steps, alpha, gait phase/cycle/blends, speed/stride/step/cadence, per-leg
+phases/contact states, COM/support/margin, weights/area, penetration/IK
+residuals, posture, gesture/arm IK/reach error, grouped activations, root/yaw/
+trunk, knee/hip angles and balance spring state. The Character Diagnostics
+section also reports locomotion mode, steps, speed, margin, penetration and IK
+residuals via new \code{CharacterDiagnostics} fields.
+
+\code{AnimationPropertyRegistry} registers 16 \code{Character.Locomotion.*}
+channels (\code{Enabled}, \code{Paused}, \code{ForwardSpeed},
+\code{StrafeSpeed}, \code{TurnRate}, \code{Run}, \code{Sit}, \code{Squat},
+\code{Kneel}, \code{WeightShift}, \code{SingleLeg},
+\code{SingleLegSupportLeft}, \code{Gesture}, \code{GestureWeight},
+\code{HasReachTarget}, \code{ReachTarget}); the controller applies them in
+\code{applyAnimationValues()} in deterministic post-loop order and returns
+their current values through \code{currentPropertyValue()}. Existing human
+walk and anatomy validation projects remain unchanged and continue to pass
+their exact 150-track / 87-view / 185-frame contracts.
+
+\section{Validation methodology, scenarios and automated tests}
+\label{sec:validation}
+
+\paragraph{CPU contract tests.}
+\code{tests/human_locomotion_test.cpp} (\code{scripts/test_human_locomotion.sh})
+contains 205 checks covering movement profile sanitize/validate/JSON/hash/
+migration, analytic ground presets/keys, walking eight phases and six contact
+states, stance anchor no-slide and foot roll, IK/penetration, running flight/
+trunk/knee/cadence, walk-run-walk and automatic speed transitions, stop,
+turn-in-place and walk-turn, standing/weight-shift/single-leg/balance impulse
+recovery, sit/squat/kneel and mixed posture timelines, gestures/release/point
+fingers/wave/object reach/unreachable clamp/gesture-while-walking, grouped
+activation response, incline/decline/uneven/step terrain walking/root follow
+and foot normal alignment, deterministic bounded variation, and runtime
+seek/backward replay/advanceTo/chunking/frame-rate independence/interpolation/
+pause/stepOnce/export sampling/balance perturbation. All 205 pass.
+
+\code{tests/human_character_test.cpp} (\code{scripts/test_human_character.sh})
+has 1,738 checks (1,711 previous + 27 new) including the
+\code{HumanLocomotionValidationProject} build: 18 named sequences, finite/
+ordered/full-duration keyframes, all 132 driven non-root bones present, 24
+activation tracks, root/pelvis/breathing/camera/environment checks, scenario
+root travel/stop/yaw/sit/kneel/terrain/gesture checks, deterministic rebuild
+and JSON save/load round-trip. The existing 1,884-check anatomy suite,
+819-check anatomy validation suite, 150-track walk project, 87-view/185-frame
+validation and all legacy gait checks remain green. The new scene document
+brings the built-in scene library to 34 documents (scene/weather tests updated
+accordingly).
+
+\paragraph{Maximum-quality visual sequences.}
+The validation project renders through the real application at Maximum
+graphics quality using the new scene's four ground lanes. Eighteen complete
+sequences are exported at 30\,FPS as PNG image sequences plus per-sequence
+manifests and the saved \code{human_locomotion_validation.vkanim}: four walk
+camera views (three-quarter, side, front, rear), run, walk-run-walk, walk-stop,
+walk-turn, turn-in-place, sit, squat, kneel, single-leg balance, perturbation
+recovery, gesture/object reach and incline/decline/step terrain. Frames and
+logs are stored under
+\fpath{logs/human-locomotion-animation-upgrade/renders/full/}.
+\begin{table}[h]
+\centering
+\small
+\caption{Maximum-quality validation sequences (30 FPS, 480$\times$270 PNG, clean frames).}
+\label{tab:captures}
+\begin{tabularx}{\linewidth}{lrlY}
+\toprule
+Sequence key & Duration & Frames & Focus / camera \\
+\midrule
+\code{walk_three_quarter} & 2.0\,s & 60 & Walk cycle, three-quarter \\
+\code{walk_side} & 2.0\,s & 60 & Walk cycle, side gait/contact \\
+\code{walk_front} & 2.0\,s & 60 & Walk cycle, front symmetry \\
+\code{walk_rear} & 2.0\,s & 60 & Walk cycle, rear pelvis/stride \\
+\code{run_three_quarter} & 2.0\,s & 60 & Running flight/deeper flexion \\
+\code{walk_run_walk} & 2.6\,s & 78 & Speed/flag transitions, side view \\
+\code{walk_stop} & 2.0\,s & 60 & Deceleration and settle to Standing \\
+\code{walk_turn} & 2.4\,s & 72 & Curved walking path and stop \\
+\code{turn_in_place} & 2.2\,s & 66 & 90$\degree$/s yaw and settle \\
+\code{sit_stand} & 2.8\,s & 84 & Stand $\to$ Sit $\to$ Stand \\
+\code{squat_stand} & 2.8\,s & 84 & Stand $\to$ Squat $\to$ Stand \\
+\code{kneel_stand} & 2.8\,s & 84 & Stand $\to$ Kneel $\to$ Stand \\
+\code{single_leg_balance} & 1.8\,s & 54 & Single-leg support/COM \\
+\code{balance_recovery} & 2.4\,s & 72 & 1.2\,m/s impulse and recovery \\
+\code{gesture_reach_wave} & 2.8\,s & 84 & Wave, Point, ReachForward/object target \\
+\code{terrain_incline} & 2.0\,s & 60 & 6$\degree$ ramp, side view \\
+\code{terrain_decline} & 2.0\,s & 60 & 6$\degree$ decline, side view \\
+\code{terrain_step} & 2.0\,s & 60 & 0.12\,m step crossing, side view \\
+\midrule
+\textbf{Total} & 40.6\,s & \textbf{1218} & 18 sequences, one project \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Performance and memory measurements}
+\label{sec:performance}
+
+\code{scripts/bench_human_locomotion.sh} compiles and runs
+\code{tests/human_locomotion_benchmark.cpp} (9 interleaved runs at
+\code{-O2}; host-load sensitive wall-clock values plus exact deterministic
+counts) on the current debug host. Results are written to
+\fpath{logs/human-locomotion-animation-upgrade/measurement/benchmark.{json,log}};
+medians are summarised in Table~\ref{tab:perf}.
+
+\begin{table}[h]
+\centering
+\small
+\caption{CPU performance and memory of the procedural locomotion pipeline
+(9-run medians; deterministic metrics exact).}
+\label{tab:perf}
+\begin{tabularx}{\linewidth}{lrrY}
+\toprule
+Operation & Median & p95 / unit & Notes \\
+\midrule
+Controller step (walk) & 0.104\,ms & 0.109\,ms & one 120\,Hz fixed step incl.\ balance \\
+Controller step (run) & 0.104\,ms & 0.106\,ms & flight-capable run \\
+Runtime advance at 60\,Hz & 0.611\,ms & --- & two fixed steps + lookahead recompute \\
+Evaluate pose/IK/balance/activation & 0.100\,ms & 0.139\,ms & pure state evaluation \\
+Full pose cycle (step+eval+sample) & 0.626\,ms & 1598\,Hz & per 60\,Hz render update \\
+Runtime deterministic seek 2.5\,s & 61.7\,ms & --- & full fixed-step replay+lookahead \\
+Deformer update (walk / run poses) & 5.59 / 5.65\,ms & --- & existing 36-region deformer \\
+Geometry rebuild (all primitives) & 4.78\,ms & --- & existing \code{buildAll} \\
+GPU word packing & 0.330\,ms & --- & existing combined field + sidecar \\
+Mapped upload memcpy & 0.039\,ms & --- & 628,560\,B snapshot equivalent \\
+Peak resident memory & 14.20\,MB & --- & benchmark process \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Deterministic counters: 1,460 rest anatomy primitives, 39,060 packed field
+words + 212 skin sidecar words, 628,560-byte snapshot (one 192\,B body record
++ params + word/sidecar buffer), 133 tracked bones. Seeded walk replay gives
+0.0000\,m maximum root difference between two runtimes, $4.4\times10^{-7}$\,m maximum IK
+residual, zero measured sole penetration across the 4\,s walk, and
+7.93$\degree$ maximum running local joint change per 120\,Hz step. Offline Maximum-mode render logs
+report per-frame submit/render times under one second after startup prewarm;
+the offline PNG capture path includes readback/encode and is not a real-time
+frame-rate claim.
+
+\section{Visual inspection and observations}
+\label{sec:visual}
+All 18 sequences were rendered by the real application at Maximum graphics
+quality into \fpath{logs/human-locomotion-animation-upgrade/renders/full/}:
+one directory per sequence slug containing \code{frame\_000000.png} onward and
+\code{manifest.json}, plus the saved
+\code{human_locomotion_validation.vkanim} project. Total output is
+\textbf{1,218 frames} at 30\,FPS over 40.6\,s; the run log contains no
+validation errors, VUIDs, device loss or failed frames
+(\code{validation\_clean: true} in
+\fpath{logs/human-locomotion-animation-upgrade/captures/capture_summary.json}).
+Six-frame contact sheets for every sequence are under
+\fpath{logs/human-locomotion-animation-upgrade/captures/contact_sheets/}.
+
+Visual inspection of the final Maximum-mode frames found:
+\begin{itemize}
+\item \textbf{Walk views (three-quarter, side, front, rear):} alternating
+  stance/swing and opposite arm swing are readable from all four cameras; the
+  support knee extends close to straight at mid-stance (the earlier deep
+  crouch was removed by raising the natural pelvis height and letting the
+  reach-limiter handle long steps), the heel rolls through flat support onto
+  the toe-pad pivot, and the front/rear views show symmetric step width,
+  pelvis counter-rotation and planted contact without floor penetration.
+\item \textbf{Running and transitions:} running shows distinct flight frames,
+  deeper knee flexion, forward trunk lean, faster stride/cadence and bent
+  elbow swing; the side-view \code{walk\_to\_run\_to\_walk} sequence blends
+  from walking to running and back through continuous cadence/pelvis/trunk
+  changes without a frame jump or foot slide.
+\item \textbf{Stop and turning:} \code{walk\_and\_stop} decelerates into a
+  two-foot stance and settles to the neutral standing pose;
+  \code{walk\_and\_turn} follows a curved path; \code{turn\_in\_place}
+  rotates roughly 180$^\circ$ with stepping feet and settles upright with the
+  feet planted on the slab.
+\item \textbf{Sit, squat and kneel:} all three posture sequences lower the
+  pelvis and fold the knees smoothly, keep both feet on the ground, swing the
+  arms forward for support and return to standing. Sitting/squatting are
+  free-space stylised poses without chair geometry; kneeling lowers the
+  down-knee close to the floor with the trailing foot tucked while preserving
+  the support polygon and upright torso.
+\item \textbf{Single-leg balance and perturbation recovery:} the swing foot
+  lifts clearly while the stance leg and shifted COM carry the body;
+  \code{balance\_perturbation\_recovery} shows a modest lateral sway after the
+  1.2\,m/s impulse and a return to the neutral stance (the excursion is
+  subtle at 480$\times$270; the CPU contract quantifies the COM/offset peak
+  and recovery).
+\item \textbf{Gestures and object reach:} \code{Wave}, \code{Point} and
+  \code{ReachForward} are visible with the right arm raised/extended while the
+  left arm remains relaxed and both feet stay planted; the hand/wrist and
+  finger silhouette changes between gestures, the reach arm extends toward the
+  object target, and the final frames return cleanly to the neutral pose.
+\item \textbf{Analytic terrain lanes:} incline, decline and step sequences
+  show the character walking along the ramp/step lanes with body height
+  following the sampled surface, feet aligned to the ground normal and the
+  swing foot lifting over the step face; the validation lanes remain visible
+  behind the subject as geometry, and the analytic step ramp (0.08\,m width)
+  approximates the box step edge as documented in the limitations.
+\end{itemize}
+The main visual imperfections are inherited rather than locomotion defects:
+the inherited daylight cloud sky and skin shading produce small shadow/freckle
+speckles in some frames, the lanes are narrow validation slabs with visible
+edges, and the free-space sitting/squat floor-contact poses are stylised
+skeletons rather than contact with a modelled chair or object. No black
+frames, inverted limbs, floor sinking, or broken base poses were observed.
+
+\section{Limitations and rejected alternatives}
+\label{sec:limitations}
+
+\begin{itemize}
+\item \textbf{Deterministic analytic approximation, not physics.} Locomotion,
+  contact, balance and postures are kinematic/procedural state machines with
+  analytic IK and damped spring feedback. There is no rigid-body contact
+  solver, friction cone, impulse/momentum contact resolution, FEM soft body,
+  neural controller, Hill force--velocity model or learned motion. Balance
+  recovery is a bounded pelvis-offset controller rather than a model-predictive
+  or whole-body angular-momentum solver; foot placement is not dynamically
+  re-planned to catch arbitrary large pushes.
+\item \textbf{Ground coupling.} Movement uses the analytic
+  \code{CharacterGroundSurface} presets and the scene's flat/terrain lanes;
+  it does not couple to arbitrary octree raycast terrain, dynamic objects,
+  slopes outside $\pm25\degree$ or narrow/support-constrained terrain. The
+  four terrain presets are deterministic analytic surfaces, not general
+  collision geometry.
+\item \textbf{IK and joint limits.} Two-bone IK is analytic and assumes
+  point targets and a hinge axis; joints are clamped to the skeleton's
+  existing limits, with shoulder/ankle limits modestly widened for deep
+  kneeling/gestures. The clamp-aware grounding pass handles contact-foot
+  penetration from clamped ankle orientations within a few iterations; extreme
+  out-of-reach or self-colliding targets are clamped rather than solved as
+  full multi-contact IK. Fingers/face use procedural articulation, not
+  dexterous contact IK.
+\item \textbf{Posture/foot detail.} Sitting/squatting use planted feet and a
+  lowered pelvis with IK-resolved knees; kneeling uses a down-knee support
+  point and a tucked toe-down trailing foot. These are readable stylised
+  human poses, not clinical gait-lab recordings; no cloth, chair, object
+  collision or terrain-conforming seated contact is modelled.
+\item \textbf{Transition and terrain edges.} During walk\,$\leftrightarrow$\,run
+  stance-fraction changes the live swing target can shift by about 6\,cm in one
+  fixed step (bounded local knee step $\approx 10.4\degree$); it is smoothed by
+  the pose interpolation but is not a separate swing-memory trajectory. The
+  analytic \code{Step} surface ramps over 0.08\,m while the visual validation
+  lane uses box faces at the step edge, so crossing the edge produces a
+  bounded $\approx 15.4\degree$ local knee lift over the step and slight
+  visual edge approximation.
+\item \textbf{Gesture transitions.} Activation and release are smoothly
+  blended and release holds the last gesture/target during fade; switching
+  directly from one active gesture to a different active gesture changes the
+  target gesture state rather than crossfading two fully independent gesture
+  targets. Upper-body gestures are not physically balanced against foot
+  support beyond the shared standing balance controller.
+\item \textbf{Rejected alternatives.} A separate physics engine/FEM was
+  rejected to preserve the deterministic, CPU-verifiable analytic pipeline and
+  avoid runtime/GPU dependencies; mesh reconstruction/marching cubes/dual
+  contouring was rejected to preserve the analytic SDF representation,
+  192-byte body and 112-byte primitive layouts; replacing
+  \code{HumanWalkAnimation} was rejected because its 150-track golden output
+  and the 87-view/185-frame anatomy validation are compatibility contracts;
+  a new skinning renderer was rejected because the existing deformer/GPU word
+  path already consumes \code{SkeletonPose} and activation state. The new
+  system is therefore strictly opt-in and additive.
+\end{itemize}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+The upgrade delivers a deterministic, self-contained procedural locomotion
+and full-body movement layer: persistent movement controls, eight-phase
+walking and flight-capable running with speed-dependent transitions, contact
+roll and locked anchors with analytic terrain, stable analytic two-bone IK
+with ground alignment and reach handling, COM/support balance with single-leg
+and impulse recovery, smooth sit/squat/kneel/turn/stop transitions, gestures,
+finger articulation and object reach, bounded seeded variation, grouped
+muscle activation wired into the existing anatomy/deformer pipeline, fixed-
+step runtime interpolation/pause/seeking/export, Studio controls/diagnostics
+and an 18-sequence Maximum-quality validation project. All legacy anatomy,
+biomechanics, gait, validation and rendering contracts remain intact, and all
+automated tests pass with zero warnings in the debug build.
+
+\end{document}

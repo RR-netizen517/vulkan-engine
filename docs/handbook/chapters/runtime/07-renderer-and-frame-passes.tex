@@ -636,6 +636,12 @@ without adding new frame-pass stages or descriptor bindings:
   visualization modes include seven appended skin inspection views
   (\code{skin-albedo} through \code{skin-regions}, shader ids 1--7) shaded
   through \code{RaymarchDynamicShade.glsl}; no new pipeline is introduced.
+  Procedural locomotion feeds the same pose/anatomy/body path: the Studio
+  controller samples \code{CharacterLocomotionRuntime} into
+  \code{SkeletonPose}, maps 24 grouped activations to the existing muscle
+  channels, and publishes through the unchanged 192\,B body record and
+  212-word sidecar; the locomotion validation scene adds four analytic ground
+  lanes as ordinary box objects.
 \end{itemize}
 
 \section{Composite, overlays and presentation}
