@@ -395,10 +395,10 @@ Muscle mask contains 230 primitives, 230 domains and 230 groups with 2,300
 segments, 14,486 words (231,776\,B) and 230/459 BVH nodes.
 
 Median CPU timings from seven interleaved probe runs: \code{buildAll()}
-1.481\,ms (range 1.412--2.437\,ms), Face-region build 0.603\,ms, Complete
-\code{CharacterSdfModel} build 0.303\,ms, GPU word packing 0.0177\,ms and
-192-probe Complete-mask query 15.8\,$\mu$s/probe (117.4 evaluated primitives,
-168.0 visited primitive nodes, 4.63 evaluated domains and 25.1 visited domain
+2.310\,ms (range 2.274--2.423\,ms), Face-region build 1.112\,ms, Complete
+\code{CharacterSdfModel} build 0.359\,ms, GPU word packing 0.1064\,ms and
+192-probe Complete-mask query 33.5\,$\mu$s/probe (235.6 evaluated primitives,
+284.3 visited primitive nodes, 7.47 evaluated domains and 33.1 visited domain
 nodes per probe). These timings are host-load sensitive; the deterministic
 primitive/word/BVH counts and the packed-word parity tests are the exact cost
 comparison. In Maximum mode the shader pipeline compiles once in about
