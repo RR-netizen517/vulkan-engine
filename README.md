@@ -339,6 +339,8 @@ There are engineers and artists I admire and gave me a lot of inspiration but I 
 
 Thank you God!
 
+To the three donors who contributed anonymously: from the deepest part of my heart, a great thank you. I will use the donations to buy a new computer so I can push AI to the limits of reality.
+
 Thank you Inigo Quilez ;-)
 Thank you Android Jones ;-)
 Thanks to you, that read this, if you have suggestions and new ideas, feel free to enter in contact with me.
