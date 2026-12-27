@@ -1,8 +1,11 @@
 #include "src/core/animation/AnimationPropertyRegistry.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 #include "src/core/character/CharacterBoneId.hpp"
+#include "src/core/character/FacialAction.hpp"
+#include "src/core/character/FacialExpression.hpp"
 
 AnimationPropertyRegistry::AnimationPropertyRegistry() = default;
 
@@ -299,11 +302,37 @@ void AnimationPropertyRegistry::registerBuiltins() {
         AnimationValueType::Float, InterpolationMode::Linear, true, -45.0f, 45.0f);
     add("Character.Face.Gaze.Pitch", "Gaze Pitch (deg)", characterCategory,
         AnimationValueType::Float, InterpolationMode::Linear, true, -35.0f, 35.0f);
-    const char* expressions[] = {"Smile", "Frown", "Surprise", "Anger",
-                                 "Sadness", "Squint", "Speak", "Chew"};
-    for (const char* expression : expressions) {
-        const std::string id = std::string("Character.Face.Expression.") + expression;
-        const std::string display = std::string(expression) + " Expression";
+    const auto pascalKey = [](const char* key) {
+        std::string out;
+        bool upperNext = true;
+        for (const char* c = key; c && *c; ++c) {
+            if (*c == '-' || *c == '_' || *c == ' ') {
+                upperNext = true;
+                continue;
+            }
+            const unsigned char uc = static_cast<unsigned char>(*c);
+            out.push_back(static_cast<char>(upperNext
+                ? std::toupper(uc) : std::tolower(uc)));
+            upperNext = false;
+        }
+        return out;
+    };
+    for (size_t i = 0; i < kFacialExpressionCount; ++i) {
+        const auto expression = static_cast<FacialExpression>(i);
+        if (expression == FacialExpression::Neutral) continue;
+        const std::string name = pascalKey(facialExpressionKey(expression));
+        const std::string id = std::string("Character.Face.Expression.") + name;
+        const std::string display = name + " Expression";
+        add(id.c_str(), display.c_str(), characterCategory,
+            AnimationValueType::Float, InterpolationMode::Linear, true,
+            0.0f, 1.0f);
+    }
+    for (size_t i = 0; i < kFacialActionCount; ++i) {
+        const auto action = static_cast<FacialAction>(i);
+        const std::string name = pascalKey(facialActionKey(action));
+        const std::string id = std::string("Character.Face.Action.") + name;
+        const std::string display = std::string(facialActionDisplayName(action)) +
+                                    " Action";
         add(id.c_str(), display.c_str(), characterCategory,
             AnimationValueType::Float, InterpolationMode::Linear, true,
             0.0f, 1.0f);

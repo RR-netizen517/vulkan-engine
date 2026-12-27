@@ -29,6 +29,8 @@ void FacialParameters::sanitize() {
     browHeight = clampFinite(browHeight, 0.0f, 1.0f, 0.5f);
     browArch = clampFinite(browArch, 0.0f, 1.0f, 0.5f);
     browThickness = clampFinite(browThickness, 0.0f, 1.0f, 0.5f);
+    browProminence = clampFinite(browProminence, 0.0f, 1.0f, 0.5f);
+    eyeDepth = clampFinite(eyeDepth, 0.0f, 1.0f, 0.5f);
     upperEyelashDensity = clamp01(upperEyelashDensity);
     lowerEyelashDensity = clamp01(lowerEyelashDensity);
     eyelashLength = clamp01(eyelashLength);
@@ -43,6 +45,7 @@ void FacialParameters::sanitize() {
     noseTipProjection = clampFinite(noseTipProjection, 0.0f, 1.0f, 0.55f);
     noseTipWidth = clampFinite(noseTipWidth, 0.0f, 1.0f, 0.5f);
     noseTipRotationDeg = clampFinite(noseTipRotationDeg, -35.0f, 35.0f, 0.0f);
+    noseTipShape = clampFinite(noseTipShape, 0.0f, 1.0f, 0.5f);
     nostrilWidth = clampFinite(nostrilWidth, 0.0f, 1.0f, 0.5f);
     nostrilFlare = clampFinite(nostrilFlare, 0.0f, 1.0f, 0.1f);
     cartilageThickness = clampFinite(cartilageThickness, 0.0f, 1.0f, 0.5f);
@@ -54,11 +57,16 @@ void FacialParameters::sanitize() {
     jawWidth = clampFinite(jawWidth, 0.0f, 1.0f, 0.5f);
     chinProjection = clampFinite(chinProjection, 0.0f, 1.0f, 0.5f);
     chinHeight = clampFinite(chinHeight, 0.0f, 1.0f, 0.5f);
+    chinWidth = clampFinite(chinWidth, 0.0f, 1.0f, 0.5f);
+    faceWidth = clampFinite(faceWidth, 0.80f, 1.25f, 1.0f);
+    faceHeight = clampFinite(faceHeight, 0.88f, 1.15f, 1.0f);
+    foreheadHeight = clampFinite(foreheadHeight, 0.0f, 1.0f, 0.5f);
     cheekboneProminence = clampFinite(cheekboneProminence, 0.0f, 1.0f, 0.5f);
     cheekFullness = clampFinite(cheekFullness, 0.0f, 1.0f, 0.5f);
     earSize = clampFinite(earSize, 0.0f, 1.0f, 0.5f);
     earRotationDeg = clampFinite(earRotationDeg, -40.0f, 40.0f, 0.0f);
     earPosition = clampFinite(earPosition, 0.0f, 1.0f, 0.5f);
+    earProjection = clampFinite(earProjection, 0.0f, 1.0f, 0.35f);
     buccalFat = clamp01(buccalFat);
     malarFat = clamp01(malarFat);
     asymmetry = clampFinite(asymmetry, -1.0f, 1.0f, 0.0f);
@@ -82,6 +90,7 @@ void FacialParameters::sanitize() {
     cw(squint);
     cw(speak);
     cw(chew);
+    for (float& action : facialActions) cw(action);
 }
 
 bool FacialParameters::valid() const {
@@ -97,6 +106,8 @@ bool FacialParameters::valid() const {
            eq(copy.eyelidOpenRight, eyelidOpenRight) &&
            eq(copy.browHeight, browHeight) && eq(copy.browArch, browArch) &&
            eq(copy.browThickness, browThickness) &&
+           eq(copy.browProminence, browProminence) &&
+           eq(copy.eyeDepth, eyeDepth) &&
            eq(copy.upperEyelashDensity, upperEyelashDensity) &&
            eq(copy.lowerEyelashDensity, lowerEyelashDensity) &&
            eq(copy.eyelashLength, eyelashLength) &&
@@ -111,6 +122,7 @@ bool FacialParameters::valid() const {
            eq(copy.noseTipProjection, noseTipProjection) &&
            eq(copy.noseTipWidth, noseTipWidth) &&
            eq(copy.noseTipRotationDeg, noseTipRotationDeg) &&
+           eq(copy.noseTipShape, noseTipShape) &&
            eq(copy.nostrilWidth, nostrilWidth) &&
            eq(copy.nostrilFlare, nostrilFlare) &&
            eq(copy.cartilageThickness, cartilageThickness) &&
@@ -120,11 +132,15 @@ bool FacialParameters::valid() const {
            eq(copy.mouthWidth, mouthWidth) && eq(copy.mouthOpen, mouthOpen) &&
            eq(copy.jawWidth, jawWidth) &&
            eq(copy.chinProjection, chinProjection) &&
-           eq(copy.chinHeight, chinHeight) &&
+           eq(copy.chinHeight, chinHeight) && eq(copy.chinWidth, chinWidth) &&
+           eq(copy.faceWidth, faceWidth) && eq(copy.faceHeight, faceHeight) &&
+           eq(copy.foreheadHeight, foreheadHeight) &&
            eq(copy.cheekboneProminence, cheekboneProminence) &&
            eq(copy.cheekFullness, cheekFullness) && eq(copy.earSize, earSize) &&
            eq(copy.earRotationDeg, earRotationDeg) &&
-           eq(copy.earPosition, earPosition) && eq(copy.buccalFat, buccalFat) &&
+           eq(copy.earPosition, earPosition) &&
+           eq(copy.earProjection, earProjection) &&
+           eq(copy.buccalFat, buccalFat) &&
            eq(copy.malarFat, malarFat) && eq(copy.asymmetry, asymmetry) &&
            eq(copy.frontalis, frontalis) &&
            eq(copy.temporalis, temporalis) &&
@@ -140,7 +156,13 @@ bool FacialParameters::valid() const {
            eq(copy.blinkLeft, blinkLeft) &&
            eq(copy.blinkRight, blinkRight) && eq(copy.jawOpen, jawOpen) &&
            eq(copy.squint, squint) && eq(copy.speak, speak) &&
-           eq(copy.chew, chew);
+           eq(copy.chew, chew) &&
+           [&]() {
+               for (size_t i = 0; i < kFacialActionCount; ++i)
+                   if (!eq(copy.facialActions[i], facialActions[i]))
+                       return false;
+               return true;
+           }();
 }
 
 void FacialParameters::resetExpressions() {
@@ -163,73 +185,122 @@ void FacialParameters::resetExpressions() {
     squint = 0.0f;
     speak = 0.0f;
     chew = 0.0f;
+    facialActions.fill(0.0f);
+}
+
+void FacialParameters::resetFacialActions() {
+    facialActions.fill(0.0f);
+    synchronizeLegacyMuscleGroups();
+}
+
+float FacialParameters::facialAction(FacialAction action) const {
+    const size_t index = static_cast<size_t>(action);
+    return index < facialActions.size()
+        ? clamp01(facialActions[index]) : 0.0f;
+}
+
+void FacialParameters::setFacialAction(FacialAction action, float value) {
+    const size_t index = static_cast<size_t>(action);
+    if (index < facialActions.size())
+        facialActions[index] = clamp01(value);
+    synchronizeLegacyMuscleGroups();
+}
+
+void FacialParameters::blendFacialAction(FacialAction action, float weight) {
+    const size_t index = static_cast<size_t>(action);
+    if (index < facialActions.size())
+        facialActions[index] = clamp01(std::max(facialActions[index],
+                                               clamp01(weight)));
+    synchronizeLegacyMuscleGroups();
+}
+
+bool FacialParameters::hasActiveFacialActions() const {
+    for (float value : facialActions)
+        if (clamp01(value) > 1.0e-5f) return true;
+    return false;
+}
+
+void FacialParameters::synchronizeLegacyMuscleGroups() {
+    auto a = [&](FacialAction action) { return facialAction(action); };
+    auto mx = [](std::initializer_list<float> values) {
+        float v = 0.0f;
+        for (float x : values) v = std::max(v, x);
+        return clamp01(v);
+    };
+    const float browRaise = mx({a(FacialAction::BrowRaiseLeft),
+        a(FacialAction::BrowRaiseRight),
+        a(FacialAction::InnerBrowRaiseLeft),
+        a(FacialAction::InnerBrowRaiseRight),
+        a(FacialAction::OuterBrowRaiseLeft),
+        a(FacialAction::OuterBrowRaiseRight)});
+    frontalis = browRaise;
+    temporalis = mx({0.40f * a(FacialAction::JawTension),
+                     0.30f * a(FacialAction::Chew)});
+    orbicularisOculi = mx({a(FacialAction::EyelidCloseLeft),
+        a(FacialAction::EyelidCloseRight),
+        a(FacialAction::BlinkLeft), a(FacialAction::BlinkRight),
+        a(FacialAction::SquintLeft), a(FacialAction::SquintRight),
+        0.8f * a(FacialAction::EyeTension)});
+    zygomaticusMajor = mx({a(FacialAction::SmileLeft),
+        a(FacialAction::SmileRight),
+        0.8f * a(FacialAction::LipCornerRaiseLeft),
+        0.8f * a(FacialAction::LipCornerRaiseRight)});
+    zygomaticusMinor = mx({0.7f * a(FacialAction::LipCornerRaiseLeft),
+        0.7f * a(FacialAction::LipCornerRaiseRight),
+        0.40f * a(FacialAction::CheekRaiseLeft),
+        0.40f * a(FacialAction::CheekRaiseRight),
+        0.35f * a(FacialAction::SmileLeft),
+        0.35f * a(FacialAction::SmileRight)});
+    risorius = mx({0.45f * a(FacialAction::SmileLeft),
+        0.45f * a(FacialAction::SmileRight),
+        0.50f * a(FacialAction::MouthWiden),
+        0.30f * a(FacialAction::LipCornerRaiseLeft),
+        0.30f * a(FacialAction::LipCornerRaiseRight)});
+    buccinator = mx({0.50f * a(FacialAction::LipCompress),
+        0.40f * a(FacialAction::LipRound),
+        0.20f * a(FacialAction::CheekRaiseLeft),
+        0.20f * a(FacialAction::CheekRaiseRight)});
+    masseter = mx({0.80f * a(FacialAction::JawClose),
+        0.70f * a(FacialAction::JawTension),
+        0.60f * a(FacialAction::Chew)});
+    orbicularisOris = mx({a(FacialAction::LipCompress),
+        a(FacialAction::LipRound),
+        0.70f * a(FacialAction::LipProtrude),
+        0.20f * a(FacialAction::Frown)});
+    mentalis = mx({a(FacialAction::MentalisContraction),
+        0.70f * a(FacialAction::ChinTension),
+        0.30f * a(FacialAction::Frown),
+        0.20f * a(FacialAction::JawTension)});
+    depressorAnguliOris = mx({a(FacialAction::Frown),
+        0.90f * a(FacialAction::LipCornerDepressLeft),
+        0.90f * a(FacialAction::LipCornerDepressRight),
+        0.25f * a(FacialAction::PlatysmaActivation)});
+    nasalis = mx({a(FacialAction::NostrilFlareLeft),
+        a(FacialAction::NostrilFlareRight),
+        0.70f * a(FacialAction::NoseWrinkle),
+        0.40f * a(FacialAction::NasalCompression)});
+    platysma = mx({a(FacialAction::PlatysmaActivation),
+        0.20f * a(FacialAction::JawTension),
+        0.15f * a(FacialAction::LipCornerDepressLeft),
+        0.15f * a(FacialAction::LipCornerDepressRight)});
+    blinkLeft = a(FacialAction::BlinkLeft);
+    blinkRight = a(FacialAction::BlinkRight);
+    jawOpen = a(FacialAction::JawOpen);
+    squint = mx({a(FacialAction::SquintLeft), a(FacialAction::SquintRight),
+        0.4f * a(FacialAction::EyeTension)});
+    speak = a(FacialAction::Speak);
+    chew = a(FacialAction::Chew);
 }
 
 void FacialParameters::blendExpression(FacialExpression expression,
                                        float weight) {
     const float w = clamp01(weight);
-    switch (expression) {
-        case FacialExpression::Neutral:
-            break;
-        case FacialExpression::Smile:
-            zygomaticusMajor = clamp01(std::max(zygomaticusMajor, 0.80f * w));
-            zygomaticusMinor = clamp01(std::max(zygomaticusMinor, 0.35f * w));
-            risorius = clamp01(std::max(risorius, 0.40f * w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.12f * w));
-            buccinator = clamp01(std::max(buccinator, 0.15f * w));
-            break;
-        case FacialExpression::Frown:
-            depressorAnguliOris =
-                clamp01(std::max(depressorAnguliOris, 0.75f * w));
-            mentalis = clamp01(std::max(mentalis, 0.45f * w));
-            orbicularisOris = clamp01(std::max(orbicularisOris, 0.20f * w));
-            frontalis = clamp01(std::max(frontalis, 0.15f * w));
-            break;
-        case FacialExpression::Surprise:
-            frontalis = clamp01(std::max(frontalis, 0.90f * w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.30f * w));
-            jawOpen = clamp01(std::max(jawOpen, 0.55f * w));
-            break;
-        case FacialExpression::Anger:
-            masseter = clamp01(std::max(masseter, 0.65f * w));
-            temporalis = clamp01(std::max(temporalis, 0.30f * w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.35f * w));
-            depressorAnguliOris =
-                clamp01(std::max(depressorAnguliOris, 0.50f * w));
-            nasalis = clamp01(std::max(nasalis, 0.40f * w));
-            break;
-        case FacialExpression::Sadness:
-            frontalis = clamp01(std::max(frontalis, 0.45f * w));
-            depressorAnguliOris =
-                clamp01(std::max(depressorAnguliOris, 0.55f * w));
-            mentalis = clamp01(std::max(mentalis, 0.30f * w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.15f * w));
-            break;
-        case FacialExpression::BlinkLeft:
-            blinkLeft = clamp01(std::max(blinkLeft, w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.20f * w));
-            break;
-        case FacialExpression::BlinkRight:
-            blinkRight = clamp01(std::max(blinkRight, w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.20f * w));
-            break;
-        case FacialExpression::Squint:
-            squint = clamp01(std::max(squint, w));
-            orbicularisOculi = clamp01(std::max(orbicularisOculi, 0.55f * w));
-            break;
-        case FacialExpression::Speak:
-            speak = clamp01(std::max(speak, w));
-            orbicularisOris = clamp01(std::max(orbicularisOris, 0.30f * w));
-            jawOpen = clamp01(std::max(jawOpen, 0.25f * w));
-            break;
-        case FacialExpression::Chew:
-            chew = clamp01(std::max(chew, w));
-            masseter = clamp01(std::max(masseter, 0.50f * w));
-            temporalis = clamp01(std::max(temporalis, 0.25f * w));
-            break;
-        case FacialExpression::Count:
-            break;
-    }
+    if (w <= 0.0f) return;
+    const auto weights = facialExpressionActionWeights(expression);
+    for (size_t i = 0; i < facialActions.size(); ++i)
+        facialActions[i] = clamp01(std::max(facialActions[i],
+                                            clamp01(weights[i] * w)));
+    synchronizeLegacyMuscleGroups();
 }
 
 void FacialParameters::setExpression(FacialExpression expression,
@@ -239,21 +310,58 @@ void FacialParameters::setExpression(FacialExpression expression,
 }
 
 float FacialParameters::effectiveLeftEyelidOpen() const {
-    // Neutral aperture is 0.94 of the anatomical maximum; frontalis
-    // retraction (surprise/wide-open) can lift the upper lid to 1.0, while
-    // orbicularis/squint close it and blink forces full contact.
-    const float notBlinking = 1.0f - clamp01(blinkLeft);
+    // Neutral aperture is 0.94 of the anatomical maximum; frontalis / brow
+    // raise retracts the upper lid, wide-eyes opens it further, while
+    // orbicularis, squint, eye tension, blink and explicit close actions
+    // narrow or close it to contact. When structured actions are active the
+    // mirrored legacy group weights are ignored so unilateral actions stay
+    // strictly left/right independent.
+    auto a = [&](FacialAction action) { return facialAction(action); };
+    const bool actionDriven = hasActiveFacialActions();
+    const float legacyFrontalis = actionDriven ? 0.0f : frontalis;
+    const float legacyOrb = actionDriven ? 0.0f : orbicularisOculi;
+    const float legacySquint = actionDriven ? 0.0f : squint;
+    const float legacyBlink = actionDriven ? 0.0f : blinkLeft;
+    const float blink = clamp01(std::max(legacyBlink, a(FacialAction::BlinkLeft)));
+    const float notBlinking = 1.0f - blink;
+    const float raise = std::max({legacyFrontalis,
+        a(FacialAction::BrowRaiseLeft), a(FacialAction::InnerBrowRaiseLeft),
+        a(FacialAction::OuterBrowRaiseLeft)});
+    const float orb = std::max({legacyOrb,
+        a(FacialAction::EyelidCloseLeft), 0.8f * a(FacialAction::EyeTension)});
+    const float squintValue = std::max({legacySquint,
+        a(FacialAction::SquintLeft)});
     const float open = eyelidOpenLeft * notBlinking * 0.94f +
-                       frontalis * 0.12f * notBlinking -
-                       orbicularisOculi * 0.25f - squint * 0.35f;
+                       raise * 0.12f * notBlinking +
+                       a(FacialAction::WideEyes) * 0.10f +
+                       a(FacialAction::EyelidOpenLeft) * 0.08f -
+                       orb * 0.25f - squintValue * 0.35f -
+                       a(FacialAction::EyelidCloseLeft) * 0.55f;
     return clamp01(open);
 }
 
 float FacialParameters::effectiveRightEyelidOpen() const {
-    const float notBlinking = 1.0f - clamp01(blinkRight);
+    auto a = [&](FacialAction action) { return facialAction(action); };
+    const bool actionDriven = hasActiveFacialActions();
+    const float legacyFrontalis = actionDriven ? 0.0f : frontalis;
+    const float legacyOrb = actionDriven ? 0.0f : orbicularisOculi;
+    const float legacySquint = actionDriven ? 0.0f : squint;
+    const float legacyBlink = actionDriven ? 0.0f : blinkRight;
+    const float blink = clamp01(std::max(legacyBlink, a(FacialAction::BlinkRight)));
+    const float notBlinking = 1.0f - blink;
+    const float raise = std::max({legacyFrontalis,
+        a(FacialAction::BrowRaiseRight), a(FacialAction::InnerBrowRaiseRight),
+        a(FacialAction::OuterBrowRaiseRight)});
+    const float orb = std::max({legacyOrb,
+        a(FacialAction::EyelidCloseRight), 0.8f * a(FacialAction::EyeTension)});
+    const float squintValue = std::max({legacySquint,
+        a(FacialAction::SquintRight)});
     const float open = eyelidOpenRight * notBlinking * 0.94f +
-                       frontalis * 0.12f * notBlinking -
-                       orbicularisOculi * 0.25f - squint * 0.35f;
+                       raise * 0.12f * notBlinking +
+                       a(FacialAction::WideEyes) * 0.10f +
+                       a(FacialAction::EyelidOpenRight) * 0.08f -
+                       orb * 0.25f - squintValue * 0.35f -
+                       a(FacialAction::EyelidCloseRight) * 0.55f;
     return clamp01(open);
 }
 
@@ -266,8 +374,13 @@ bool FacialParameters::rightEyelidContact() const {
 }
 
 float FacialParameters::effectiveMouthOpen() const {
-    return clamp01(mouthOpen + jawOpen * 0.65f + speak * 0.22f +
-                   chew * 0.10f);
+    auto a = [&](FacialAction action) { return facialAction(action); };
+    const float open = mouthOpen +
+        std::max(jawOpen, a(FacialAction::JawOpen)) * 0.65f +
+        std::max(speak, a(FacialAction::Speak)) * 0.22f +
+        std::max(chew, a(FacialAction::Chew)) * 0.10f -
+        a(FacialAction::JawClose) * 0.18f;
+    return clamp01(open);
 }
 
 glm::vec3 FacialParameters::gazeDirection() const {
@@ -280,9 +393,12 @@ glm::vec3 FacialParameters::gazeDirection() const {
 }
 
 float FacialParameters::expressionIntensity() const {
-    return clamp01(frontalis + temporalis + orbicularisOculi +
-                   zygomaticusMajor + zygomaticusMinor + risorius +
-                   buccinator + masseter + orbicularisOris + mentalis +
-                   depressorAnguliOris + nasalis + platysma + blinkLeft +
-                   blinkRight + squint + speak + chew + jawOpen);
+    const float legacy = frontalis + temporalis + orbicularisOculi +
+        zygomaticusMajor + zygomaticusMinor + risorius + buccinator +
+        masseter + orbicularisOris + mentalis + depressorAnguliOris +
+        nasalis + platysma + blinkLeft + blinkRight + squint + speak +
+        chew + jawOpen;
+    float actions = 0.0f;
+    for (float value : facialActions) actions += clamp01(value);
+    return clamp01(std::max(legacy, actions * 0.35f));
 }

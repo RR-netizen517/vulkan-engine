@@ -299,6 +299,12 @@ const std::vector<MuscleRouteSpec>& anatomicalRoutes() {
         {"depressor_anguli_oris", {{0.0350f, 1.6560f, 0.0900f}, {0.0320f, 1.6620f, 0.0950f}}},
         {"nasalis", {{0.0120f, 1.7200f, 0.1010f}, {0.0140f, 1.7280f, 0.1040f}}},
         {"platysma", {{0.0550f, 1.5800f, 0.0700f}, {0.0500f, 1.6200f, 0.0730f}, {0.0420f, 1.6600f, 0.0750f}}},
+        {"corrugator_supercilii", {{0.0106f, 1.7562f, 0.0679f}, {0.0180f, 1.7551f, 0.0700f}, {0.0244f, 1.7541f, 0.0722f}, {0.0276f, 1.7530f, 0.0732f}}},
+        {"procerus", {{0.0000f, 1.7360f, 0.0679f}, {0.0000f, 1.7456f, 0.0700f}, {0.0000f, 1.7530f, 0.0711f}, {0.0000f, 1.7594f, 0.0722f}}},
+        {"levator_labii_superioris", {{0.0255f, 1.7212f, 0.0679f}, {0.0233f, 1.7084f, 0.0732f}, {0.0191f, 1.6893f, 0.0796f}, {0.0138f, 1.6745f, 0.0806f}}},
+        {"levator_labii_superioris_alaeque_nasi", {{0.0149f, 1.7382f, 0.0679f}, {0.0138f, 1.7212f, 0.0732f}, {0.0127f, 1.7000f, 0.0796f}, {0.0117f, 1.6851f, 0.0817f}}},
+        {"levator_anguli_oris", {{0.0265f, 1.7021f, 0.0679f}, {0.0265f, 1.6893f, 0.0722f}, {0.0255f, 1.6766f, 0.0753f}, {0.0244f, 1.6649f, 0.0775f}}},
+        {"depressor_labii_inferioris", {{0.0212f, 1.6458f, 0.0552f}, {0.0202f, 1.6480f, 0.0647f}, {0.0170f, 1.6511f, 0.0732f}, {0.0149f, 1.6554f, 0.0806f}}},
     };
     return routes;
 }
@@ -438,6 +444,12 @@ const std::vector<MuscleMorphologySpec>& morphologySpecs() {
         {"depressor_anguli_oris", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.420f, 0.360f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0100f, 0.0080f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
         {"nasalis", MuscleArchitecture::ParallelStrap, 0.480f, 1.080f, 0.400f, 0.400f, 0.000f, 0.080f, 0.080f, 0.000f, {0.0080f, 0.0060f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
         {"platysma", MuscleArchitecture::ParallelStrap, 0.440f, 1.300f, 0.400f, 0.320f, 0.000f, 0.080f, 0.100f, 0.350f, {0.0250f, 0.0200f, 0.0050f}, {0.0140f, 0.0100f, 0.0040f}, 0.0f},
+        {"corrugator_supercilii", MuscleArchitecture::ParallelStrap, 0.500f, 1.100f, 0.300f, 0.280f, 0.000f, 0.060f, 0.080f, 0.000f, {0.0060f, 0.0040f, 0.0030f}, {0.0100f, 0.0040f, 0.0030f}, 0.0f},
+        {"procerus", MuscleArchitecture::ParallelStrap, 0.500f, 1.000f, 0.280f, 0.320f, 0.000f, 0.060f, 0.080f, 0.000f, {0.0080f, 0.0040f, 0.0030f}, {0.0080f, 0.0040f, 0.0030f}, 0.0f},
+        {"levator_labii_superioris", MuscleArchitecture::ParallelStrap, 0.500f, 1.150f, 0.340f, 0.300f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0080f, 0.0060f, 0.0040f}, {0.0100f, 0.0060f, 0.0040f}, 0.0f},
+        {"levator_labii_superioris_alaeque_nasi", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.340f, 0.280f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0060f, 0.0060f, 0.0040f}, {0.0080f, 0.0060f, 0.0040f}, 0.0f},
+        {"levator_anguli_oris", MuscleArchitecture::ParallelStrap, 0.480f, 1.120f, 0.340f, 0.280f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0080f, 0.0060f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"depressor_labii_inferioris", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.400f, 0.340f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0080f, 0.0060f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
     };
     return specs;
 }
@@ -1297,6 +1309,44 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::Mandible, {0.0340f, 1.702f, 0.0766f},
                  0.008f, ProfileKind::Strap, 0, {0.01f, 0.0f, 0.015f},
                  faceContraction);
+
+    addBilateral(out, "corrugator_supercilii", "Corrugator Supercilii",
+                 CharacterRegion::Face, restWorld,
+                 CharacterBoneId::Skull, {0.0106f, 1.7562f, 0.0679f},
+                 CharacterBoneId::Skull, {0.0276f, 1.7530f, 0.0732f},
+                 0.0048f, ProfileKind::Strap, 0,
+                 {0.0f, 0.0f, 0.008f}, 0.24f, 0.0f);
+    addMidline(out, "procerus", "Procerus",
+                 CharacterRegion::Face, restWorld,
+                 CharacterBoneId::Skull, {0.0000f, 1.7360f, 0.0679f},
+                 CharacterBoneId::Skull, {0.0000f, 1.7594f, 0.0722f},
+                 0.0045f, ProfileKind::Strap, 0, {0.0f, 0.0f, 0.006f},
+                 0.22f);
+    addBilateral(out, "levator_labii_superioris", "Levator Labii Superioris",
+                 CharacterRegion::Face, restWorld,
+                 CharacterBoneId::Skull, {0.0255f, 1.7212f, 0.0679f},
+                 CharacterBoneId::Skull, {0.0138f, 1.6745f, 0.0806f},
+                 0.0055f, ProfileKind::Strap, 0,
+                 {0.0f, 0.0f, 0.008f}, 0.24f, 0.0f);
+    addBilateral(out, "levator_labii_superioris_alaeque_nasi", "Levator Labii Superioris Alaeque Nasi",
+                 CharacterRegion::Face, restWorld,
+                 CharacterBoneId::Skull, {0.0149f, 1.7382f, 0.0679f},
+                 CharacterBoneId::Skull, {0.0117f, 1.6851f, 0.0817f},
+                 0.0048f, ProfileKind::Strap, 0,
+                 {0.0f, 0.0f, 0.008f}, 0.24f, 0.0f);
+    addBilateral(out, "levator_anguli_oris", "Levator Anguli Oris",
+                 CharacterRegion::Face, restWorld,
+                 CharacterBoneId::Skull, {0.0265f, 1.7021f, 0.0679f},
+                 CharacterBoneId::Mandible, {0.0244f, 1.6649f, 0.0775f},
+                 0.0052f, ProfileKind::Strap, 0,
+                 {0.0f, 0.0f, 0.008f}, 0.24f, 0.0f);
+    addBilateral(out, "depressor_labii_inferioris", "Depressor Labii Inferioris",
+                 CharacterRegion::Face, restWorld,
+                 CharacterBoneId::Mandible, {0.0212f, 1.6458f, 0.0552f},
+                 CharacterBoneId::Mandible, {0.0149f, 1.6554f, 0.0806f},
+                 0.0055f, ProfileKind::Strap, 0,
+                 {0.0f, 0.0f, 0.008f}, 0.24f, 0.0f);
+
 
     return out;
 }

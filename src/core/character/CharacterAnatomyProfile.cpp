@@ -500,6 +500,8 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "browHeight", face.browHeight);
     setN(fa, "browArch", face.browArch);
     setN(fa, "browThickness", face.browThickness);
+    setN(fa, "browProminence", face.browProminence);
+    setN(fa, "eyeDepth", face.eyeDepth);
     setN(fa, "upperEyelashDensity", face.upperEyelashDensity);
     setN(fa, "lowerEyelashDensity", face.lowerEyelashDensity);
     setN(fa, "eyelashLength", face.eyelashLength);
@@ -514,6 +516,7 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "noseTipProjection", face.noseTipProjection);
     setN(fa, "noseTipWidth", face.noseTipWidth);
     setN(fa, "noseTipRotationDeg", face.noseTipRotationDeg);
+    setN(fa, "noseTipShape", face.noseTipShape);
     setN(fa, "nostrilWidth", face.nostrilWidth);
     setN(fa, "nostrilFlare", face.nostrilFlare);
     setN(fa, "cartilageThickness", face.cartilageThickness);
@@ -525,11 +528,16 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "jawWidth", face.jawWidth);
     setN(fa, "chinProjection", face.chinProjection);
     setN(fa, "chinHeight", face.chinHeight);
+    setN(fa, "chinWidth", face.chinWidth);
+    setN(fa, "faceWidth", face.faceWidth);
+    setN(fa, "faceHeight", face.faceHeight);
+    setN(fa, "foreheadHeight", face.foreheadHeight);
     setN(fa, "cheekboneProminence", face.cheekboneProminence);
     setN(fa, "cheekFullness", face.cheekFullness);
     setN(fa, "earSize", face.earSize);
     setN(fa, "earRotationDeg", face.earRotationDeg);
     setN(fa, "earPosition", face.earPosition);
+    setN(fa, "earProjection", face.earProjection);
     setN(fa, "buccalFat", face.buccalFat);
     setN(fa, "malarFat", face.malarFat);
     setN(fa, "asymmetry", face.asymmetry);
@@ -552,6 +560,12 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "squint", face.squint);
     setN(fa, "speak", face.speak);
     setN(fa, "chew", face.chew);
+    geojson::Value actions = object();
+    for (size_t i = 0; i < kFacialActionCount; ++i) {
+        const auto action = static_cast<FacialAction>(i);
+        setN(actions, facialActionKey(action), face.facialAction(action));
+    }
+    documentJsonSetMember(fa, "actions", std::move(actions));
     documentJsonSetMember(out, "face", std::move(fa));
 
     writeHand(out, "leftHand", leftHand);
@@ -737,6 +751,8 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "browHeight", q.browHeight);
         readN(*fa, "browArch", q.browArch);
         readN(*fa, "browThickness", q.browThickness);
+        readN(*fa, "browProminence", q.browProminence);
+        readN(*fa, "eyeDepth", q.eyeDepth);
         readN(*fa, "upperEyelashDensity", q.upperEyelashDensity);
         readN(*fa, "lowerEyelashDensity", q.lowerEyelashDensity);
         readN(*fa, "eyelashLength", q.eyelashLength);
@@ -751,6 +767,7 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "noseTipProjection", q.noseTipProjection);
         readN(*fa, "noseTipWidth", q.noseTipWidth);
         readN(*fa, "noseTipRotationDeg", q.noseTipRotationDeg);
+        readN(*fa, "noseTipShape", q.noseTipShape);
         readN(*fa, "nostrilWidth", q.nostrilWidth);
         readN(*fa, "nostrilFlare", q.nostrilFlare);
         readN(*fa, "cartilageThickness", q.cartilageThickness);
@@ -762,11 +779,16 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "jawWidth", q.jawWidth);
         readN(*fa, "chinProjection", q.chinProjection);
         readN(*fa, "chinHeight", q.chinHeight);
+        readN(*fa, "chinWidth", q.chinWidth);
+        readN(*fa, "faceWidth", q.faceWidth);
+        readN(*fa, "faceHeight", q.faceHeight);
+        readN(*fa, "foreheadHeight", q.foreheadHeight);
         readN(*fa, "cheekboneProminence", q.cheekboneProminence);
         readN(*fa, "cheekFullness", q.cheekFullness);
         readN(*fa, "earSize", q.earSize);
         readN(*fa, "earRotationDeg", q.earRotationDeg);
         readN(*fa, "earPosition", q.earPosition);
+        readN(*fa, "earProjection", q.earProjection);
         readN(*fa, "buccalFat", q.buccalFat);
         readN(*fa, "malarFat", q.malarFat);
         readN(*fa, "asymmetry", q.asymmetry);
@@ -789,6 +811,14 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "squint", q.squint);
         readN(*fa, "speak", q.speak);
         readN(*fa, "chew", q.chew);
+        if (const geojson::Value* actions =
+                documentJsonMember(*fa, "actions");
+            actions && actions->isObject()) {
+            for (size_t i = 0; i < kFacialActionCount; ++i) {
+                const auto action = static_cast<FacialAction>(i);
+                readN(*actions, facialActionKey(action), q.facialActions[i]);
+            }
+        }
     }
     readHand(node, "leftHand", loaded.leftHand);
     readHand(node, "rightHand", loaded.rightHand);

@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
+
 #include <glm/glm.hpp>
 
+#include "src/core/character/FacialAction.hpp"
 #include "src/core/character/FacialExpression.hpp"
 
 // Parametric facial anatomy and expression rig. Structural fields control
@@ -21,6 +24,8 @@ struct FacialParameters {
     float browHeight = 0.5f;
     float browArch = 0.5f;
     float browThickness = 0.5f;
+    float browProminence = 0.5f;
+    float eyeDepth = 0.5f;
 
     // Procedural eyelash controls (deterministic, backwards-compatible
     // defaults for older documents).
@@ -42,6 +47,7 @@ struct FacialParameters {
     float noseTipProjection = 0.55f;
     float noseTipWidth = 0.5f;
     float noseTipRotationDeg = 0.0f;
+    float noseTipShape = 0.5f;
     float nostrilWidth = 0.5f;
     float nostrilFlare = 0.1f;
     float cartilageThickness = 0.5f;
@@ -55,11 +61,16 @@ struct FacialParameters {
     float jawWidth = 0.5f;
     float chinProjection = 0.5f;
     float chinHeight = 0.5f;
+    float chinWidth = 0.5f;
+    float faceWidth = 1.0f;
+    float faceHeight = 1.0f;
+    float foreheadHeight = 0.5f;
     float cheekboneProminence = 0.5f;
     float cheekFullness = 0.5f;
     float earSize = 0.5f;
     float earRotationDeg = 0.0f;
     float earPosition = 0.5f;
+    float earProjection = 0.35f;
     float buccalFat = 0.30f;
     float malarFat = 0.30f;
     float asymmetry = 0.0f;
@@ -85,11 +96,23 @@ struct FacialParameters {
     float speak = 0.0f;
     float chew = 0.0f;
 
+    // Structured continuous facial actions (bilateral where appropriate).
+    // Each value is in [0, 1]; presets compose these controls and geometry /
+    // muscle activation derive from them. Legacy muscle-group fields above
+    // remain supported and are synchronized for backwards compatibility.
+    std::array<float, kFacialActionCount> facialActions{};
+
     void sanitize();
     bool valid() const;
     void resetExpressions();
+    void resetFacialActions();
     void setExpression(FacialExpression expression, float weight);
     void blendExpression(FacialExpression expression, float weight);
+    float facialAction(FacialAction action) const;
+    void setFacialAction(FacialAction action, float value);
+    void blendFacialAction(FacialAction action, float weight);
+    void synchronizeLegacyMuscleGroups();
+    bool hasActiveFacialActions() const;
 
     float effectiveLeftEyelidOpen() const;
     float effectiveRightEyelidOpen() const;
