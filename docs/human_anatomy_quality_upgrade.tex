@@ -1,0 +1,676 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage{tikz}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  xleftmargin=0.4em,
+  xrightmargin=0.4em
+}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\newcommand{\confirmed}{\textcolor{red!70!black}{\textbf{[confirmed]}}}
+\newcommand{\hypothesis}{\textcolor{orange!70!black}{\textbf{[hypothesis]}}}
+\newcommand{\proposed}{\textcolor{blue!55!black}{\textbf{[proposed]}}}
+\newcommand{\measured}{\textcolor{green!40!black}{\textbf{[measured]}}}
+\newcommand{\anthropo}{\textcolor{teal!70!black}{\textbf{[anthropometric target]}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlist[enumerate]{leftmargin=1.7em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Human Anatomy Quality Upgrade\\[0.35em]
+\large Technical Audit, Surface Construction Plan, Anatomical Redesign and Validation Strategy}
+\author{Vulkan Engine}
+\date{27 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Purpose, scope and status}
+\label{sec:purpose}
+
+This report is the pre-implementation technical audit and design specification
+for the \emph{Human Anatomy Quality Upgrade} of the Human Character Studio. It
+was written before modifying the implementation for this upgrade. The
+objective is not to add more primitives or hide a weak mannequin with
+materials: it is to replace the underlying surface construction and anatomical
+proportions so the default character reads as a coherent adult human at
+full-body and close-up inspection distance, while preserving the Vulkan
+Engine octree SDF raymarcher, the analytic dynamic-SDF path, the 133-bone
+skeleton identifiers, animation channels, documents, incremental deformer and
+Studio editor.
+
+The repository already contains the previous multilayer anatomy and grouped
+SDF foundation: 133 bones, 36 regions, 15 tissue layers, 191 muscle
+definitions, 46 tendons, 60 fascia/ligament definitions, a 192-byte
+\code{DynamicSdfBodyGpu} record, a combined character field on set-2 binding
+7, baked swept-tube segments, a two-level BVH, morphology controls and 18
+visualization modes. The existing anatomy reports
+(\fpath{docs/human_anatomy_multilayer.tex},
+\fpath{docs/human_anatomy_complete_sdf.tex},
+\fpath{docs/human_anatomy_visual_quality.tex}) remain intact; this document is
+an independent audit and redesign report for the next quality step.
+
+\paragraph{Method and evidence.}
+The audit inspected the current checkout at \code{0a015c83}, built the
+unmodified debug application, rendered the 17-view Maximum-quality
+\code{human-anatomy-validation} scene and inspected the actual images, and
+measured the CPU skeleton, SDF silhouette, limb girths, build/query timing and
+packed field size. Measurements are saved under
+\fpath{logs/human-anatomy-quality-upgrade/audit/proportions.log} and baseline
+images under \fpath{logs/human-anatomy-quality-upgrade/before/views/}.
+Tags: \confirmed{} verified in source or rendered output;
+\measured{} measured on this checkout; \hypothesis{} plausible mechanism not
+yet isolated; \anthropo{} an approximate anthropometric design target taken
+from published adult surface-anatomy surveys and proportion tables, not a
+claim of exact medical measurement; \proposed{} planned implementation.
+
+\paragraph{Current implementation baseline.}
+\measured{} The unmodified default profile builds 1,199 primitives in
+1.04\,ms CPU time (386 swept tubes, 240 ellipsoids, 207 tapered capsules, 327
+rounded boxes, 39 spheres); the Complete mask keeps 379 surface primitives in
+31 domains / 25 surface groups, 615 baked swept segments, 247 primitive BVH
+nodes, 61 group BVH nodes and 6,469 \code{vec4} words (103.5\,KiB). The
+17-view Maximum-quality run completed 17/17 frames with a validation-clean
+log at approximately 1.0\,s readback per 1280$\times$720 frame (GPU software
+readback/wait included).
+
+\section{Assessment of current visual deficiencies}
+\label{sec:deficiencies}
+
+The current renders are coherent enough to identify a human silhouette, but
+they are still clearly a stylized mannequin. The defects below were confirmed
+by direct inspection of the front, back, left, right, three-quarter, top,
+face, eye, mouth, hand, finger, shoulder, torso, leg and foot images.
+
+\subsection{Full-body silhouette and proportions}
+\begin{itemize}
+\item \confirmed{} The character measures 1.857\,m from sole to hair crown for
+  the nominal 1.75\,m reference profile; the head-to-height ratio (0.237\,m
+  head height) is plausible, but the body is too tall relative to the authored
+  height and the limbs are short: shoulder$\to$elbow $0.270$\,m,
+  elbow$\to$wrist $0.240$\,m, wrist$\to$index tip $\approx0.166$\,m,
+  hip$\to$knee $0.450$\,m, knee$\to$ankle $0.420$\,m, foot length
+  $\approx0.212$\,m. For a 1.75\,m adult, approximate targets are: total
+  height 1.75\,m, upper arm $\approx0.30$--$0.32$\,m, forearm
+  $\approx0.25$--$0.27$\,m, hand $\approx0.18$--$0.19$\,m, thigh
+  $\approx0.41$--$0.45$\,m, lower leg $\approx0.40$--$0.44$\,m and foot
+  $\approx0.25$--$0.27$\,m (anthropometric proportions vary by population;
+  these are procedural design targets).
+\item \confirmed{} The torso reads as a thick barrel: the SDF skin depth at
+  the chest is 0.267\,m, at the waist 0.241\,m and at the hips 0.238\,m;
+  approximate 1.75\,m adult surface targets are chest depth 0.20--0.24\,m,
+  waist depth 0.17--0.20\,m and hip depth 0.20--0.23\,m. The waist does not
+  taper enough from chest to pelvis in silhouette.
+\item \confirmed{} Shoulders form broad rounded pads rather than a clavicle /
+  acromion / deltoid slope; the combined shoulder/upper-arm silhouette is too
+  wide compared with the torso and appears disconnected from the trapezius
+  and neck. The neck is short and thick.
+\item \confirmed{} Upper-arm girths are $0.083\times0.110$\,m at mid-belly and
+  the wrist is $0.071\times0.062$\,m, overly thick and cylindrical; the
+  forearm barely changes cross-section and elbow landmarks are subtle folds.
+\item \confirmed{} The thigh is $0.156\times0.178$\,m at mid-thigh (too deep),
+  the calf $0.101\times0.107$\,m and the ankle $0.083\times0.102$\,m (too
+  thick); the leg silhouette has little knee/calf/ankle taper.
+\item \confirmed{} Hands are too small relative to the forearm/body (finger
+  region reaches only to $y\approx0.804$\,m from a wrist at 0.970\,m; the hand
+  silhouette looks mitten-like in full-body views). Feet are too short
+  (0.212\,m) and read as rounded blocks.
+\end{itemize}
+
+\subsection{Torso, back and anatomical landmarks}
+\begin{itemize}
+\item \confirmed{} The front torso reads as a smooth cylinder with a few
+  low-contrast bulges; the pectoral contours look like two soft pads rather
+  than a continuous fan-shaped chest with a sternal plane; the abdominal
+  relief is faint and partly hidden by overly smooth/blurred blending.
+\item \confirmed{} The back lacks a clear scapular plane, spine furrow,
+  latissimus taper and sacral/lumbar transition; gluteal volumes are large
+  rounded pads with an abrupt hip fold.
+\item \confirmed{} The deltoid cap is a separate round mass; the chest,
+  shoulder and arm contours intersect with visible transition ridges in side
+  and three-quarter views.
+\item \confirmed{} Clavicles are only subtle low-relief tubes and do not read
+  as a clear sternoclavicular-to-acromioclavicular skeletal line.
+\end{itemize}
+
+\subsection{Hands and feet}
+\begin{itemize}
+\item \confirmed{} The palm is a rounded capsule-like volume; fingers are thin
+  tapered tubes whose bases are buried in the palm and whose joints are not
+  distinct; thumb opposition reads as bending a separate stick rather than
+  rotation around a thenar saddle.
+\item \confirmed{} The palm lacks a clear distal metacarpal arc, knuckle
+  ridge, palmar pads/creases and dorsal tendon relief; nail plates sit as
+  small flat boxes and finger pads look like attached ellipsoids.
+\item \confirmed{} The foot has a balloon-like heel and a wide rounded
+  forefoot; toes are very short relative to the forefoot and appear as small
+  nubs in the top/front views, with weak arch definition and no convincing
+  weight-bearing sole.
+\item \confirmed{} Foot and hand skin transitions into the wrist and ankle
+  show ring-like changes in cross-section; the ankle is a straight cylinder
+  into the foot.
+\end{itemize}
+
+\subsection{Face, eyes, mouth and hair}
+\begin{itemize}
+\item \confirmed{} The head silhouette is dominated by a large round cranium
+  and puffy cheeks/jaw; the mandible and chin are weak rounded lumps, and the
+  face lacks clear orbital, zygomatic, nasal and mandibular planes.
+\item \confirmed{} Eyes are the most visibly artificial feature: the globes
+  sit too proud/flat with circular exposed sclera, iris/pupil rings look like
+  pasted discs and eyelids are flattened ellipsoid pads; the eye opening is
+  not an almond aperture bounded by eyelid margins wrapping the globe.
+\item \confirmed{} Eyebrows are thick angular dark bars; the nose is a rounded
+  bulb with little bridge-to-tip flow; lips form a broad horizontal rose bar
+  rather than upper/lower vermilion volumes meeting at a philtrum and mouth
+  corner line.
+\item \confirmed{} Ears are thick irregular pads; the hair is a featureless
+  dark bowl-cap with a straight hairline; skin is uniformly pale and glossy,
+  producing a plastic appearance with no visible pores or subtle regional
+  color/roughness variation at close-up range.
+\end{itemize}
+
+\subsection{Joints, pose and validation presentation}
+\begin{itemize}
+\item \confirmed{} At rest, the shoulders/arms hang close to the torso and
+  the arms are nearly straight columns; the stance is narrow and stiff, with
+  little natural elbow flexion, wrist relaxation, finger cascade or foot
+  turnout. The validation images use a bright blue/cloudy sky and a noisy
+  procedural ground/cloud pattern that competes with the character.
+\item \confirmed{} In bent-pose previews, elbow/knee flexion is carried by
+  separate bridge primitives that approximate a joint but do not preserve
+  anatomical cross-section or muscle/tendon paths convincingly.
+\end{itemize}
+
+\section{Analysis of the existing geometry and rendering architecture}
+\label{sec:architecture}
+
+\subsection{Skeleton, profile and builder}
+\code{CharacterSkeleton} defines 133 stable bone IDs (18 primary preserved)
+with world rest positions around a nominal 1.75\,m figure. The skeleton table
+places the shoulder joint at $\pm0.205$\,m, elbow at $y=1.210$, wrist at
+$y=0.970$, hip at $x=\pm0.09,y=0.950$, knee $y=0.500$, ankle $y=0.080$ and
+skull at $y=1.700$. The skeleton's joint hierarchy, limits and deterministic
+gait depend on these rest positions; identifiers and animation channels must
+be preserved.
+
+\code{CharacterAnatomyProfile} stores body proportions, fat, skin, face,
+hands, feet, posture, muscle overrides, morphology and visualization state.
+\code{CharacterAnatomyDeformer} caches per-region deformed primitives and
+rebuilds only dirty regions. \code{CharacterAnatomyBuilder} generates static
+skin/face/hands/feet/hair/fat/bone primitives plus dynamic muscles, tendons,
+fascia and joint soft-tissue bridges, transforms them by owning-bone deltas
+and feeds the deformer.
+
+\measured{} The current builder is a direct primitive assembly: 1,199
+primitives, including 386 swept tubes. Torso skin is built from three
+independent regional sweeps (pelvis, abdomen, thorax, neck) plus dozens of
+ellipsoid/swept detail lobes (pectoral pads, serratus, rectus columns,
+erectors, scapular pads, gluteal pads, obliques). Limbs use separate upper
+arm/forearm/thigh/calf sweeps plus joint bridges and detail ellipsoids.
+Hands/feet use palm/heel/arch ellipsoids plus per-phalanx swept tubes. The
+face uses a cranium ellipsoid, separate forehead/maxilla/mandible/chin/cheek
+ellipsoids, small eyelid ellipsoids, swept nose/lips, tooth boxes, ear
+ellipsoid/sweeps and a three-ellipsoid hair cap.
+
+\subsection{SDF composition and GPU evaluation}
+The current grouped combined field is sound as an acceleration substrate:
+\code{CharacterSdfModel} groups primitives by
+\code{(layer, style, surfaceGroup)} and applies ordered polynomial smooth
+union inside domains and hard minimum across domains; a nearest-first BVH
+prunes with conservative sphere/box bounds; swept tubes are baked into
+pre-framed 64-byte segments evaluated with the exact elliptical metric;
+ellipsoids use a regularized first-order IQ metric; CPU and GPU share packed
+words on set-2 binding 7. The water-only secondary pass uses a frozen
+baseline-compatible module and skips the character field to avoid a RADV cold
+compile crash. The solid shading/raymarch path consumes the combined field,
+uses 4-tap tetrahedral normals and returns material style attribution.
+
+What the architecture does \emph{not} fix is the shape authored by the
+builder: a perfect implicit composition of poorly proportioned, primitive
+blobs still produces a primitive-looking mannequin. Conversely, the current
+architecture already provides a good substrate for a new loft-based surface
+construction, so the required changes are concentrated in primitive/profile
+mathematics, the builder, deformation profiles, shading and validation
+presentation rather than replacing the renderer.
+
+\subsection{Primitive representation and coordinate frames}
+\code{CharacterPrimitive} supports tapered capsule, ellipsoid, sphere, rounded
+box and variable-elliptical swept tube primitives. Swept stations store a
+centerline position in primitive-local space, independent lateral width and
+normal thickness radii, and an up/outward normal. The evaluator derives a
+perpendicular frame from segment tangents and projected normals; this is
+already a generalized-cylinder representation. However:
+\begin{itemize}
+\item cross-sections are restricted to pure ellipses (no superellipse
+  flattening/boxiness, no front/back radius asymmetry except by shifting the
+  centerline);
+\item builder sweeps are coarse (5--8 stations) and their widths/thickness
+  were authored with ad hoc constants;
+\item the torso is split into separately blended regional sweeps whose
+  boundary profiles do not match exactly, producing creases and bulges;
+\item face/hand/foot detail relies on many small ellipsoids/capsules with
+  small blend radii, yielding local bumps and seams rather than surface flow.
+\end{itemize}
+
+\section{Root causes identified in the implementation}
+\label{sec:root-causes}
+
+\begin{enumerate}
+\item \textbf{Geometry design, not the raymarcher or BVH.} \confirmed{} The
+  GPU combined field and CPU model evaluate the same smooth, continuous
+  surface; the visible defects (barrel torso, ball shoulders, paste-on face,
+  mitten hands, block feet, black seams in shadows) are authored shape and
+  shading issues, not missing acceleration or broken raymarching.
+\item \textbf{Ad hoc anthropometric constants and missing overall
+  calibration.} \confirmed{} Torso width/depth multipliers (e.g.\ waist
+  $0.47$ of \code{waistWidth}, depth $0.50$, chest thickness $1.05\times$)
+  and limb radii were tuned by eye; combined with a 1.857\,m built height for
+  a 1.75\,m profile and short arm/foot segments, the figure reads stocky and
+  toy-like. Neck/shoulder/hip widths were not derived from one coherent set of
+  surface landmarks.
+\item \textbf{Independent regional volumes with mismatched cross-sections.}
+  \confirmed{} Pelvis, abdomen, thorax, neck, upper arm, forearm, thigh and
+  calf are separate sweeps with different centerlines/radii at their overlap.
+  Polynomial smooth union can only hide a small mismatch; larger gaps/radii
+  changes create the visible belt lines, shoulder balls and elbow rings.
+\item \textbf{Dense small ellipsoids for surface anatomy with insufficient
+  blend control.} \confirmed{} Facial, torso, hand and foot relief is built
+  from many flattened ellipsoids and thin swept tubes with small blend radii.
+  This produces both crease ridges between ellipsoids and over-smoothed
+  plastic regions where blends are wider; it also wastes BVH candidates.
+\item \textbf{Primitive construction of complex organs.} \confirmed{} The eye
+  is a sphere plus flattened caps and ellipsoid lids (which cannot wrap the
+  globe correctly); the hand is a palm ellipsoid plus per-phalanx capsules;
+  the foot is a heel ellipsoid plus a rounded sweep plus short toe tubes; the
+  nose/lips are simple sweeps with no continuous facial mask/plane structure.
+  These organs need dedicated surface profiles rather than generic blobs.
+\item \textbf{Default pose and camera/lighting presentation.} \confirmed{}
+  Neutral has only 4$^\circ$ shoulder abduction and 10$^\circ$ elbow flexion;
+  the arms look straight and pressed to the torso, palms face forward and
+  fingers curl in a claw-like direction because the hand rest plane is XY.
+  Validation lighting/sky/ground is bright and distracting rather than a
+  neutral studio.
+\item \textbf{Shading and materials.} \confirmed{} Character shading uses a
+  single pale skin albedo with low spatial variation and high uniform sheen;
+  hair/brows are near-black flat shapes; no palm/sole/lip/eyelid variation,
+  no convincing SSS or roughness breakup. Some earlier combined-field seams
+  were traced to an invalid anisotropic primitive-AABB lower bound and were
+  fixed in the prior upgrade; remaining dark lines are shadow/crease shading
+  on the authored creases.
+\item \textbf{Deformation bridges rather than shared soft-tissue profiles.}
+  \confirmed{} Joint bridges are generic swept capsules with radii that do not
+  match the adjacent limb ends; under flexion they create rings and bulges.
+  Muscles are rigid bone-attached sweeps with contraction scaling but do not
+  participate in a shared skin envelope deformation field.
+\end{enumerate}
+
+\section{Proposed anatomical surface construction improvements}
+\label{sec:construction}
+
+\subsection{Anthropometric calibration}
+\anthropo{} Use a single \code{AnthropometricProfile} table in the builder
+derived from published adult surface-anthropometry summaries (Drillis \&
+Contini, NASA-STD-3000, ANSUR II, Da Silva et al.\ 2009; approximate values,
+not a medical device): total stature 1.75\,m; head height $0.225$--$0.235$\,m,
+head width $0.145$--$0.155$\,m, head depth $0.185$--$0.200$\,m; biacromial
+breadth $0.39$--$0.42$\,m; chest breadth $0.29$--$0.33$\,m, chest depth
+$0.20$--$0.24$\,m; waist breadth $0.26$--$0.30$\,m, depth
+$0.17$--$0.20$\,m; hip breadth $0.33$--$0.36$\,m, depth
+$0.20$--$0.23$\,m; upper arm $0.30$--$0.32$\,m, forearm
+$0.25$--$0.27$\,m, hand $0.18$--$0.19$\,m; thigh $0.41$--$0.45$\,m, lower leg
+$0.40$--$0.44$\,m, foot $0.25$--$0.27$\,m; upper-arm circumference
+$\approx0.27$--$0.31$\,m, forearm $\approx0.24$--$0.27$\,m, wrist
+$\approx0.16$--$0.18$\,m, thigh $\approx0.50$--$0.56$\,m, calf
+$\approx0.35$--$0.39$\,m, ankle $\approx0.21$--$0.23$\,m (average adult;
+body-type presets/fat/muscle morphology modulate these).
+The builder will scale the existing proportional controls around these
+reference targets and keep the authored 1.75\,m height as the actual sole-to-
+crown height at neutral; aspect ratios remain driveable by the existing
+profile fields and body-type presets.
+
+\subsection{Superellipse anatomical lofts}
+\proposed{} Extend the swept generalized-cylinder primitive with a compact
+per-primitive cross-section exponent $p\ge2$ (pure ellipse at $p=2$;
+slightly boxier at $p\approx2.2$--$2.6$ for ribcage, pelvis, palms and soles).
+For a local cross-section $(x,y)$ and radii $(r_x,r_y)$:
+\begin{equation}
+m = \left( \left|\frac{x}{r_x}\right|^p + \left|\frac{y}{r_y}\right|^p \right)^{1/p},
+\qquad
+d_{\text{cross}} = (m-1)\,\min(r_x,r_y).
+\end{equation}
+The segment metric remains conservative by combining this cross-section norm
+with the tangent cap metric and scaling by the minimum radius; $p=2$ reduces
+exactly to the existing ellipse formula. Only one scalar exponent per
+primitive is required; the packed primitive record has unused fields
+(\code{boundsMinGroup.w}/\code{boxMin} slots are not read by the GPU
+evaluator, or a dedicated exponent word can be added to the private word
+layout without touching the 192-byte body record). CPU and GPU evaluate the
+same formula, and the influence on BVH bounds is conservative via the
+existing minimum-radius slope.
+
+\subsection{Coherent torso loft}
+\proposed{} Replace the three independent torso sweeps with one shared
+torso profile table (cross-section centers, half-widths, half-depths and
+superellipse exponent as functions of height from perineum to neck base),
+split into pelvis, abdomen, thorax and neck primitives only at matched
+boundaries for bone-driven deformation. Adjacent primitives share identical
+boundary stations and overlap by 2--4\,cm with generous smooth blend radii
+($0.04$--$0.055$\,m) so rest-pose silhouette is continuous and bending still
+deforms the spine/chest/pelvis regions. The profile encodes:
+\begin{itemize}
+\item natural chest depth/width with anterior pectoral fullness and a flatter
+  sternal midline;
+\item waist narrowing and oblique flank line;
+\item iliac crest/pelvic flare and gluteal back mass with sacral flattening;
+\item trapezius slope from neck base to acromion and clavicle ridge;
+\item subtle scapular plane and spinal furrow on the back.
+\end{itemize}
+Surface anatomy (pectoralis major fan, clavicle, sternum/linea alba, rectus
+abdominis segments, serratus slips, external obliques, latissimus, erector
+spinae, scapular spine, gluteus maximus/medius and gluteal fold) is authored
+as low-amplitude ellipsoid/swept relief blended into the shared torso domain
+with controlled blend radii scaled by muscle volume and fat thickness.
+Relief amplitude is calibrated so an average body type shows soft anatomical
+contours rather than bodybuilding blocks.
+
+\subsection{Limb lofts and joint couplings}
+\proposed{} Author each upper arm, forearm, thigh and calf as continuous
+multi-station superellipse lofts with proper proximal-to-distal taper:
+deltoid cap blending into biceps/triceps; brachialis lateral fullness;
+olecranon/medial and lateral epicondyle landmarks; brachioradialis ridge and
+flexor/extensor bellies tapering to a slender wrist; thigh quadriceps/
+hamstring/adductor profile tapering to patellar/condylar knee; calf
+gastrocnemius medial/lateral heads, soleus, tibial crest and Achilles taper
+into a narrow ankle. Upper/forearm and thigh/calf remain separately attached
+to their bones for articulation, but their boundary cross-sections are
+generated from the same joint profile and bridged by matched joint soft
+tissue with smooth blend radii; no capsule rings. Muscles/tendons/fascia are
+rebuilt around these new rest paths and breast/contraction attachment points
+but remain independently inspectable in their visualization modes.
+
+\section{Detailed torso, limb, hand, foot and facial improvements}
+\label{sec:regions}
+
+\subsection{Torso}
+\begin{itemize}
+\item \anthropo{} Target neutral surface: shoulder breadth (acromion to
+  acromion) $\approx0.40$\,m, chest breadth $\approx0.31$\,m, chest depth
+  $\approx0.22$\,m, waist breadth $\approx0.28$\,m, waist depth
+  $\approx0.18$\,m, hip breadth $\approx0.34$\,m, hip depth $\approx0.21$\,m.
+\item Proportions scale continuously from chest to waist to hips; gluteal
+  volume sits posteriorly at $y\approx0.88$--$0.98$\,m with a defined fold;
+  pelvis orientation preserved.
+\item Pectoralis major fan shapes blend into both the chest and deltoid
+  region; sternum plane and clavicles integrate into the thorax skin.
+\item Abdominal definition is subtle: linea alba/rectus contours appear only
+  with higher muscle tone and low fat; costal arch and oblique transitions
+  remain visible in silhouette.
+\item Back: shoulder blades, trapezius ridge, latissimus taper, erector
+  spinae columns and lumbar/sacral transition are coherent in back view.
+\item Muscle/fat/body-type controls scale relief amplitude and cross-
+  sections; no change scales underlying bones/muscles through fat.
+\end{itemize}
+
+\subsection{Shoulders and arms}
+\begin{itemize}
+\item \anthropo{} Upper arm length $\approx0.30$\,m, forearm
+  $\approx0.26$\,m, hand $\approx0.185$\,m; mid upper-arm circumference
+  $\approx0.28$--$0.30$\,m, forearm $\approx0.25$\,m, wrist
+  $\approx0.17$\,m (average adult male; profile scales apply).
+\item Deltoid cap blends into the pectoral anteriorly, trapezius superiorly
+  and upper-arm sweep inferiorly; shoulder cap is not a sphere.
+\item Elbow has olecranon posterior landmark, epicondyles and matched
+  cross-section to forearm; joint bridge uses the same matched profile.
+\item Forearm has brachioradialis ridge and flexor/extensor mass tapering to
+  the wrist; wrist aligns radius/ulna and hand base without a step.
+\end{itemize}
+
+\subsection{Hands}
+\proposed{} Rebuild each hand from dedicated palm and digit profiles:
+\begin{itemize}
+\item palm base connected smoothly to wrist; metacarpal fan arc and distal
+  knuckle ridge; thenar and hypothenar eminences shaped as asymmetric
+  superellipse lofts blended into the palm; palmar aponeurosis and subtle
+  creases;
+\item four fingers each with three articulated segments following skeleton
+  phalanges, proximal/middle/distal phalanx proportions, joint widths,
+  natural flexion cascade, separation/webbing at bases, tapered fingertip
+  pads and dorsal nail plates conforming to the distal phalanx curvature;
+\item thumb with metacarpal saddle/thenar base, distinct abduction/opposition
+  orientation and a mobile CMC/MCP/IP chain; opposition rotates around the
+  thenar region rather than bending like a finger;
+\item finger spacing and palm width tuned so fingers remain individually
+  recognizable in open hand, relaxed, fist, point, pinch and grip gestures;
+  skip nail placement follows the new phalanx frames.
+\end{itemize}
+
+\subsection{Feet}
+\proposed{} Rebuild the foot around a single heel-to-ball superellipse loft:
+\begin{itemize}
+\item calcaneal heel pad posteriorly, narrow Achilles/ankle transition,
+  medial longitudinal arch (raised instep, lowered midfoot sole margin),
+  lateral arch, transverse metatarsal arch across the ball;
+\item plantar fat pad, subtle tendon/fascia bands and ankle malleoli;
+\item five individual toes from metatarsal heads with proximal/middle/distal
+  segments, hallux wider/longer and slightly abducted, lesser toes
+  progressively shorter/spread, toe pads and conforming toenails;
+\item foot length $\approx0.26$\,m, width $\approx0.095$\,m, sole near ground
+  at neutral; heel/ball contact appropriate for heel strike, stance, midstance
+  and toe-off, preserving gait IK and arch loading.
+\end{itemize}
+
+\subsection{Face and head}
+\proposed{} Rebuild the head from a coherent skull/face volume system:
+\begin{itemize}
+\item cranial vault/forehead with brow ridge, temporal planes, zygomatic
+  arches, maxilla, mandible/chin and jaw angles as an integrated facial mask
+  with controlled superellipse shaping instead of separate spherical lobes;
+\item orbital sockets recessed behind brow/cheekbone planes; eyeballs
+  properly recessed; sclera/iris/pupil/cornea proportions realistic
+  (iris diameter $\approx11$--$12$\,mm, IPD $\approx62$--$64$\,mm, eye
+  fissure $\approx28$--$30$\,mm wide, $9$--$11$\,mm high);
+\item eyelids as curved swept arcs wrapping the eyeball surface with an
+  almond aperture and tapered canthi, plus upper/lower lid skin shells;
+  blink closes along the globe without gaps/intersection; gaze rotates
+  iris/pupil/cornea;
+\item nose as continuous glabella-to-bridge sweep, rounded tip, alar wings,
+  nostril underside and columella; bridge/tip projection balanced to face
+  plane;
+\item lips as separate upper/lower vermilion sweeps with cupid bow, philtrum,
+  mouth corners and chin crease; mouth remains coherent in smile/frown/
+  surprise/open/jaw movement; lips use muted mucosal rose shading;
+\item ears with helix/antihelix/concha/tragus/antitragus/lobule and natural
+  attachment angle; hair as a shaped scalp volume with temporal recession,
+  sideburns and a softer hairline; brows as thin tapered arcs;
+\item facial expression weights deform cheek/mouth/corner/brow/jaw volumes;
+  no independent floating pieces.
+\end{itemize}
+
+\section{Deformation and joint-continuity strategy}
+\label{sec:deformation}
+
+\begin{itemize}
+\item Keep the existing skeleton, joint limits, skinning-by-bone-deltoid
+  transform and incremental region cache. Recalibrate builder rest positions
+  and geometry against the anthropometric profile while preserving bone IDs,
+  hierarchy, serialization and animation channels; any skeleton rest-offset
+  calibration is deterministic and mirrored by profile proportions.
+\item Match adjacent limb/torso cross-sections exactly at bone boundaries and
+  use overlapping joint soft-tissue sleeves with shared profiles; bridges
+  are assigned to the joint hierarchy so flexion preserves volume and avoids
+  gaps. Elbow/knee/hip/shoulder/wrist/ankle bridges use matched radii rather
+  than generic capsules.
+\item Muscle contraction/volume stays kinematic (existing activation and
+  bulge behavior) but rebuilt along new anatomical paths and skin envelopes;
+  tendons/fascia remain inspectable layers. Fat/skin follow their regions;
+  breathing/heartbeat/sway remain deterministic.
+\item Hands: restore natural gesture behavior for Open/Fist/Relaxed/Point/
+  Pinch/Grip with independent finger curls/spread, thumb opposition/rotation
+  and nail/crease deformation; wrist rest orientation gives palms a relaxed
+  medial-facing inspection pose.
+\item Feet: maintain arch loading, heel strike/toe-off deformation, toe
+  curls/spread and sole contact; gait IK targets unchanged.
+\item Head: preserve expression presets, eyelid contact, gaze, jaw opening and
+  mouth-open behavior; expressions deform constructed facial volumes rather
+  than sliding primitive blobs.
+\item Default neutral pose: modest shoulder abduction ($\sim6$--$8^\circ$),
+  elbow flexion ($\sim10$--$14^\circ$), relaxed wrist pronation/flexion,
+  slight finger cascade and relaxed thumb, leg stance slightly wider with
+  subtle foot turnout; keeps every limb inspectable from all directions and
+  does not break pose presets/tests.
+\end{itemize}
+
+\section{GPU and CPU implementation implications}
+\label{sec:gpu-cpu}
+
+\begin{itemize}
+\item Preserve \code{DynamicSdfBodyGpu} at 192\,B and \code{kCharacterField =
+  12}; keep the binding-7 character word buffer and the same 65,536-\code{vec4}
+  capacity per frame slot. Add the superellipse exponent as a scalar in the
+  private primitive word layout (an unused primitive-record slot or a small
+  documented private record extension) and mirror the formula in
+  \code{CharacterSdfModel.cpp} and \code{RaymarchDynamicSdf.glsl}.
+\item Keep the grouped composition, two-level BVH, conservative bounds,
+  packed-word CPU parity tests, tetrahedral normals and style attribution.
+  If the new lofts need more segments, stay far below the 1\,MiB word budget
+  and optimize/compress segment stations before increasing word use; verify
+  candidate counts and frame time.
+\item Solid shading updates: improved skin albedo/SSS/roughness/pore micro-
+  detail, natural mucosa/lip/nail/hair/eye materials, subtle regional
+  variation, clean studio-friendly response; all deterministic. Water-only
+  secondary pass retains the frozen baseline-compatible module and skips the
+  character field (documented limitation; primary/solid/shadows/GI use the
+  combined field). No shader ABI/layout change to existing dynamic body
+  types or water module.
+\item Keep CPU builder Vulkan-independent, deterministic and incremental;
+  serialization/profile compatibility and content hashes must include any new
+  profile parameters.
+\end{itemize}
+
+\section{Performance considerations}
+\label{sec:performance}
+
+\begin{itemize}
+\item Current baseline: 1,199 primitives, 1.04\,ms CPU build, 0.214\,ms model
+  build, 6,469 words, 10--20 candidates at probes, 1.0\,s Maximum readback per
+  1280$\times$720 frame (17-view export).
+\item Target: no uncontrolled regression. Replacing many descriptor/detail
+  primitives with fewer, higher-quality lofts should keep primitive count at
+  or below the current order of magnitude (the task warns against casual
+  primitive-count growth); total word count must remain far below 65,536
+  \code{vec4}; CPU build target $\le$ a few ms; CPU query target remains
+  single-digit microseconds; candidate counts per probe bounded by BVH.
+\item Measure build time, model build/pack time, word/record counts, candidate
+  counts, full-body/close-up Maximum frame readback and render time after
+  changes; compare against baseline. Optimize segment counts/BVH/loft station
+  density before adding detail.
+\end{itemize}
+
+\section{Validation strategy and objective quality criteria}
+\label{sec:validation}
+
+\paragraph{Visual validation.}
+Use the existing \code{human-anatomy-validation} scene at
+\code{VULKAN_GRAPHICS_QUALITY=maximum}, 1280$\times$720, identical cameras and
+render settings before/after. Save baseline under
+\fpath{logs/human-anatomy-quality-upgrade/before/views/} (17 views already
+captured) and after under
+\fpath{logs/human-anatomy-quality-upgrade/after/views/}. Required views:
+front, back, left, right, three-quarter, top, face close-up, torso close-up,
+left/right hand, left/right foot, shoulder/arm close-up and full-body neutral;
+also inspect Complete, Skeleton, Muscle, Tendon, Fascia, Fat, Skin, Face, Hand
+and Foot visualization modes and the standard pose presets (neutral,
+arms-raised, elbow-flexion, closed-fist, open-hand, sitting, squatting,
+forward-bending, plus walking preview). Improve validation presentation with
+neutral studio lighting/clean background if scene lighting/background is
+updated without changing camera positions/profile. Logs must be validation
+clean (no VUID/errors/device loss).
+
+\paragraph{Objective geometric criteria.}
+\begin{itemize}
+\item Anthropometric tolerance bands on default neutral silhouette and
+  skeleton/landmark relationships (e.g., stature within 1\% of 1.75\,m,
+  head height/width ratio, shoulder/chest/waist/hip width/depth bands,
+  limb length ratios and girths, hand length and foot length bands).
+\item Default left/right symmetry error below 1\,mm for mirrored pairs.
+\item Silhouette continuity: surface radius sampled along torso/limb/neck
+  axes has no steps exceeding a threshold and continuous field probes at
+  joint landmarks remain inside the skin envelope.
+\item Joint deformation continuity over small angle steps and extreme presets
+  (no cracks, stable normals, bounded field; arm/hand/foot/toe/throat).
+\item Hand/finger spacing: fingers separated along free lengths, independent
+  articulation/opposition gestures, palm/finger continuity.
+\item Foot/toe/arch: length/width, 5 separated toes, arch instep height,
+  heel/ball contact.
+\item Face proportions and features: eye spacing/size, eyelid contact/blink,
+  gaze/iris/pupil, nose/lip/mouth/jaw positions; expressions change volumes
+  coherently.
+\item SDF: finite/Lipschitz/normal unit checks, conservative bounds/BVH
+  pruning parity, packed-word CPU/GPU parity, deterministic rebuilt output,
+  incremental region rebuild isolation.
+\item Existing tests preserved without weakening; add geometry-based checks
+  beyond primitive existence/bounding boxes.
+\end{itemize}
+
+\section{Implementation phases}
+\label{sec:phases}
+
+\begin{enumerate}
+\item \textbf{Phase 1 --- Proportions and silhouette}: add calibrated
+  anthropometric builder profile/height calibration, superellipse loft
+  support if needed, coherent torso/limb lofts, matched joints, improved
+  default neutral pose/rest stance; validate full-body silhouette from all
+  views.
+\item \textbf{Phase 2 --- Extremities}: rebuild hands (palm/thenar/
+  hypothenar/metacarpal arc/fingers/thumb/nails/creases) and feet (heel/
+  arch/instep/metatarsal ball/five toes/nails/sole contact) with matched
+  wrist/ankle transitions and gesture/gait tests.
+\item \textbf{Phase 3 --- Face}: rebuild skull/facial mask, eye sockets and
+  wrapped eyelids, eyes/iris/pupil/cornea, nose, lips/philtrum/mouth/
+  expressions, jaw/chin/cheeks/ears, hairline/hair and brows.
+\item \textbf{Phase 4 --- Deformation}: refine muscles/tendons/fascia paths,
+  joint soft-tissue sleeves, hand/foot/face pose presets and extreme
+  deformation continuity; preserve animation channels and incremental rebuild.
+\item \textbf{Phase 5 --- Materials and rendering}: improve skin/tissue
+  materials, SSS/roughness/pore detail/regional variation, hair/eye/lip/nail
+  shading, validation lighting/background presentation if needed.
+\item \textbf{Phase 6 --- Validation and optimization}: extend tests, run all
+  relevant scripts, capture Maximum before/after views and modes, measure
+  CPU/GPU performance, compare/iterate until the full-body and close-up
+  results demonstrate a significant visible improvement, update docs/reports
+  and commit in logical steps.
+\end{enumerate}
+
+\section{Implementation status}
+\label{sec:status}
+
+This section is reserved for the final implemented architecture changes,
+measured results, test counts, Maximum-mode before/after capture paths and
+remaining honest limitations after the implementation phases complete.
+
+\end{document}
