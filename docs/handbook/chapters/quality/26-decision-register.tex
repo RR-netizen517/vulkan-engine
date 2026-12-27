@@ -89,6 +89,7 @@ ADR-34 & \statusCurrent & Dedicated football-pitch SDF grass primitive \code{Pit
 ADR-35 & \statusCurrent & Multilayer human anatomy data/geometry system (133 bones/36 regions/15 layers, grouped multisublayer SDF, incremental deformer, 2048 dynamic bodies), 150-track kinematic walk animation and clean validation stills project/scene. & \fpath{src/core/character/}, \fpath{src/geometry/character/}, \fpath{src/world/characters/}, \fpath{docs/human_anatomy_multilayer.tex}, \fpath{docs/specs/human-anatomy-validation.md}. \\
 ADR-36 & \statusCurrent & Tree Lab botanical library (30 species entries, five non-scalar stages, roots/bark/features/season/flowers/fruits), v2 documents with complete VK model export/LOD metadata, 150-entry committed validation library and wired \code{tree-lab-validation} scene. & \fpath{src/world/trees/}, \fpath{src/world/scenes/components/TreeLabValidationScene.*}, \fpath{assets/trees/library/}, \fpath{docs/tree_lab_botanical_evolution.tex}. \\
 ADR-37 & \statusCurrent & Branding banner default (\code{OverlayLayer::brandingDefaults()}, single 480 px transparent VP9-alpha WebM looping video with \code{chromaKey=false} and \code{blendMode=screen}; exact legacy green-keyed MP4 default and missing-branding-blendMode projects auto-migrate on load; optional chroma key, per-layer lab Blend Mode combo and legacy MP4 remain) on every sequence/preset with \code{*_banner.mp4} outputs preserving legacy clean MP4s; real-world 1 m texture-scale convention (\code{painterScale=1.0}) for all built-in scenes except Main. & \fpath{src/core/animation/OverlayLayer.*}, \fpath{assets/branding/README.md}, \fpath{scripts/render_cinematics.sh}, \fpath{assets/animations/README.md}, \fpath{assets/scenes/README.md}, \fpath{docs/specs/scene-document.md}. \\
+ADR-38 & \statusCurrent & Procedural human skin material v2: 212-vec4-word (3,392\,B) sidecar appended to binding 7 (Complete 10,666 vec4 / 170,656\,B), new serializable global/regional detail+thickness controls, coherent noise/Worley pore/follicle/dermatoglyphic/SSS shading, anatomical crease families and seven appended skin inspection modes (25 total). & \fpath{src/core/character/SkinParameters.*}, \fpath{src/geometry/character/CharacterSkinGpuSidecar.*}, \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl}, \fpath{src/ui/widgets/HumanCharacterStudioWidget.cpp}, \fpath{docs/human_procedural_skin_material.tex}. \\
 \bottomrule
 \end{longtable}
 
@@ -932,7 +933,8 @@ multilayer anatomy data model (133 bones, 36 regions, 15 tissue layers, 75
 landmarks, 133 muscles, 46 tendons, 60 fascia structures, regional fat/skin/
 face/hands/feet/posture/proportions/asymmetry/presets/validation cameras) and
 grouped multisublayer SDF builder/incremental deformer (~1498 primitives
-default 1.75 m; rounded-box kind 11, styles 0--23; dynamic SDF capacity 2048);
+default 1.75 m at that stage; rounded-box kind 11, styles 0--25 including
+Nail=14 and Eyelash=25; dynamic SDF capacity 2048);
 use kinematic contraction and rigid skin/fat modulation plus breathing/
 heartbeat/sway (no FEM/soft-body); add the 150-track kinematic walk project
 shared through \code{CharacterPropertyChannels}/registry
@@ -943,9 +945,9 @@ sourced anthropometric/cadaveric dataset or soft-tissue physics; dynamic SDF
 loop is linear across bodies; GPU validation stills are documented commands,
 not claimed results here. \textbf{Evidence:} \fpath{src/core/character/},
 \fpath{src/geometry/character/}, \fpath{src/world/characters/},
-\fpath{tests/human_anatomy_test.cpp} (1559 checks),
-\fpath{tests/human_character_test.cpp} (1702 checks),
-\fpath{tests/human_anatomy_validation_test.cpp} (387 checks),
+\fpath{tests/human_anatomy_test.cpp} (1588 checks, 0 failures),
+\fpath{tests/human_character_test.cpp} (1702 checks, 0 failures),
+\fpath{tests/human_anatomy_validation_test.cpp} (387 checks, 0 failures),
 \fpath{docs/human_anatomy_multilayer.tex},
 \fpath{docs/specs/human-anatomy-validation.md}.
 
@@ -1051,7 +1053,7 @@ are omitted until RADV cold compile memory permits re-enabling; CPU mirror
 queries drop from 205 µs to 1.1--2.6 µs and 10--20 candidates at probes.
 \textbf{Evidence:} \fpath{src/geometry/character/CharacterSdfModel.*},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
-\fpath{tests/human_anatomy_test.cpp} (1559 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1588 checks, 0 failures),
 \fpath{docs/human_anatomy_visual_quality.tex}.
 
 \paragraph{Calibrated anthropometric surface rebuild, superellipse lofts and fixed-order BVH composition (\statusCurrent).}
@@ -1073,7 +1075,7 @@ query-order discontinuities/seams; shading drops sinusoidal skin micro-normals
 and mucosa stripes, adds subtle regional skin perfusion/roughness, brown
 strand-varied hair and restrained eye/nail/teeth response, and the validation
 scene uses a clean cloud-free grey studio sky with calibrated close-up cameras.
-Default build: 1,158 primitives, 334 Complete primitives, 6,314 word vec4
+\textbf{Measurements from that stage} (kept as historical baseline, not the current v2 counts; see ADR-38): default build 1,158 primitives, 334 Complete primitives, 6,314 word vec4
 (101,024\,B, 709 swept segments), \textasciitilde1.08\,ms builder,
 \textasciitilde0.20\,ms model build; \code{human\_anatomy\_test} 1559 checks,
 \code{human\_character\_test} 1702 checks, \code{human\_anatomy\_validation\_test} 387 checks,
@@ -1110,23 +1112,33 @@ overlapping EyeCornea shell), while 17-sample conformal orbital skin curtains
 follow the upper/lower margin curves outward to close the sclera corner gaps
 that broad lid ellipsoids leave open. Nail beds/hyponychia use zero smooth-
 blend radius so the dermis group cannot bridge above the thin raised plate,
-and the cuticle sits on the raised root; both were verified in macro captures. Skin parameters are
-no longer shader constants: the controller appends a compact 140-word
-\code{CharacterSkinGpuSidecar} (globals + 36x2 effective region values + 20x3
-nail frames; \code{cutMax.z} offset, no ABI growth) containing melanin,
-roughness, pore, SSS, oiliness, thickness and CPU \code{wrinkleField()}
-drivers derived from pose/expression/fat/posture. Solid shading decodes the
-packed trace region and evaluates coherent analytic-gradient 3D noise for
-three detail scales, regional pore/pigmentation/roughness/SSS/oiliness and
-distance-faded micro-normals (palms/soles use warped dermatoglyphic ridges;
-no grid/sinusoid banding), plus frame-driven nails and tapered eyelash
-material. The 191-muscle catalogue now uses 6–9 control-point trajectories for
+and the cuticle sits on the raised root; both were verified in macro captures.
+Skin parameters are no longer shader constants: the controller appends the
+v2 212-vec4-word \code{CharacterSkinGpuSidecar} (3,392\,B: 8-word header +
+36$\times$4 effective region words + 20$\times$3 nail frames at offset 152;
+\code{cutMax.z} offset, no ABI growth) carrying base controls, the new global
+detail controls and inspection-mode id, effective per-region values,
+thickness/detail multipliers and CPU \code{wrinkleField()} drivers (with
+explicit anatomical crease families and tension). Solid shading decodes the
+packed trace region and evaluates the coherent multiscale skin material
+(27/330/4300-scaled gradient value noise with distance fades, domain-warped
+rotated 3D Worley F1 pores/follicles, warped palm/sole dermatoglyphic ridges,
+three-stop melanin palette, coherent macro colour variation, filtered freckle
+clusters, regional perfusion, melanin/oiliness-aware roughness/specular,
+wrapped diffuse + thin-region backlit transmission SSS, anatomical crease
+families and seven unlit inspection outputs; region-independent noise seed,
+face T-zone smooth weights, no grid/sinusoid banding), plus frame-driven nails
+and tapered eyelash material. The 191-muscle catalogue now uses 6–9 control-point trajectories for
 complex body families (heads, rotator cuff, trunk wall, thigh/leg/forearm
 compartments) with exact attachments/mirroring, and active superficial muscle
 bellies locally displace existing skin primitives rather than adding skin
 per muscle. Continuous validation coverage expands to 36 camera views
-(original 17 preserved); wet-labelled Maximum captures and parameter-sweep
-evidence live under \fpath{logs/human-facial-skin-detail-upgrade/}.
+(original 17 preserved); the v2 skin material adds seven appended inspection
+modes (25 visualization modes total) and expands \code{VULKAN_HUMAN_ANATOMY_SWEEP}
+to 70 frames (49 original unchanged, 14 detail low/high pairs at
+\code{closeup-skin-cheek}, 7 inspection frames); earlier wet-labelled Maximum
+captures live under \fpath{logs/human-facial-skin-detail-upgrade/}, and v2
+evidence/captures live under \fpath{logs/human-procedural-skin-material/}.
 \textbf{Evidence:} \fpath{src/core/character/FacialParameters.*},
 \fpath{src/core/character/SkinParameters.*}, \fpath{src/core/character/CharacterNailFrame.hpp},
 \fpath{src/geometry/character/CharacterSkinGpuSidecar.*},
@@ -1134,9 +1146,63 @@ evidence live under \fpath{logs/human-facial-skin-detail-upgrade/}.
 \fpath{src/core/character/MuscleCatalogue.cpp},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
 \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl},
-\fpath{tests/human_anatomy_test.cpp} (1559 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1588 checks, 0 failures),
+\fpath{tests/human_character_test.cpp} (1702 checks, 0 failures),
 \fpath{tests/human_anatomy_validation_test.cpp} (387 checks, 0 failures),
-\fpath{docs/human_anatomy_quality_upgrade.tex}.
+\fpath{docs/human_anatomy_quality_upgrade.tex},
+\fpath{docs/human_procedural_skin_material.tex}.
+
+\paragraph{ADR-38 --- Procedural skin material v2, 212-word GPU sidecar and skin inspection modes (\statusCurrent).}
+\textbf{Context:} the earlier 140-word sidecar exposed only a two-word region
+record and hardcoded/limited noise-based shading, so new pore, follicle,
+freckle, macro-colour, micro-normal and thickness controls could not be
+serialized or inspected independently. \textbf{Decision:} no anatomy geometry
+or combined-field packing is rebuilt (1,282 primitives / 1,465 swept segments
+/ 458 Complete primitives / 23 domains / 18 surface groups; 192\,B
+\code{DynamicSdfBodyGpu} unchanged). Extend
+\code{CharacterSkinGpuSidecar} to v2 at 212 vec4 words (3,392\,B): an 8-word
+header (base globals, new global controls, inspection-mode id), 36x4 region
+words (base effective values, thickness, seven detail multipliers, wrinkle
+driver) and the unchanged 20x3 nail frames at offset 152. The Complete mask is
+10,454 combined-field + 212 sidecar = 10,666 vec4 words (170,656\,B). Add
+serializable profile fields for global \code{poreFrequency},
+\code{poreIntensity}, \code{microNormalStrength}, \code{fineDetailScale},
+\code{macroColourVariation}, \code{follicleIntensity} and
+\code{freckleIntensity}, regional thickness plus seven detail multipliers,
+anatomical crease families and tension in \code{wrinkleField()} (neutral skin
+smooth, zero without drivers), and extend the existing Skin Editor in place
+(still 18 non-tabbed sections) with the new global/regional sliders,
+inspection-mode combo and channel legend. Append seven visualization modes
+\code{skin-albedo}, \code{skin-pores}, \code{skin-normals},
+\code{skin-roughness}, \code{skin-pigmentation}, \code{skin-sss} and
+\code{skin-regions} (25 modes total; epidermis|dermis layer masks; shader ids
+1--7) and shade coherent body-local 27/330/4300-scaled gradient noise with
+distance fades, domain-warped rotated Worley F1 pores/follicles, warped
+palm/sole dermatoglyphic ridges with outward-normal side detection, three-stop
+melanin, coherent macro colour, filtered freckles, regional perfusion,
+melanin/oiliness-aware roughness/specular, wrapped diffuse + thin-region
+backlit transmission SSS, and anatomical creases; broadening the validation
+sweep to 70 frames (49 unchanged + 14 detail low/high pairs +
+7 inspection frames) while the 36 camera views stay unchanged. \textbf{Consequences:}
+all new controls are serializable with older-profile defaults and rebuild the
+sidecar through the existing dirty-region commit path; no new pipeline or
+geometry is added; GPU measurements and the validation campaign are reported
+in \fpath{docs/human_procedural_skin_material.tex} rather than fabricated
+here. Current CPU contracts report zero failures:
+\code{human_anatomy_test} 1588 checks, \code{human_character_test} 1702
+checks, \code{human_anatomy_validation_test} 387 checks and
+\code{scene_document_test} 399 checks. \textbf{Evidence:}
+\fpath{src/core/character/SkinParameters.*},
+\fpath{src/core/character/SkinRegionModifiers.*},
+\fpath{src/core/character/CharacterAnatomyProfile.cpp},
+\fpath{src/geometry/character/CharacterSkinGpuSidecar.*},
+\fpath{src/core/character/CharacterVisualizationMode.*},
+\fpath{src/app/controllers/HumanCharacterStudioController.cpp},
+\fpath{src/ui/widgets/HumanCharacterStudioWidget.cpp},
+\fpath{shaders/includes/octree/RaymarchDynamicShade.glsl},
+\fpath{tests/human_anatomy_test.cpp},
+\fpath{docs/human_procedural_skin_material.tex},
+\fpath{logs/human-procedural-skin-material/}.
 
 \section{Retired and rejected approaches}
 

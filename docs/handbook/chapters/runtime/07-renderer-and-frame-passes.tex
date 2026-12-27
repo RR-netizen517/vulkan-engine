@@ -624,10 +624,18 @@ without adding new frame-pass stages or descriptor bindings:
   \item \textbf{Multilayer human anatomy.} \code{OctreeRaymarchRenderer}'s
   dynamic SDF body path (\code{DynamicSdfRecord.hpp}, \code{kDynamicSdfMaxBodies
   = 2048} mirrored in GLSL) adds rounded-box kind 11 and tissue material
-  styles 0--23. \code{HumanCharacterStudioController} filters the multilayer
-  anatomy primitives by visualization mode/layer/region and uploads the
-  selected bodies in the existing dynamic SDF slot; no new pipeline is
-  introduced.
+  styles 0--25 (including Nail=14 and Eyelash=25).
+  \code{HumanCharacterStudioController} filters the multilayer anatomy
+  primitives by visualization mode/layer/region and uploads the selected
+  bodies in the existing dynamic SDF slot. The combined-field words in set-2
+  binding 7 are followed by the v2 212-vec4-word (3,392\,B)
+  \code{CharacterSkinGpuSidecar} (8-word header + 36$\times$4 region words +
+  20$\times$3 nail frames at offset 152), addressed through \code{cutMax.z}
+  so the 192\,B \code{DynamicSdfBodyGpu} record is unchanged. Its header
+  carries the global detail controls and inspection-mode id, and the 25
+  visualization modes include seven appended skin inspection views
+  (\code{skin-albedo} through \code{skin-regions}, shader ids 1--7) shaded
+  through \code{RaymarchDynamicShade.glsl}; no new pipeline is introduced.
 \end{itemize}
 
 \section{Composite, overlays and presentation}
