@@ -668,7 +668,7 @@ The Human Character Studio has evolved from the initial 17-region/18-bone slice
 into the multilayer anatomy system documented in
 \fpath{docs/human_anatomy_multilayer.tex}: \fpath{src/core/character/} now
 defines 133 stable bones, 36 granular regions, 15 tissue layers, 75 landmarks,
-191 individual muscles, 46 tendons and 60 fascia/aponeurosis/septa/retinacula/
+219 individual muscles, 46 tendons and 64 fascia/aponeurosis/septa/retinacula/
 sheath/capsule/ligament entries, plus regional/visceral/facial fat, skin
 modifiers/wrinkle masks, face/expressions/eyes/eyelids/gaze/jaw, hands/digits/
 nails/tendons/gestures/thumb, feet/arches/toes, posture, proportions,
@@ -693,7 +693,7 @@ plates wrapping the dorsal digit surface, conformal dermis CurvedPlate beds/root
 hyponychia, continuous proximal/lateral nail folds, 7-station cuticle/eponychium and six per-hand/foot nail curvature/thickness/free-edge/roughness/lunula controls, heel-to-ball foot lofts with five articulated
 toes and distinct big-toe/fingernail morphology, matched pose-driven joint
 sleeves, localized superficial muscle-to-skin contour displacement of existing
-skin primitives, 191 muscle-specific multi-control trajectories, morphology
+skin primitives, 219 muscle-specific anatomical routes with architecture/attachment-extent/tendon-fraction/aponeurosis metadata, per-muscle profiles and pennation-driven contraction, morphology
 controls (\code{torsoVolume}/\code{shoulderMorphology}/\code{limbVolume}/
 \code{jointDefinition}/\code{facialSoftness}/\code{handVolume}/\code{footVolume}/
 \code{surfaceBlendScale}/\code{surfaceContinuity}), an \code{anatomyDetail}
@@ -701,13 +701,22 @@ LOD/detail control, 25 visualization modes (the 18 previous modes plus seven
 appended skin inspection modes \code{skin-albedo}, \code{skin-pores},
 \code{skin-normals}, \code{skin-roughness}, \code{skin-pigmentation},
 \code{skin-sss} and \code{skin-regions}, masked to epidermis and dermis and
-carrying shader inspection ids 1--7) and 54 validation cameras. The
-calibrated 1.75\,m default profile builds \textbf{1,318 layered primitives}
-in \textasciitilde1.41\,ms (model build \textasciitilde0.35\,ms; Complete 494 surface primitives / 23 domains / 18 surface groups / 1,753 swept segments /
+carrying shader inspection ids 1--7) and 68 validation cameras (including 14 dedicated musculature full-body/regional views). The
+calibrated 1.75\,m default profile builds \textbf{1,362 layered primitives}
+in a five-run median of \textasciitilde4.70\,ms CPU build (3.60\,ms pre-upgrade
+on the same machine; model build \textasciitilde0.97\,ms; Complete 494 surface
+primitives / 23 domains / 18 surface groups / 1,753 swept segments /
 12,018 combined-field vec4 words + 212 sidecar words = 12,230 vec4 words =
 195,680\,B) (\fpath{src/geometry/character/CharacterAnatomyBuilder.*});
 the v2 material adds no geometry rebuild and leaves the 192\,B
-\code{DynamicSdfBodyGpu} record unchanged. The Complete mask packs the
+\code{DynamicSdfBodyGpu} record unchanged. The musculature upgrade grows the
+Muscle mode to 219 primitives / 219 domains / 219 groups / 2,190 swept
+segments / 13,793 packed words (220,688\,B) / 219 primitive and 437 group BVH
+nodes, and all layers to 1,362 primitives / 4,412 swept segments / 36,562
+packed words (584,992\,B) / 867 primitive and 985 group BVH nodes; the
+Complete mask layout is unchanged, and the 128-probe CPU mirror averages
+\textasciitilde55.4\,$\mu$s with 85.2 evaluated primitives and 180.8 visited
+BVH nodes (host-clock sensitive). The Complete mask packs the
 surface primitives into the shared \code{CharacterSdfModel}
 (\fpath{src/geometry/character/CharacterSdfModel.*}) followed by the v2
 \code{CharacterSkinGpuSidecar} (212 vec4 words / 3,392\,B: 8-word header +
@@ -788,23 +797,23 @@ the stadium; see \fpath{docs/specs/stadium-human-walk.md}. The dedicated
 \code{human-anatomy-validation.vkscene} uses neutral studio lighting
 (key 1.30, fill 0.60, rim 0.95, bounce 0.72), a clean cloud-disabled grey sky
 and calibrated 1.75\,m close-up camera targets with
-\code{sceneConfiguration.anatomyValidation} metadata (54 catalogue views: the
+\code{sceneConfiguration.anatomyValidation} metadata (68 catalogue views: the
 original 17 preserved in order plus eye-front/three-quarter,
 eyelid-margin, eyelash, blink, per-digit fingernail/thumbnail/side/cuticle/toenail,
 forehead/nose/cheek/eyelid/finger/hand-forearm skin, shoulder/thigh muscle and
 18 appended right-eye, upper/lower-lid, canthus, lash, eye-side-profile,
-hand-dorsal, middle/ring/little-nail, lunula/fold, big-toe and foot-dorsal
+hand-dorsal, middle/ring/little-nail, lunula/fold, big-toe, foot-dorsal and 14 dedicated musculature full-body/regional
 close-ups; 14 poses; neutral relaxed stance with 7$^\circ$ abduction,
 22$^\circ$ humeral rotation, 12$^\circ$ elbow flexion and 5$^\circ$ turnout;
 complete visualization mode).
 \code{HumanAnatomyValidationProject} builds a clean (empty overlay) PNG
-\code{ImageSequence} project with one frame per view (54 frames, or one frame
+\code{ImageSequence} project with one frame per view (68 frames, or one frame
 for a selected view) and constant camera tracks; the
 \code{VULKAN_ANIMATION_AUTOTEST=human_anatomy_validation} aliases
 (\code{human-anatomy-validation}, \code{human_anatomy}) request the scene,
 save \code{human_anatomy_validation.vkanim} + \code{manifest.json} +
-\code{frame_000000.png}..\code{frame_000053.png} into \code{VULKAN_ANIMATION_OUTPUT}
-and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds an 88-frame batched
+\code{frame_000000.png}..\code{frame_000067.png} into \code{VULKAN_ANIMATION_OUTPUT}
+and exit; \code{VULKAN_HUMAN_ANATOMY_SWEEP=1} builds a 107-frame batched
 validation sweep project: the original 49 frames unchanged first
 (skin/lash/blink/toe/mode/pose/key-light variants), then 14 detail low/high
 pairs at \code{closeup-skin-cheek} (pore frequency, pore intensity,
@@ -816,8 +825,8 @@ two lighting frames (\code{keydir_grazing_cheek} at \code{closeup-skin-cheek},
 0.10,-0.25,0.92) and 16 eye/nail state frames (squint, wide-open/frontalis,
 fold/margin/tearline low/high pairs, four gaze directions, three eye
 expressions and nail grazing) through an optional per-frame view sequence and
-per-frame profile commits; the catalogue now has 54 views (36 baseline + 18
-advanced eye/canthus/lash/nail close-ups). Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
+per-frame profile commits; the catalogue now has 68 views (36 baseline + 18 eye/nail + 14
+musculature views). Interactive hooks are \code{VULKAN_HUMAN_ANATOMY_SCENE=1} (or
 \code{VULKAN_HUMAN_ANATOMY_VALIDATION_SCENE=1}),
 \code{VULKAN_HUMAN_ANATOMY_VIEW}, \code{VULKAN_HUMAN_ANATOMY_POSE},
 \code{VULKAN_HUMAN_ANATOMY_MODE}, skin/eyelash/blink config overrides
@@ -826,16 +835,16 @@ advanced eye/canthus/lash/nail close-ups). Interactive hooks are \code{VULKAN_HU
 \code{UPPER_LASH/LOWER_LASH}, \code{BLINK_LEFT/BLINK_RIGHT}, \code{SQUINT}),
 \code{VULKAN_HUMAN_ANATOMY_KEY_DIR}, \code{VULKAN_ANIMATION_PREVIEW_FRAME} and
 \code{VULKAN_GENERATE_SCENE=human-anatomy-validation}. CPU coverage:
-\fpath{tests/human_anatomy_test.cpp} (\textbf{1602 checks}, including grouped
+\fpath{tests/human_anatomy_test.cpp} (\textbf{1671 checks}, including grouped
 composition/BVH parity, fixed-order composition, superellipse/cap parity,
 anthropometric bands, hand/foot/face geometry, eyelid margin/blink contracts,
 procedural eyelashes, curved nails/folds/frames, v2 skin sidecar/layout,
 regional parameters, new global/regional detail controls, serialization
 defaults, wrinkle crease-family/tension drivers, seven inspection modes/layer
-masks/shader ids, muscle trajectories and localized muscle-to-skin activation,
+masks/shader ids, explicit 219-muscle routes/architecture/layer/compartment/contraction/skin-contour contracts,
 morphology/continuity contracts),
 \fpath{tests/human_character_test.cpp} (\textbf{1702 checks}),
-\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{531 checks}) and
+\fpath{tests/human_anatomy_validation_test.cpp} (\textbf{644 checks}) and
 \fpath{tests/scene_document_test.cpp} (\textbf{399 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
@@ -855,7 +864,11 @@ eyelid/eyelash and nail-unit upgrades are captured under
 \fpath{logs/human-eyelid-eyelash-upgrade/} and
 \fpath{logs/human-nail-anatomy-upgrade/} with reports
 \fpath{docs/human_eyelid_eyelash_upgrade.tex} and
-\fpath{docs/human_nail_anatomy_upgrade.tex}; see also
+\fpath{docs/human_nail_anatomy_upgrade.tex}; the musculature upgrade
+(219 explicit-route muscles, architecture/layering/contraction/skin-contour
+changes and 68-view/107-frame Maximum-mode before/after captures) is reported
+in \fpath{docs/human_muscle_anatomy_upgrade.tex} with evidence under
+\fpath{logs/human-muscle-anatomy-upgrade/}; see also
 \fpath{docs/specs/human-anatomy-validation.md} and
 \fpath{docs/human_anatomy_quality_upgrade.tex}.
 

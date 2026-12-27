@@ -92,6 +92,7 @@ ADR-37 & \statusCurrent & Branding banner default (\code{OverlayLayer::brandingD
 ADR-38 & \statusCurrent & Procedural human skin material v2: 212-vec4-word (3,392\,B) sidecar appended to binding 7 (Complete 12,230 vec4 / 195,680\,B), new serializable global/regional detail+thickness controls, coherent noise/Worley pore/follicle/dermatoglyphic/SSS shading, anatomical crease families and seven appended skin inspection modes (25 total). & \fpath{src/core/character/SkinParameters.*}, \fpath{src/geometry/character/CharacterSkinGpuSidecar.*}, \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl}, \fpath{src/ui/widgets/HumanCharacterStudioWidget.cpp}, \fpath{docs/human_procedural_skin_material.tex}. \\
 ADR-39 & \statusCurrent & Advanced eyelid anatomy and procedural eyelashes: compact orbital support shells, margin-definition-driven 19-station rolls, tapered conformal canthal commissures, mucosal caruncle crescent, upper/lower waterlines + lower tear meniscus + wet eye-mucosa shading, fold/margin/tearline controls, five-station curved tapered individual lashes with blink-responsive local orientation, stratified collision-free distribution, detail scaling, warm-brown fibre shading, Face Editor eye-detail group and 8 appended eye/canthus/lash validation cameras. & \fpath{src/core/character/FacialParameters.*}, \fpath{src/geometry/character/CharacterAnatomyBuilder.cpp}, \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl}, \fpath{src/ui/widgets/HumanCharacterStudioWidget.cpp}, \fpath{docs/human_eyelid_eyelash_upgrade.tex}. \\
 ADR-40 & \statusCurrent & Analytic \code{CurvedPlate} nail primitive (kind 5) with transverse/longitudinal curvature, superellipse planform, variable thickness, distal taper and rounded rim; 20 individual nails with conformal CurvedPlate beds, continuous proximal/lateral folds, cuticle and hyponychium, digit-varying lunula/free-edge material via sidecar header words 6–7, six serialized hand/foot nail controls, Exact CPU/GPU parity/Lipschitz tests and 18 appended eye/nail validation views (54 total). & \fpath{src/geometry/character/CharacterPrimitive.hpp}, \fpath{src/geometry/character/CharacterGeometryTemplate.cpp}, \fpath{src/geometry/character/CharacterSdfModel.cpp}, \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl}, \fpath{docs/human_nail_anatomy_upgrade.tex}. \\
+ADR-41 & \statusCurrent & Human musculature upgrade: 219 muscles with explicit per-muscle waypoint routes, architecture/pennation/attachment-extent/tendon-fraction/aponeurosis metadata, per-muscle profiles and corrected multi-head/layer/compartment anatomy; anatomical-route contraction with approximate volume preservation and tendon stiffness; outward-normal radius-scaled skin contour response; taper-aware conservative swept SDF metric; three serialized global musculature controls; 14 dedicated musculature validation views (68 total) and 19 muscle sweep frames (107 total). & \fpath{src/core/character/MuscleArchitecture.hpp}, \fpath{src/core/character/MuscleDefinition.hpp}, \fpath{src/core/character/MuscleCatalogue.cpp}, \fpath{src/geometry/character/CharacterAnatomyBuilder.cpp}, \fpath{src/geometry/character/CharacterSdfModel.cpp}, \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl}, \fpath{docs/human_muscle_anatomy_upgrade.tex}. \\
 \bottomrule
 \end{longtable}
 
@@ -947,9 +948,9 @@ sourced anthropometric/cadaveric dataset or soft-tissue physics; dynamic SDF
 loop is linear across bodies; GPU validation stills are documented commands,
 not claimed results here. \textbf{Evidence:} \fpath{src/core/character/},
 \fpath{src/geometry/character/}, \fpath{src/world/characters/},
-\fpath{tests/human_anatomy_test.cpp} (1602 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1671 checks, 0 failures),
 \fpath{tests/human_character_test.cpp} (1702 checks, 0 failures),
-\fpath{tests/human_anatomy_validation_test.cpp} (531 checks, 0 failures),
+\fpath{tests/human_anatomy_validation_test.cpp} (644 checks, 0 failures),
 \fpath{docs/human_anatomy_multilayer.tex},
 \fpath{docs/specs/human-anatomy-validation.md}.
 
@@ -1055,7 +1056,7 @@ are omitted until RADV cold compile memory permits re-enabling; CPU mirror
 queries drop from 205 µs to 1.1--2.6 µs and 10--20 candidates at probes.
 \textbf{Evidence:} \fpath{src/geometry/character/CharacterSdfModel.*},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
-\fpath{tests/human_anatomy_test.cpp} (1602 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1671 checks, 0 failures),
 \fpath{docs/human_anatomy_visual_quality.tex}.
 
 \paragraph{Calibrated anthropometric surface rebuild, superellipse lofts and fixed-order BVH composition (\statusCurrent).}
@@ -1080,7 +1081,7 @@ scene uses a clean cloud-free grey studio sky with calibrated close-up cameras.
 \textbf{Measurements from that stage} (kept as historical baseline, not the current v2 counts; see ADR-38): default build 1,158 primitives, 334 Complete primitives, 6,314 word vec4
 (101,024\,B, 709 swept segments), \textasciitilde1.08\,ms builder,
 \textasciitilde0.20\,ms model build; \code{human\_anatomy\_test} 1559 checks,
-\code{human\_character\_test} 1702 checks, \code{human\_anatomy\_validation\_test} 531 checks,
+\code{human\_character\_test} 1702 checks, \code{human\_anatomy\_validation\_test} 644 checks,
 all zero failures; Maximum 17-view capture and mode/pose captures under
 \fpath{logs/human-anatomy-quality-upgrade/after/} are validation-clean. The
 water-only secondary module remains frozen byte-identical and skips the
@@ -1130,7 +1131,7 @@ clusters, regional perfusion, melanin/oiliness-aware roughness/specular,
 wrapped diffuse + thin-region backlit transmission SSS, anatomical crease
 families and seven unlit inspection outputs; region-independent noise seed,
 face T-zone smooth weights, no grid/sinusoid banding), plus frame-driven nails
-and tapered eyelash material. The 191-muscle catalogue now uses 6–9 control-point trajectories for
+and tapered eyelash material. The earlier 191-muscle catalogue used 6–9 control-point trajectories (now superseded by the 219-muscle explicit-route upgrade, ADR-41) for
 complex body families (heads, rotator cuff, trunk wall, thigh/leg/forearm
 compartments) with exact attachments/mirroring, and active superficial muscle
 bellies locally displace existing skin primitives rather than adding skin
@@ -1150,9 +1151,9 @@ evidence/captures live under \fpath{logs/human-procedural-skin-material/}.
 \fpath{src/core/character/MuscleCatalogue.cpp},
 \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
 \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl},
-\fpath{tests/human_anatomy_test.cpp} (1602 checks, 0 failures),
+\fpath{tests/human_anatomy_test.cpp} (1671 checks, 0 failures),
 \fpath{tests/human_character_test.cpp} (1702 checks, 0 failures),
-\fpath{tests/human_anatomy_validation_test.cpp} (531 checks, 0 failures),
+\fpath{tests/human_anatomy_validation_test.cpp} (644 checks, 0 failures),
 \fpath{docs/human_anatomy_quality_upgrade.tex},
 \fpath{docs/human_procedural_skin_material.tex}.
 
@@ -1196,8 +1197,8 @@ sidecar through the existing dirty-region commit path; no new pipeline or
 geometry is added; GPU measurements and the validation campaign are reported
 in \fpath{docs/human_procedural_skin_material.tex} rather than fabricated
 here. Current CPU contracts report zero failures:
-\code{human_anatomy_test} 1602 checks, \code{human_character_test} 1702
-checks, \code{human_anatomy_validation_test} 531 checks and
+\code{human_anatomy_test} 1671 checks, \code{human_character_test} 1702
+checks, \code{human_anatomy_validation_test} 644 checks and
 \code{scene_document_test} 399 checks. \textbf{Evidence:}
 \fpath{src/core/character/SkinParameters.*},
 \fpath{src/core/character/SkinRegionModifiers.*},
@@ -1216,6 +1217,36 @@ checks, \code{human_anatomy_validation_test} 531 checks and
 
 \paragraph{ADR-40 --- Analytic CurvedPlate nail unit and material upgrade (\statusCurrent).}
 \textbf{Context:} swept transverse nail plates still read as grey rounded rectangular slabs with limited longitudinal curvature, no independent curvature/thickness/free-edge/lunula controls and flat material response. \textbf{Decision:} append analytic primitive kind 5 \code{CurvedPlate} (doubly-curved mid-surface, superellipse distally tapered planform, normal-corrected variable-thickness slab and rounded rim; curvature packed in primitive word 3 \code{.yz}, no sweep segments, exact CPU/GLSL mirror with conservative Lipschitz scaling); generate 20 individually proportioned nails (thumb/little/big-toe/lesser-toe differences), conformal thinner dermis CurvedPlate beds, continuous proximal/lateral fold sweeps, seven-station cuticle rims and hyponychium seals. Add six serialized [0,1] nail controls per hand/foot (transverse/longitudinal curvature, plate thickness, free edge, roughness, lunula visibility), pack roughness/lunula into skin-sidecar header words 6–7 without changing the 212-word layout, and shade translucent vascular-bed/ivory plate/free-edge/lunula colours with soft roughness/specular/Fresnel and frame-aligned longitudinal micro-normals. Preserve 20 nail frames, combined-field/BVH/body contracts and the frozen water SPIR-V. Append ten nail close-up cameras (54 views total). \textbf{Evidence:} \fpath{src/core/character/HandParameters.*}, \fpath{src/core/character/FootParameters.*}, \fpath{src/geometry/character/CharacterPrimitive.hpp}, \fpath{src/geometry/character/CharacterGeometryTemplate.cpp}, \fpath{src/geometry/character/CharacterSdfModel.cpp}, \fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl}, \fpath{shaders/includes/octree/RaymarchDynamicShade.glsl}, \fpath{docs/human_nail_anatomy_upgrade.tex}, \fpath{logs/human-nail-anatomy-upgrade/}.
+
+\paragraph{ADR-41 --- Human musculature upgrade: explicit anatomical routes,
+muscle-specific geometry and skin deformation (\statusCurrent).}
+\textbf{Context:} the 191-muscle catalogue built 79 trajectories from one
+sinusoidal chord-bow helper and 17 (intrinsic hand/facial) from a five-point
+generic fallback; six shared profile vectors, point-only attachments,
+duplicate parent volumes, missing intercostals/quadratus lumborum/deep hip
+rotators/trapezius parts/anconeus/extensor pollicis/sternocleidomastoid, and
+chord-pull contraction with a fixed-halo skin contour limited anatomical
+fidelity. \textbf{Decision:} append \code{MuscleArchitecture}, attachment
+extent fields, proximal/distal tendon fractions and aponeurosis coverage to
+\code{MuscleDefinition}; replace the generic helper with a 219-entry explicit
+waypoint route table and per-muscle morphology records generating unique
+profiles; add the missing muscles/heads, flatten duplicate parents into
+distal/fan roles and correct depth layering; route major tendons explicitly
+and add bicipital/gluteal aponeuroses; implement arc-route contraction with a
+quartic belly warp, stiff tendon fractions, pennation-scaled shortening and
+volume-preserving radial thickening; drive skin contour displacement along
+the anatomical outward normal with radius-derived reach and averaged loft
+centres; add bounded taper-aware conservative rational compression (denominator cap 0.25) to the CPU/GLSL
+swept metric (zero surface unchanged, frozen water SPIR-V unchanged); add
+serialized \code{muscleBellyLengthScale}, \code{musclePennationScale} and
+\code{muscleSkinInfluence} profile/Studio controls; append 14 dedicated
+musculature cameras and 19 muscle sweep frames. \textbf{Evidence:}
+\fpath{src/core/character/MuscleCatalogue.cpp},
+\fpath{src/geometry/character/CharacterAnatomyBuilder.cpp},
+\fpath{src/geometry/character/CharacterSdfModel.cpp},
+\fpath{shaders/includes/octree/RaymarchDynamicSdf.glsl},
+\fpath{tests/human_anatomy_test.cpp}, \fpath{docs/human_muscle_anatomy_upgrade.tex},
+\fpath{logs/human-muscle-anatomy-upgrade/}.
 
 \section{Retired and rejected approaches}
 

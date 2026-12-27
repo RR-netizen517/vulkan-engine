@@ -1,0 +1,649 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  columns=fullflexible,xleftmargin=0.4em,xrightmargin=0.4em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Human Musculature Upgrade: Anatomical Accuracy,
+Muscle-Specific Geometry and Skin Deformation}
+\author{Vulkan Engine}
+\date{27 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Initial repository audit}
+\label{sec:audit}
+
+The starting HEAD (\code{4c907178}) already contained a layered multilayer
+human anatomy system: 133 stable bones, 36 granular regions, 15 tissue
+layers, 75 landmarks, a procedural muscle/tendon/fascia catalogue, an
+incremental dirty-region deformer, grouped mixed-domain SDF evaluation, a
+compact GPU packed field with a 212-word skin sidecar, Superellipse swept
+primitives and calibrated anthropometric skin, face, eye, eyelash, hand and
+nail geometry. The external anthropometric calibration, superellipse skin
+geometry, procedural skin material v2, eyelid/eyelash improvements and
+\code{CurvedPlate} nail anatomy were preserved.
+
+\paragraph{Catalogue structure found.}
+\code{MuscleCatalogue.cpp} (1,691 lines) created 191 entries (95 bilateral
+pairs plus the midline diaphragm). Each \code{MuscleDefinition} held an id,
+display name, region, tissue layer, depth layer, origin/insertion bone and
+bone-local point, a five-to-nine point \code{restPath}, a belly profile,
+fiber direction/angle, base radius, volume, contraction/stretch/relaxation
+constants and resting activation. Tendons were a separate 46-entry
+\code{TendonCatalogue}; fascia/aponeuroses were a separate 60-entry
+\code{FasciaCatalogue}.
+
+\paragraph{How trajectories were generated.}
+\code{MuscleCatalogue.cpp} had two path builders. An \code{if} chain named
+\code{makeAnatomicalPath} covered 79 base names but still started from the
+straight origin--insertion chord and added a shared sinusoidal
+\code{sin(pi t)} bow plus sinusoidal or quadratic side/lateral offsets.
+Seventeen entries (the intrinsic hand muscles and all facial muscles) fell
+back to a generic five-point \code{makePath(origin,insertion,bow)} helper.
+No muscle stored explicit intermediate anatomical waypoints; the same
+sinusoidal bow was simply parameterised differently for unrelated muscles.
+The path offsets were evaluated in design-space coordinates and calibrated
+to the runtime skeleton, preserving attachments but not landmark routing.
+
+\paragraph{How profiles, layers and contraction worked.}
+Six shared profile vectors (fusiform, strap, convergent, pennate, sphincter,
+long strap) were assigned by a \code{ProfileKind} enum; unrelated muscles
+therefore shared identical cross-section envelopes. Cross-section aspect was
+selected by substring matching on the muscle id in
+\code{muscleCrossAspect}. Origin and insertion were single points with no
+attachment footprint or aponeurosis information. \code{depthLayer} existed
+and was used by deep/superficial visualization masks, but duplicate parent
+entries (generic \code{biceps_brachii}, \code{pectoralis_major},
+\code{rhomboids} alongside their named heads) inflated overlapping volumes.
+Contraction blended interior path stations toward the straight chord with
+\code{sin(pi t)} and scaled the radius by
+\code{1/sqrt(stretchRatio*activeShorten)} plus an extra 12\% activation
+bulge, so shortening did not follow the anatomical curve or tendon zones.
+Tendon transitions had no contracted/stiff fraction distinction.
+
+\paragraph{Muscles and regions with significant errors.}
+The audit identified: (i) the trapezius was one upper-band path without
+middle/lower parts; (ii) anconeus, extensor pollicis longus/brevis,
+intercostals, quadratus lumborum, sternocleidomastoid, piriformis,
+obturator internus/externus, gemelli and quadratus femoris were absent;
+(iii) pectoralis major and biceps duplicated their individual heads as
+generic inflated volumes; (iv) forearm and lower-leg muscles shared
+parallel sinusoidal tubes with little compartment distinction; (v) gluteal
+and thigh paths lacked distinct deep-rotator/tendon routes; (vi) facial
+muscle trajectories used the generic sinusoidal fallback; (vii) tendons
+used the same generic bow helper; (viii) skin contour influence used a
+fixed 5\,cm halo and raw segment direction, allowing cross-compartment
+dragging; and (ix) there were no geometry-driving belly-length, pennation or
+skin-influence controls in the Studio.
+
+\section{Existing catalogue limitations}
+\label{sec:limitations-audit}
+
+Four limitations were structural rather than cosmetic:
+\begin{enumerate}
+\item \textbf{Universal path family.} A sinusoidal chord bow cannot encode
+  a muscle wrapping around the ribcage, the oblique crossing of sartorius,
+  the bipennate gastrocnemius convergence, or a rotator-cuff tendon passing
+  under the acromion.
+\item \textbf{No attachment or aponeurosis metadata.} A broad iliac,
+  sternal or thoracolumbar origin was indistinguishable from a compact
+  epicondylar tendon.
+\item \textbf{Missing musculature.} Several major anatomical structures
+  named in the task were not represented at all, so no amount of path
+  tuning could produce a coherent layered torso, deep gluteal region or
+  mobile wad of the forearm.
+\item \textbf{Contraction independent of anatomy.} Pulling all stations
+  toward the chord ignores myotendinous junctions, fibre pennation and the
+  actual curved route, and the extra activation bulge could exceed
+  plausible volume changes.
+\end{enumerate}
+
+\section{Muscle-specific data representation}
+\label{sec:representation}
+
+\code{MuscleArchitecture} (new public enum in
+\code{src/core/character/MuscleArchitecture.hpp}) classifies each muscle as
+fusiform, parallel strap, convergent, unipennate, bipennate, multipennate,
+circular or sphincter. \code{MuscleDefinition} preserves every previous field
+and appends:
+\begin{itemize}
+\item \code{architecture} (the fibre architecture class);
+\item \code{originAttachmentExtent} and \code{insertionAttachmentExtent}
+  (rest-space half-extents of a bone, fascia or aponeurotic footprint);
+\item \code{proximalTendonFraction}, \code{distalTendonFraction}
+  (fractions of arc length belonging to stiff myotendinous transitions);
+\item \code{aponeurosisFraction} (coverage of a central/flat aponeurotic
+  sheet).
+\end{itemize}
+Fibre angle (\code{fiberAngleDeg}) is now a real architectural angle: the
+catalogue rotates \code{fiberDirection} away from the centreline tangent by
+that angle (mirrored for the right side), and the dynamic builder uses the
+same angle for cross-section flattening, shortening efficiency and radial
+bulging. Validation checks all new fields (finite, bounded fractions,
+architecture range).
+
+The catalogue's trajectory data is an explicit route table: every one of
+the 219 muscles has an entry of two to six intermediate
+anatomical control points in calibrated rest space (left side authored;
+mirroring produces the right side without duplicating the catalogue).
+\code{catmullRomRoute} evaluates a smooth centreline through
+\code{origin + explicit guides + insertion}; endpoints are exact attachment
+points. There is no sinusoidal fallback: the generic \code{makePath} helper
+was removed from \code{MuscleCatalogue.cpp}, and the contract test rejects
+any muscle with fewer than seven rest-path stations.
+
+Each muscle also has an explicit morphology record: peak position, width,
+proximal/distal end radii, segmentation strength, tendon fractions,
+aponeurosis fraction, attachment extents and pennation. The rest belly
+profile is generated from these values rather than from one of six shared
+vectors, yielding distinct fusiform, strap, convergent, pennate, segmented
+and flat-sheet profiles (over 50 distinct profile vectors in the default
+catalogue).
+
+\section{Anatomical source references}
+\label{sec:references}
+
+Origin, insertion, fibre direction, layering and pennation choices follow
+standard anatomy references: Gray's Anatomy~\cite{standring2020}, Moore's
+Clinically Oriented Anatomy~\cite{moore2018}, Netter's Atlas of Human
+Anatomy~\cite{netter2019}, and skeletal-muscle architecture/contraction
+literature~\cite{lieber2010,zatsiorsky2012}. The catalogue is a procedural
+approximation calibrated to the existing 1.75\,m skeleton; it is not a
+cadaveric scan, and coordinates are rounded landmark-derived values rather
+than measured insertion footprints from a single specimen.
+
+\section{Corrected origin and insertion definitions}
+\label{sec:attachments}
+
+All existing muscle identifiers are preserved. Broad attachments now carry
+non-zero footprint extents (for example sternocostal pectoralis major,
+latissimus dorsi thoracolumbar fascia, gluteus maximus sacral/iliac origin,
+trapezius spines, intercostals and sternocleidomastoid), while compact
+tendons (anconeus, intrinsic hand muscles, facial slips) remain point-like.
+Selected major corrections include:
+\begin{itemize}
+\item \textbf{Chest/shoulder:} separate clavicular, sternocostal and
+  abdominal pectoralis major heads arise from the clavicle, sternum/costal
+  cartilages and costal margin and converge on the humeral crest; the
+  generic \code{pectoralis_major} id is retained as a smaller, deeper distal
+  fan so it no longer duplicates the heads as a spherical pad. Pectoralis
+  minor lies deep (depth 2) from upper ribs to coracoid.
+\item \textbf{Trapezius:} the descending part arises from the skull/upper
+  nuchal region to the lateral clavicle/acromion; new transverse and
+  ascending parts arise from upper/lower thoracic spines to the scapular
+  spine/base.
+\item \textbf{Upper arm:} biceps long head arises from the supraglenoid
+  region and short head from the coracoid; both converge on the radial
+  tuberosity while the retained \code{biceps_brachii} id is a shorter
+  distal merged belly. Triceps long, lateral and medial heads have distinct
+  scapular/humeral origins and converge on the olecranon; anconeus spans
+  lateral epicondyle to ulna.
+\item \textbf{Forearm:} flexor-pronator origins sit on the medial
+  epicondyle and anterior radius/ulna; extensor origins sit on the lateral
+  epicondyle and posterior radius/ulna; extensor pollicis longus/brevis
+  route from posterior ulna/radius around the radial wrist to the thumb.
+  The generic extensor carpi radialis id is retained as a small deep slip.
+\item \textbf{Torso wall:} external/internal intercostals wrap the ribcage
+  from posterior rib angles to the sternum/costal margin on separate
+  depth layers; quadratus lumborum spans iliac crest to the lower ribs deep
+  to the abdominal wall; external/internal oblique and transversus
+  abdominis form three distinct flank layers.
+\item \textbf{Pelvis/gluteal:} gluteus maximus/medius/minimus fan from
+  sacrum/ilium to the proximal femur on depths 0--2; piriformis,
+  obturator internus/externus, gemelli and quadratus femoris occupy the deep
+  retro-trochanteric layer from sacrum/obturator/ischium to the trochanter.
+\item \textbf{Thigh/leg:} rectus femoris and vasti have distinct origins on
+  pelvis/femur and converge on the patella; hamstrings arise from the
+  ischial tuberosity and split to fibular/tibial insertions; adductors,
+  gracilis and sartorius occupy medial/oblique compartments; tibialis
+  anterior/posterior, peronei, extensor and flexor groups, gastrocnemius
+  medial/lateral heads and soleus route toward their tarsal/metatarsal
+  insertions and the calcaneus.
+\item \textbf{Neck/face:} sternocleidomastoid was added from sternoclavicular
+  origin to mastoid; facial slips were re-authored in calibrated design
+  coordinates (forehead, orbit, zygoma, mouth, chin, nose and neck) so they
+  no longer fall back to the generic chord helper.
+\end{itemize}
+
+\section{Corrected muscle trajectories}
+\label{sec:trajectories}
+
+Every rest path is built from its explicit guide route and Catmull-Rom
+resampling (7--11 stations). Representative routes:
+\begin{itemize}
+\item Pectoralis major heads sweep around the anterior chest wall with
+  distinct clavicular, sternal and costal arcs and converge toward the
+  anterior axillary fold; latissimus dorsi wraps the posterolateral ribcage
+  from the thoracolumbar fascia to the humerus.
+\item Deltoid anterior/lateral/posterior heads pass over the shoulder
+  capsule from clavicle/acromion/scapular spine to the deltoid tuberosity;
+  rotator cuff muscles route from scapular fossae beneath the acromion to
+  the greater/lesser tubercles.
+\item Biceps long/short heads run through distinct anterior arm routes;
+  brachialis hugs the anterior distal humerus; triceps heads descend
+  posteriorly and medially toward the olecranon.
+\item Forearm muscles separate into anterior flexor-pronator and posterior
+  extensor-supinator compartments with distinct radial/ulnar routes and
+  long distal tendon transitions.
+\item Rectus abdominis follows the anterior abdominal contour with a
+  segmented profile; oblique fibres run inferomedially (external) and
+  superomedially (internal); transversus abdominis wraps horizontally.
+\item Gluteus maximus curves posteriorly from sacrum/ilium around the
+  buttock to the femur; gluteus medius/minimus wrap over the ilium to the
+  trochanter; deep rotators run nearly horizontally.
+\item Sartorius follows its long oblique ASIS-to-pes-anserinus route;
+  hamstrings bow through the posterior thigh; vastus medialis and lateralis
+  occupy opposite sides of the femoral shaft; soleus lies deep to the two
+  gastrocnemius heads and the Achilles tendon gathers them to the
+  calcaneus.
+\item Intercostals wrap the lateral ribcage; quadratus lumborum runs
+  vertically in the deep posterior abdominal wall.
+\end{itemize}
+Mirroring is exact for all bilateral routes; a test verifies left/right
+trajectory reflection and exact attachment continuity.
+
+\section{Multiple-head treatment}
+\label{sec:heads}
+
+Multiple heads are individual definitions with distinct origins,
+trajectories and profiles, while shared distal bellies/tendons are shorter
+and smaller:
+\begin{itemize}
+\item \textbf{Pectoralis major:} clavicular, sternocostal and abdominal
+  heads plus a reduced deep distal fan (\code{pectoralis_major}).
+\item \textbf{Biceps brachii:} long and short heads plus a short distal
+  merged belly (\code{biceps_brachii}); all insert on the radial tuberosity.
+\item \textbf{Triceps brachii:} long, lateral and medial heads converge on
+  the olecranon.
+\item \textbf{Deltoid:} anterior, lateral (multipennate) and posterior
+  heads converge on the deltoid tuberosity.
+\item \textbf{Quadriceps femoris:} rectus femoris, vastus lateralis,
+  vastus medialis and deep vastus intermedius converge on the patella.
+\item \textbf{Gastrocnemius:} medial and lateral bipennate heads plus
+  multipennate soleus share the calcaneal insertion.
+\item \textbf{Trapezius:} descending, transverse and ascending parts cover
+  upper/middle/lower scapular/vertebral attachments.
+\end{itemize}
+
+\section{Anatomical layering}
+\label{sec:layers}
+
+Depth credits were audited and used by deep/superficial visualization:
+pectoralis major heads (0--1) superficial to pectoralis minor (2);
+external oblique (0), internal oblique (1), transversus abdominis (2);
+gluteus maximus (0), medius (1), minimus (2) and deep external rotators (2);
+flexor digitorum superficialis (1) superficial to profundus (2);
+gastrocnemius (0), soleus (1), deep posterior compartment/tibialis posterior
+(2); intercostals external (1) and internal (2); serratus anterior (1),
+rhomboid layers (2) and deep paraspinal multifidus (2). Duplicate generic
+muscle volumes were reduced or repositioned as distal/fan sheets so they no
+longer form competing inflated pads. Overlaps are handled by the existing
+ordered smooth-union domains with conservative blend radii rather than
+large hidden volumes.
+
+\section{Muscle profiles and pennation}
+\label{sec:profiles}
+
+Profiles are generated per muscle from explicit peak, width, proximal and
+distal end radii, segmentation and aponeurosis fields. Rectus abdominis
+has three tendinous-intersection dips; convergent flat muscles are broad and
+thin; fusiform bellies taper toward tendons; sphincter/circular muscles
+retain a ring-like profile; pennate muscles flatten and widen according to
+their architecture and effective pennation angle. Pennation is not just a
+shader texture: it changes the cross-section aspect ratio, contraction
+shortening efficiency ($\cos\theta$), and mid-belly radial thickening
+during activation. The global \code{musclePennationScale} and
+\code{muscleBellyLengthScale} controls regenerate/reshape the actual
+stations: the former scales effective pennation for aspect/bulge, the latter
+warps the stored belly profile around its peak while preserving tendon-end
+radii. Per-muscle override maps (volume, shape/radius, contraction range)
+continue to multiply the generated geometry.
+
+\section{Tendon and aponeurosis representation}
+\label{sec:tendons}
+
+Muscle definitions now separate proximal and distal tendon fractions from
+the contractile belly. Dynamic stations inside those fractions have a
+stiff stretch response (tendon exponent damped by 68\%) and are excluded
+from the contractile compression warp and from skin contour influence;
+their profiles taper to smaller end radii. The existing
+\code{TendonCatalogue} routes major tendons through explicit anatomical
+waypoints rather than one sinusoidal bow: Achilles (gastrocnemius/soleus to
+calcaneus), biceps and long-head tendon, triceps, patellar and quadriceps
+tendons, wrist flexor/extensor bundles, rotator-cuff tendons and the plantar
+aponeurosis band. The \code{FasciaCatalogue} retains the thoracolumbar
+fascia, rectus sheath, palmar/plantar aponeuroses and intermuscular septa,
+and adds the bicipital aponeurosis (lacertus fibrosus) and gluteal
+aponeurosis blending into fascia lata. Aponeurosis coverage in
+\code{MuscleDefinition} additionally flattens and widens the relevant
+muscle sheets (pectoralis, latissimus, trapezius, oblique, gluteal, rectus
+sheath region). Small individual tendinous slips (for example plantaris and
+intrinsic hand/facial aponeurotic details) remain outside the catalogue and
+are documented below.
+
+\section{Contraction and volume preservation}
+\label{sec:contraction}
+
+Contraction is computed along the actual bone-blended anatomical route:
+\begin{enumerate}
+\item Each rest waypoint is transformed by blending the origin and insertion
+  bone deltas by rest arc fraction, so articulated attachments follow their
+  bones exactly.
+\item A smooth monotonic material-coordinate warp compresses the belly
+  about its centre using a quartic derivative profile, zero displacement at
+  the myotendinous junctions and exact endpoint mapping. Tendon fractions
+  are identity-mapped; unlike the old chord pull, the curved anatomical
+  route and intermediate waypoints remain in place.
+\item The local longitudinal stretch is measured between the posed and rest
+  curves around each station. The radius is scaled by
+  $(\text{effectiveStretch})^{-1/2}$ with a uniform activation-shortening
+  envelope inside the contractile belly and a stiff, damped response in the
+  tendon zones; pennation reduces longitudinal shortening by
+  $0.72+0.28\cos\theta$ and concentrates controlled radial thickening in the
+  mid-belly. This keeps approximate volume (contract tests accept ratios
+  $0.80$--$1.45$, observed ratios are near unity) without extreme bulges.
+\item Tendon endpoints remain fixed to bone attachments during contraction
+  (verified to $10^{-5}$\,m at both ends) and their radii change by less
+  than 5\%.
+\end{enumerate}
+Pose-derived activation still combines with explicit
+\code{MuscleActivationState} values, resting tone and facial expression
+groups.
+
+\section{Skin deformation}
+\label{sec:skin}
+
+\code{applyMuscleSkinContours()} still deforms only existing epidermis
+primitives (no independent skin mesh and no extra skin primitives). It now
+uses contractile belly stations only (tendinous ends excluded), a reach
+derived from the local muscle radius (minimum 3.2\,cm, $3.2\times$ radius)
+rather than one fixed halo, and displacement along the anatomical outward
+normal from the region axis. Swept skin loft centres are translated by the
+average local displacement of their samples, fixing the previous failure
+where a distal belly moved an end sample without moving the aggregate
+centre. The maximum surface shift is clamped to 4.5\,mm (scaled by the new
+\code{muscleSkinInfluence} profile control, range 0--1.5, default 1.0).
+Facial regions remain driven by the facial expression rig; skin thickness
+and procedural skin material v2 shading/sidecar are untouched. Activating the superficial
+\code{biceps_brachii} belly shifts only the left upper-arm skin contour by
+1.29\,mm (the right side stays at 0.00\,mm), and setting
+\code{muscleSkinInfluence=0} disables the contour response.
+
+\section{GPU representation}
+\label{sec:gpu}
+
+No new primitive kind or GPU body record was required for muscles: all
+muscle bellies and tendons remain \code{SweptTube} records with existing
+superellipse/cap metrics, and the combined-field grouping, BVH and 192\,B
+\code{DynamicSdfBodyGpu} layout are unchanged. The packed character word
+count grows only through the extra anatomical muscle/fascia definitions
+(a full before/after table is given below); the 212-word v2 skin sidecar
+and 112\,B primitive layout are unchanged.
+
+The swept-tube conservative distance was hardened for rapidly tapering
+muscle profiles. A tapered segment's elliptical metric
+$(k_0-1)\min(\mathrm{cap},\mathrm{capZ})$ has an extra axial gradient from
+the cross-section radius change; the CPU evaluators
+(\code{CharacterGeometryTemplate.cpp}, \code{CharacterSdfModel.cpp}) and the
+GLSL mirror \code{rmCharSweptTube} now apply bounded rational conservative
+compression
+\[
+ d' = \frac{d_{\mathrm{raw}}}{1 + \min(\max(K\,d_{\mathrm{raw}},0),0.25)},\qquad
+ K = \frac{\max(|\Delta r_w|,|\Delta r_t|)/L}{\min(\mathrm{cap},\mathrm{capZ})}.
+\]
+The $0.25$ denominator cap limits far-field compression to $1.25\times$ so
+sphere tracing does not lose distance in open space, while leaving the zero
+surface and constant-radius segments unchanged and guaranteeing a sub-unit
+gradient for tapered segments. CPU/packed-word parity and dense 1-Lipschitz
+tests pass. The frozen water-only flat SPIR-V
+module was not changed; its SHA-256 remains
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+Packed data growth was measured, not assumed.
+
+\section{Studio integration and parameters}
+\label{sec:studio}
+
+\code{CharacterAnatomyProfile} appends three serialized global musculature
+controls with backwards-compatible defaults:
+\code{muscleBellyLengthScale = 1.00} (0.75--1.30),
+\code{musclePennationScale = 1.00} (0.50--1.50) and
+\code{muscleSkinInfluence = 1.00} (0.00--1.50). They sanitize, validate,
+serialize under the anatomy profile JSON, participate in the content hash
+and default when missing from older profiles. All three change real
+geometry/deformation as described above. The existing Human Character
+Studio Muscle Editor now exposes these three sliders plus the existing
+muscle tone and resting-activation fields in a global musculature section,
+and displays the selected muscle's architecture, attachment footprints,
+tendon fractions and aponeurosis coverage alongside the existing per-muscle
+volume/radius/contraction/activation controls. The Body Editor retains
+global muscle volume scale and left/right muscle volume asymmetry.
+
+\section{Test results}
+\label{sec:tests}
+
+The CPU suites were extended and rerun with zero failures:
+\code{human_anatomy_test} performs 1,671 checks (including
+catalogue completeness for all 219 muscles, explicit-route/no-fallback
+checks, architecture/pennation/attachment-extent validation, 108 distinct
+9-station profile vectors, anatomical region/layer/compartment assertions for chest, shoulder,
+arm, forearm, abdomen, back, gluteal, thigh, lower leg and neck/face,
+multi-head distinction, contraction volume/shortening/tendon stiffness,
+profile-control geometry changes, articulated attachment following and skin
+contour scaling/disablement);
+\code{human_character_test} performs 1,702 checks;
+\code{human_anatomy_validation_test} performs 644 checks
+(68-view catalogue, 14 dedicated musculature cameras and scene metadata
+contracts); \code{scene_document_test} performs 399 checks. The debug build
+completes with zero warnings and the frozen water SPIR-V hash is unchanged.
+
+\section{Before/after visual evidence}
+\label{sec:visual}
+
+All captures were rendered headlessly in Maximum graphics mode
+(\code{VULKAN_GRAPHICS_QUALITY=maximum}) with the
+\code{human-anatomy-validation} scene using identical camera positions,
+lighting and 1.75\,m anatomy proportions for the baseline
+(\fpath{logs/human-muscle-anatomy-upgrade/before/}) and upgraded
+(\fpath{logs/human-muscle-anatomy-upgrade/after/}) runs. The 68-view suite
+and 107-frame batched sweep include dedicated anterior/posterior/side
+musculature full-body views, chest, abdominal wall, shoulder/rotator cuff,
+upper arm, forearm compartments, gluteal, quadriceps, hamstrings,
+gastrocnemius/soleus, Achilles and back views (in \code{muscles} mode, with
+the back view in \code{superficial-muscles} mode), plus arms-raised,
+elbow-flexion, squatting, forward-bending and head-rotation articulation
+poses.
+
+\paragraph{Capture statistics.}
+All 68 views and all 107 sweep frames completed with zero missing frames,
+zero skipped encodes and no validation-error tokens. The baseline 68-view
+Complete suite took 270.811\,s wall time (mean readback 3.965\,s/frame,
+maximum 8.065\,s, 73{,}956{,}310\,B of PNG data); the upgraded suite took
+285.318\,s (mean 4.173\,s/frame, maximum 8.819\,s, 73{,}989{,}117\,B). The
+baseline 107-frame batched sweep took 423.988\,s (mean readback
+3.951\,s/frame, maximum 10.008\,s, 100{,}805{,}187\,B); the upgraded sweep
+took 476.727\,s (mean 4.449\,s/frame, maximum 11.422\,s,
+100{,}672{,}887\,B). Both runs used the same 1280$\times$720 resolution,
+scene, camera tracks and lighting. Across the 68 Complete views the mean
+absolute RGB difference is 0.656/255 (largest mean 2.144 at
+\code{closeup-skin-hand-forearm}), with the 14 dedicated musculature views at
+0.036--1.186; the 19 muscle-mode sweep frames differ by 1.89--37.59 mean
+absolute pixel values, largest on the Achilles, back, calf, abdomen and chest
+close-ups.
+
+\paragraph{Visual inspection findings.}
+The before/after contact sheets (\fpath{after/contact_muscles_pairs_a.png},
+\fpath{after/contact_muscles_pairs_b.png}), the upgraded muscle contact sheet
+(\fpath{after/contact_muscles.png}) and the Complete-mode 68-view sheet
+(\fpath{after/contact_muscle_views_complete.png}) were inspected visually,
+along with individual full-body, regional close-up, eye/lash/nail and
+articulated-pose frames. Before Muscle-mode frames show large shared-template
+tubes and duplicated parent volumes; after frames show distinct layered
+bellies and heads: separate clavicular, sternocostal and abdominal pectoralis
+major heads around the chest wall, segmented rectus abdominis with
+oblique/transversus layers, separated deltoid and rotator-cuff structures,
+distinct biceps/triceps heads, anterior/posterior forearm bundles with tendon
+transitions, layered gluteus and deep rotators, separated quadriceps and
+hamstrings, medial/lateral gastrocnemius heads over soleus with a narrower
+Achilles tendon, and trapezius/latissimus/erector layers on the back.
+Arms-raised, elbow-flexion, squatting, forward-bending and head-rotation
+poses show the curved routes and attachments following the articulated
+skeleton without missing or detached geometry. Complete-mode skin, eye, lash
+and nail close-ups remain visually intact, with small contour/shading
+differences and no missing surfaces or validation artifacts.
+
+The visual limitations are also explicit: the validation cameras crop tightly
+(inherited from the pre-existing 54-view catalogue), dense shoulder, gluteal
+and back close-ups still show some procedural overlap between neighbouring
+bellies and thin isolated tendon/aponeurosis ribbons, and facial/intrinsic
+hand muscles remain simplified. These are visible limitations of the
+procedural analytic SDF model rather than missing geometry.
+
+\section{Performance measurements}
+\label{sec:performance}
+
+Measurements were taken with the audit probe
+\fpath{logs/human-muscle-anatomy-upgrade/audit/perf_probe.cpp} with no capture
+process running, together with the Maximum-mode capture manifests. The before
+values were measured with the same probe source compiled against the
+pre-upgrade tree at HEAD \code{4c907178}; the after values were measured
+against the upgraded tree. The two binaries were run in seven interleaved
+pairs pinned to the same CPU core (the raw logs are kept under
+\fpath{logs/human-muscle-anatomy-upgrade/audit/}); each CPU row is the median
+of those seven runs (each run itself averages five builds/updates after a
+warm-up and a 128-probe query batch), and the GPU rows are taken from the
+capture manifests of the two identical-command Maximum-mode runs. Absolute
+millisecond values are host-clock sensitive, so the discussion below separates
+exact counts from timing noise.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xrr@{}}
+\toprule
+Metric & Before (HEAD \code{4c907178}) & After (musculature upgrade) \\
+\midrule
+Muscle definitions & 191 & 219 \\
+Muscle swept primitives & 191 & 219 \\
+Muscle swept segments & 1,842 & 2,190 \\
+Tendon/fascia definitions & 46 / 60 & 46 / 64 \\
+Total primitives (all layers) & 1,318 & 1,362 \\
+Complete surface-mask primitives / swept segments & 494 / 1,753 & 494 / 1,753 \\
+Muscle-mask primitives / swept segments & 191 / 1,842 & 219 / 2,190 \\
+Complete-mask packed GPU words (v2 sidecar included) & 12,230 (195,680\,B) & 12,230 (195,680\,B) \\
+Muscle-mask packed GPU words / bytes & 11,757 / 188,112\,B & 13,793 / 220,688\,B \\
+All-layer packed GPU words / bytes & 34,430 / 550,880\,B & 36,562 / 584,992\,B \\
+Complete BVH primitive / group nodes & 319 / 45 & 319 / 45 \\
+Muscle-mask BVH primitive / group nodes & 191 / 381 & 219 / 437 \\
+CPU anatomy build & 3.60\,ms & 4.70\,ms \\
+Deformer rest / articulated update & 45.91 / 45.89\,ms & 62.84 / 61.92\,ms \\
+CPU mirror query average & 53.18\,$\mu$s & 55.37\,$\mu$s \\
+CPU mirror primitive evals / BVH nodes & 91.28 / 188.44 & 85.16 / 180.81 \\
+Offline GPU 68-view mean / max readback & 3.965 / 8.065\,s & 4.173 / 8.819\,s \\
+Offline GPU 68-view wall time & 270.8\,s & 285.3\,s \\
+Offline GPU 107-frame sweep wall time & 424.0\,s & 476.7\,s \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Discussion.}
+The Complete surface mask used for normal viewing keeps exactly the same 494
+primitives, 23 domains, 18 surface groups, 1,753 swept segments, 319/45 BVH
+primitive/group nodes and 12,230 packed vec4 words (195,680\,B), so its GPU
+field layout and upload size are unchanged. The upgraded musculature grows the
+muscle/fascia masks: Muscle mode moves from 191 to 219 primitives, 1,842 to
+2,190 swept segments, 191 to 219 domains, 11,757 to 13,793 packed words
+(188,112 to 220,688\,B) and 191/381 to 219/437 BVH primitive/group nodes;
+all layers grow from 1,318 to 1,362 primitives and from 34,430 to 36,562 words
+(550,880 to 584,992\,B), still below the 1\,MiB packing budget. The CPU
+anatomy build rises from 3.60 to 4.70\,ms (+30.6\%) and the forced full-region
+deformer rest/pose update from 45.91/45.89 to 62.84/61.92\,ms (about +35\%),
+reflecting 28 additional muscles, four additional fascia structures and the
+richer profile/contraction/contour evaluation; normal interactive use only
+rebuilds dirtied regions. The 128-probe Complete-mask CPU mirror average is
+53.18 to 55.37\,$\mu$s (+4.1\%, within host clock variance), while the exact
+evaluated primitive count falls 91.28 to 85.16 and visited BVH nodes fall
+188.44 to 180.81 because the changed skin contours alter conservative
+culling. Offline GPU capture wall time rises modestly (68-view 270.8 to
+285.3\,s, +5.3\%; 107-frame sweep 424.0 to 476.7\,s, +12.4\%) and mean
+readback rises 3.965 to 4.173\,s and 3.951 to 4.449\,s; these captures include
+PNG readback/encoding and shared-machine variance and are not a dedicated GPU
+microbenchmark. No new primitive kind, body record, pipeline or per-frame
+allocation was introduced; packed Complete data is identical and all-layer
+growth remains well inside the combined-field budget.
+
+\section{Remaining anatomical limitations}
+\label{sec:limitations}
+
+\begin{itemize}
+\item The catalogue is a procedural landmark-based approximation, not a
+  subject-specific MRI/cadaver reconstruction. Origin/insertion footprints
+  are rest-space half-extents rather than measured entheses; exact fibre
+  pennation field variation and intramuscular aponeurosis surfaces are
+  approximations.
+\item Plantaris, extensor digitorum brevis, deep intrinsic foot layers,
+  detailed facial muscles beyond the retained expression groups, scalene /
+  infrahyoid neck layers and some small hand intrinsic subdivisions remain
+  outside the catalogue. They are named here rather than invented.
+\item Each muscle belly/tendon transition is a single swept tube with
+  radius profile and tendon-zone stiffness; layered internal fibre bundles,
+  muscle spindles and fluid/soft-tissue contact simulation are not
+  modelled. Multi-headed muscles use separate definitions, not a simulated
+  merging mesh.
+\item Skin contour response is controlled outward displacement of existing
+  skin loft primitives (bounded to 4.5\,mm at default influence), not a
+  physically solved skin--muscle sliding contact; extreme combined
+  activation + custom volume overrides may need the muscle contour slider
+  reduced.
+\item The offline readback timings include PNG encoding/submission
+  overhead and are not a dedicated GPU microbenchmark; the CPU query and
+  packed-word counts are the exact-cost comparison. The bounded
+  taper-conservative swept metric is at most $1.25\times$ more conservative in
+  the far field for tapered segments, which can reduce sphere-tracing step
+  sizes near those surfaces while preserving the zero surface.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{standring2020}
+S.~Standring (ed.), \emph{Gray's Anatomy: The Anatomical Basis of Clinical
+Practice}, 42nd ed., Elsevier, 2020.
+
+\bibitem{moore2018}
+K.~L. Moore, A.~F. Dalley, A.~M.~R. Agur, \emph{Clinically Oriented
+Anatomy}, 8th ed., Wolters Kluwer, 2018.
+
+\bibitem{netter2019}
+F.~H. Netter, \emph{Atlas of Human Anatomy}, 7th ed., Elsevier, 2019.
+
+\bibitem{lieber2010}
+R.~L. Lieber, \emph{Skeletal Muscle Structure, Function, and Plasticity},
+3rd ed., Lippincott Williams \& Wilkins, 2010.
+
+\bibitem{zatsiorsky2012}
+V.~M. Zatsiorsky, B.~I. Prilutsky, \emph{Biomechanics of Skeletal Muscles},
+Human Kinetics, 2012.
+\end{thebibliography}
+
+\end{document}
