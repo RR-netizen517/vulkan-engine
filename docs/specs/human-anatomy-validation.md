@@ -291,15 +291,18 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
   ./app
 ```
 
-`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 70-frame validation sweep
+`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 72-frame validation sweep
 project (one process): the original 49 frames first (skin parameter low/high
 pairs, nose pore pairs, blink sequence, lash density, toe curl, SDF normals,
 tissue modes, muscle modes, poses and key-light directions), then 14 new
 skin-detail low/high pairs (`pore_frequency`, `pore_intensity`,
 `micro_normal`, `fine_detail`, `macro_colour`, `follicle`, `freckle` at
-`closeup-skin-cheek`) and 7 skin inspection frames (`skin_albedo`,
+`closeup-skin-cheek`), then 7 skin inspection frames (`skin_albedo`,
 `skin_pores`, `skin_normals_material`, `skin_roughness`, `skin_pigmentation`,
-`skin_sss` at `closeup-skin-cheek`; `skin_regions` at `front`); each frame logs
+`skin_sss` at `closeup-skin-cheek`; `skin_regions` at `front`), then 2 appended
+lighting frames: `keydir_grazing_cheek` at `closeup-skin-cheek` (key dir
+`0.95,-0.12,-0.02`) and `keydir_backlight_eyelid` at `closeup-skin-eyelid`
+(key dir `0.10,-0.25,0.92`); each frame logs
 `[HumanCharacter] validation sweep frame=<i> name=<name> view=<view>` and the
 output frames follow the table order in `src/app/MyApp.cpp`. Interactive
 validation hooks: `VULKAN_HUMAN_ANATOMY_SCENE=1` selects the
@@ -343,9 +346,9 @@ under `after/sweeps/<name>/frame_000000.png` with
 `VULKAN_HUMAN_ANATOMY_KEY_DIR` override and sweep key-light frames are
 applied after `WeatherSystem::update()` so weather sun writes cannot erase
 them. Earlier baseline/completed anatomy captures remain under
-`logs/human-anatomy-quality-upgrade/`. The current 70-frame sweep and seven
-skin inspection modes are defined above; no new v2 GPU timing claim is made
-here.
+`logs/human-anatomy-quality-upgrade/`. The current 72-frame sweep, seven
+skin inspection modes and two appended lighting frames are defined above; no
+new v2 GPU timing claim is made here.
 
 ## CPU tests
 
