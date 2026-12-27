@@ -877,6 +877,48 @@ float rmCharSweptTube(vec3 q, uint sweepBase, uint start, uint count,
     return best;
 }
 
+// Thin doubly-curved anatomical plate (kind 5): local X=width, Y=length,
+// Z=dorsal. Mirrors evaluateCurvedPlateRaw in CharacterSdfModel.cpp exactly.
+float rmCharSdCurvedPlate(vec3 q, vec3 radii, float bevel,
+                          vec2 curvature, float profilePower, float taperRaw) {
+    float W = max(radii.x, 1.0e-4);
+    float L = max(radii.y, 1.0e-4);
+    float H = max(radii.z, 1.0e-5);
+    float ct = clamp(curvature.x, 0.0, 0.45);
+    float cl = clamp(curvature.y, 0.0, 0.35);
+    float power = clamp(profilePower, 2.0, 4.0);
+    float taper = clamp(taperRaw, 0.45, 1.10);
+    float yn = q.y / L;
+    float taperT = clamp((yn + 0.10) / 0.95, 0.0, 1.0);
+    float taperBlend = taperT * taperT * (3.0 - 2.0 * taperT);
+    float halfWidthAtY = W * mix(1.0, taper, taperBlend);
+    float ux = abs(q.x) / max(halfWidthAtY, 1.0e-5);
+    float uy = abs(q.y) / L;
+    float rp = pow(pow(ux, power) + pow(uy, power), 1.0 / power);
+    float planScale =
+        min(W, L) * pow(2.0, 0.5 - 1.0 / power) * 0.82;
+    float dPlan = (rp - 1.0) * planScale;
+    float zMid = -(ct / W) * q.x * q.x - (cl / L) * q.y * q.y;
+    float vn = clamp(yn, -1.5, 1.5);
+    float freeBlend = clamp((vn - 0.45) / 0.55, 0.0, 1.0);
+    float freeT = freeBlend * freeBlend * (3.0 - 2.0 * freeBlend);
+    float rootBlend = clamp((vn + 1.0) / 0.8, 0.0, 1.0);
+    float rootT = rootBlend * rootBlend * (3.0 - 2.0 * rootBlend);
+    float thickProfile = mix(1.0, 0.72, freeT) * mix(0.92, 1.04, rootT);
+    float halfTh = H * thickProfile;
+    float slopeX = (2.0 * ct / W) * q.x;
+    float slopeY = (2.0 * cl / L) * q.y;
+    float zScale = 0.86 / sqrt(1.0 + slopeX * slopeX + slopeY * slopeY);
+    float dThick = (abs(q.z - zMid) - halfTh) * zScale;
+    float edgeR = clamp(bevel, 0.0, min(min(W, L), H) * 0.85);
+    float r = min(edgeR, H * 0.55);
+    float a = dPlan + r;
+    float b = dThick + r;
+    float rounded = length(vec2(max(a, 0.0), max(b, 0.0))) +
+                    min(max(a, b), 0.0) - r;
+    return rounded * 0.90;
+}
+
 float rmCharSdPrimitive(vec3 worldPos, vec4 centerKind, vec4 rot,
                         vec4 radiiBlend, vec4 bevelMeta, uint sweepOffset,
                         float profilePower, float sweepCapScale,
@@ -903,6 +945,10 @@ float rmCharSdPrimitive(vec3 worldPos, vec4 centerKind, vec4 rot,
         uint count = uint(bevelMeta.z + 0.5);
         return rmCharSweptTube(q, sweepOffset, start, count, profilePower,
                                sweepCapScale);
+    }
+    if (kind == 5u) {
+        return rmCharSdCurvedPlate(q, radiiBlend.xyz, bevelMeta.x,
+                                   bevelMeta.yz, profilePower, sweepCapScale);
     }
     // Tapered capsule / round cone (kind 0).
     float halfLength = max(radiiBlend.z, 1.0e-4);
@@ -967,7 +1013,7 @@ float rmCharEvalGroup(vec3 p, uint groupIndex, uint primOffset,
                     : meta.z;
                 float x = distC - maxR;
                 float primLb = meta.w;
-                if (kind == 1u || kind == 4u) {
+                if (kind == 1u || kind == 4u || kind == 5u) {
                     if (x > 0.0) primLb = meta.y * x;
                 } else {
                     primLb = max(meta.w, meta.y * x);

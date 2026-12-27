@@ -127,6 +127,55 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
     return best;
 }
 
+// Thin doubly-curved anatomical plate (CurvedPlate). Local axes: X width,
+// Y length (proximal -1 .. distal +1), Z dorsal normal. The zero surface is a
+// superellipse-tapered planform intersected with a curved-thickness slab and
+// rounded along the rim. Distances are scaled conservatively (<= 1 gradient)
+// for sphere tracing while preserving the zero set.
+float evaluateCurvedPlate(const CharacterPrimitive& p, const glm::vec3& q) {
+    const float W = std::max(p.radii.x, 1.0e-4f);
+    const float L = std::max(p.radii.y, 1.0e-4f);
+    const float H = std::max(p.radii.z, 1.0e-5f);
+    const float ct = std::clamp(p.curvature.x, 0.0f, 0.45f);
+    const float cl = std::clamp(p.curvature.y, 0.0f, 0.35f);
+    const float power = std::clamp(p.profilePower, 2.0f, 4.0f);
+    const float taper = std::clamp(p.sweepCapScale, 0.45f, 1.10f);
+    const float yn = q.y / L;
+    const float taperT = std::clamp((yn + 0.10f) / 0.95f, 0.0f, 1.0f);
+    const float taperBlend = taperT * taperT * (3.0f - 2.0f * taperT);
+    const float halfWidthAtY = W * glm::mix(1.0f, taper, taperBlend);
+    const float ux = std::abs(q.x) / std::max(halfWidthAtY, 1.0e-5f);
+    const float uy = std::abs(q.y) / L;
+    const float rp = std::pow(
+        std::pow(ux, power) + std::pow(uy, power), 1.0f / power);
+    const float planScale =
+        std::min(W, L) * std::pow(2.0f, 0.5f - 1.0f / power) * 0.82f;
+    const float dPlan = (rp - 1.0f) * planScale;
+    const float zMid = -(ct / W) * q.x * q.x - (cl / L) * q.y * q.y;
+    const float vn = std::clamp(yn, -1.5f, 1.5f);
+    const float freeBlend = std::clamp((vn - 0.45f) / 0.55f, 0.0f, 1.0f);
+    const float freeT = freeBlend * freeBlend * (3.0f - 2.0f * freeBlend);
+    const float rootBlend = std::clamp((vn + 1.0f) / 0.8f, 0.0f, 1.0f);
+    const float rootT = rootBlend * rootBlend * (3.0f - 2.0f * rootBlend);
+    const float thickProfile = glm::mix(1.0f, 0.72f, freeT) *
+                               glm::mix(0.92f, 1.04f, rootT);
+    const float halfTh = H * thickProfile;
+    const float slopeX = (2.0f * ct / W) * q.x;
+    const float slopeY = (2.0f * cl / L) * q.y;
+    const float zScale = 0.86f /
+        std::sqrt(1.0f + slopeX * slopeX + slopeY * slopeY);
+    const float dThick = (std::abs(q.z - zMid) - halfTh) * zScale;
+    const float edgeR = std::clamp(p.bevel, 0.0f,
+                                   std::min(std::min(W, L), H) * 0.85f);
+    const float r = std::min(edgeR, H * 0.55f);
+    const float a = dPlan + r;
+    const float b = dThick + r;
+    const float rounded =
+        glm::length(glm::vec2(std::max(a, 0.0f), std::max(b, 0.0f))) +
+        std::min(std::max(a, b), 0.0f) - r;
+    return rounded * 0.90f;
+}
+
 }  // namespace
 
 CharacterGeometryTemplate::CharacterGeometryTemplate() = default;
@@ -194,6 +243,17 @@ void CharacterGeometryTemplate::sanitizeAndComputeBounds() {
                 // aggregate radii still yields a finite conservative field.
                 p.kind = CharacterPrimitiveKind::Ellipsoid;
             }
+        } else if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+            if (!std::isfinite(p.profilePower)) p.profilePower = 2.5f;
+            p.profilePower = std::clamp(p.profilePower, 2.0f, 4.0f);
+            if (!std::isfinite(p.sweepCapScale)) p.sweepCapScale = 0.90f;
+            p.sweepCapScale = std::clamp(p.sweepCapScale, 0.45f, 1.10f);
+            p.curvature.x = std::isfinite(p.curvature.x)
+                ? std::clamp(p.curvature.x, 0.0f, 0.45f) : 0.0f;
+            p.curvature.y = std::isfinite(p.curvature.y)
+                ? std::clamp(p.curvature.y, 0.0f, 0.35f) : 0.0f;
+            p.bevel = clampBevel(p.bevel, p.radii);
+            p.sweep.clear();
         } else {
             p.bevel = 0.0f;
             p.profilePower = 2.0f;
@@ -267,6 +327,8 @@ float CharacterGeometryTemplate::evaluatePrimitive(
     }
     if (p.kind == CharacterPrimitiveKind::SweptTube)
         return evaluateSweptTube(p, q);
+    if (p.kind == CharacterPrimitiveKind::CurvedPlate)
+        return evaluateCurvedPlate(p, q);
     // Tapered capsule / round cone (exact round-cone distance, Inigo Quilez).
     const float halfLength = std::max(p.radii.z, 1.0e-4f);
     const float r1 = p.radii.x;
@@ -306,6 +368,33 @@ void CharacterGeometryTemplate::computePrimitiveBounds(
             const float rmax = std::max(s.radii.x, s.radii.y);
             mn = glm::min(mn, c - glm::vec3(rmax));
             mx = glm::max(mx, c + glm::vec3(rmax));
+        }
+        outMin = mn;
+        outMax = mx;
+        return;
+    }
+    if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+        const glm::mat3 r = glm::mat3_cast(glm::normalize(p.rotation));
+        const float W = std::max(p.radii.x, 1.0e-4f);
+        const float L = std::max(p.radii.y, 1.0e-4f);
+        const float H = std::max(p.radii.z, 1.0e-5f);
+        const float ct = std::clamp(p.curvature.x, 0.0f, 0.45f);
+        const float cl = std::clamp(p.curvature.y, 0.0f, 0.35f);
+        const float zMax = H * 1.10f + 0.00005f;
+        const float zMin = -(ct * W + cl * L) - H * 1.10f - 0.00005f;
+        glm::vec3 mn(1.0e30f);
+        glm::vec3 mx(-1.0e30f);
+        for (int zi = 0; zi < 2; ++zi) {
+            const float lz = zi == 0 ? zMin : zMax;
+            for (int yi = 0; yi < 2; ++yi) {
+                const float ly = yi == 0 ? -L : L;
+                for (int xi = 0; xi < 2; ++xi) {
+                    const float lx = xi == 0 ? -W : W;
+                    const glm::vec3 c = p.center + r * glm::vec3(lx, ly, lz);
+                    mn = glm::min(mn, c);
+                    mx = glm::max(mx, c);
+                }
+            }
         }
         outMin = mn;
         outMax = mx;

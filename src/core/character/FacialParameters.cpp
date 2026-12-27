@@ -35,6 +35,9 @@ void FacialParameters::sanitize() {
     eyelashThickness = clamp01(eyelashThickness);
     eyelashCurvature = clamp01(eyelashCurvature);
     eyelashVariation = clamp01(eyelashVariation);
+    eyelidFoldProminence = clamp01(eyelidFoldProminence);
+    eyelidMarginDefinition = clamp01(eyelidMarginDefinition);
+    tearlineAppearance = clamp01(tearlineAppearance);
     noseBridgeHeight = clampFinite(noseBridgeHeight, 0.0f, 1.0f, 0.5f);
     noseBridgeWidth = clampFinite(noseBridgeWidth, 0.0f, 1.0f, 0.5f);
     noseTipProjection = clampFinite(noseTipProjection, 0.0f, 1.0f, 0.55f);
@@ -100,6 +103,9 @@ bool FacialParameters::valid() const {
            eq(copy.eyelashThickness, eyelashThickness) &&
            eq(copy.eyelashCurvature, eyelashCurvature) &&
            eq(copy.eyelashVariation, eyelashVariation) &&
+           eq(copy.eyelidFoldProminence, eyelidFoldProminence) &&
+           eq(copy.eyelidMarginDefinition, eyelidMarginDefinition) &&
+           eq(copy.tearlineAppearance, tearlineAppearance) &&
            eq(copy.noseBridgeHeight, noseBridgeHeight) &&
            eq(copy.noseBridgeWidth, noseBridgeWidth) &&
            eq(copy.noseTipProjection, noseTipProjection) &&
@@ -233,13 +239,20 @@ void FacialParameters::setExpression(FacialExpression expression,
 }
 
 float FacialParameters::effectiveLeftEyelidOpen() const {
-    const float open = eyelidOpenLeft * (1.0f - clamp01(blinkLeft)) -
+    // Neutral aperture is 0.94 of the anatomical maximum; frontalis
+    // retraction (surprise/wide-open) can lift the upper lid to 1.0, while
+    // orbicularis/squint close it and blink forces full contact.
+    const float notBlinking = 1.0f - clamp01(blinkLeft);
+    const float open = eyelidOpenLeft * notBlinking * 0.94f +
+                       frontalis * 0.12f * notBlinking -
                        orbicularisOculi * 0.25f - squint * 0.35f;
     return clamp01(open);
 }
 
 float FacialParameters::effectiveRightEyelidOpen() const {
-    const float open = eyelidOpenRight * (1.0f - clamp01(blinkRight)) -
+    const float notBlinking = 1.0f - clamp01(blinkRight);
+    const float open = eyelidOpenRight * notBlinking * 0.94f +
+                       frontalis * 0.12f * notBlinking -
                        orbicularisOculi * 0.25f - squint * 0.35f;
     return clamp01(open);
 }

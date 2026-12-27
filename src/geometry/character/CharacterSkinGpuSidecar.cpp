@@ -60,7 +60,8 @@ uint32_t CharacterSkinGpuSidecar::append(
     std::vector<glm::vec4>& words, const SkinParameters& skin,
     const std::array<float, kCharacterRegionCount>& wrinkleDrivers,
     const std::array<CharacterNailFrame, 20>& nailFrames,
-    uint32_t inspectionMode) {
+    uint32_t inspectionMode,
+    const std::array<float, 8>* nailAppearance) {
     const uint32_t offset = static_cast<uint32_t>(words.size());
     words.resize(offset + kTotalWords, glm::vec4(0.0f));
     const uint32_t base = offset;
@@ -82,6 +83,19 @@ uint32_t CharacterSkinGpuSidecar::append(
     words[base + 5u] = glm::vec4(skin.macroColourVariation,
                                  skin.follicleIntensity,
                                  skin.freckleIntensity, 0.0f);
+    std::array<float, 8> nailDefaults{0.35f, 0.35f, 0.35f, 0.35f,
+                                      0.50f, 0.50f, 0.50f, 0.50f};
+    if (nailAppearance) {
+        for (size_t i = 0; i < nailDefaults.size(); ++i) {
+            const float value = (*nailAppearance)[i];
+            nailDefaults[i] = std::isfinite(value)
+                ? std::clamp(value, 0.0f, 1.0f) : nailDefaults[i];
+        }
+    }
+    words[base + 6u] = glm::vec4(nailDefaults[0], nailDefaults[1],
+                                 nailDefaults[2], nailDefaults[3]);
+    words[base + 7u] = glm::vec4(nailDefaults[4], nailDefaults[5],
+                                 nailDefaults[6], nailDefaults[7]);
     for (size_t i = 0; i < kCharacterRegionCount; ++i) {
         const CharacterRegion r = static_cast<CharacterRegion>(i);
         const uint32_t w = base + kRegionOffset +
@@ -164,6 +178,16 @@ bool CharacterSkinGpuSidecar::decodeInspectionMode(
     const std::vector<glm::vec4>& words, uint32_t offset, uint32_t& outMode) {
     if (words.size() < offset + kTotalWords) return false;
     outMode = static_cast<uint32_t>(words[offset + 3u].w + 0.5f);
+    return true;
+}
+
+bool CharacterSkinGpuSidecar::decodeNailAppearance(
+    const std::vector<glm::vec4>& words, uint32_t offset,
+    std::array<float, 8>& out) {
+    if (words.size() < offset + kTotalWords) return false;
+    const glm::vec4 a = words[offset + 6u];
+    const glm::vec4 b = words[offset + 7u];
+    out = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w};
     return true;
 }
 

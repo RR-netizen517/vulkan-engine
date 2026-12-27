@@ -32,6 +32,12 @@ void HandParameters::sanitize() {
     tendonVisibility = clamp01(tendonVisibility);
     nailLength = clamp01(nailLength);
     nailWidth = clamp01(nailWidth);
+    nailTransverseCurvature = clamp01(nailTransverseCurvature);
+    nailLongitudinalCurvature = clamp01(nailLongitudinalCurvature);
+    nailThickness = clamp01(nailThickness);
+    nailFreeEdge = clamp01(nailFreeEdge);
+    nailRoughness = clamp01(nailRoughness);
+    nailLunulaVisibility = clamp01(nailLunulaVisibility);
     creaseDepth = clamp01(creaseDepth);
     if (static_cast<uint32_t>(gesture) >= kHandGestureCount)
         gesture = HandGesture::Relaxed;
@@ -49,6 +55,12 @@ bool HandParameters::valid() const {
         !eq(copy.thumbRotationDeg, thumbRotationDeg) ||
         !eq(copy.tendonVisibility, tendonVisibility) ||
         !eq(copy.nailLength, nailLength) || !eq(copy.nailWidth, nailWidth) ||
+        !eq(copy.nailTransverseCurvature, nailTransverseCurvature) ||
+        !eq(copy.nailLongitudinalCurvature, nailLongitudinalCurvature) ||
+        !eq(copy.nailThickness, nailThickness) ||
+        !eq(copy.nailFreeEdge, nailFreeEdge) ||
+        !eq(copy.nailRoughness, nailRoughness) ||
+        !eq(copy.nailLunulaVisibility, nailLunulaVisibility) ||
         !eq(copy.creaseDepth, creaseDepth))
         return false;
     for (size_t i = 0; i < fingers.size(); ++i) {

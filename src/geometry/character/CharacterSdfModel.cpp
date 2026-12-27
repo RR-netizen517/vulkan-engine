@@ -78,6 +78,13 @@ void sanitizePrimitive(CharacterPrimitive& p, float blendScale) {
                 sample.normal = glm::vec3(0.0f);
         }
         if (p.sweep.empty()) p.kind = CharacterPrimitiveKind::Ellipsoid;
+    } else if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+        p.sweep.clear();
+        p.curvature.x = std::isfinite(p.curvature.x)
+            ? std::clamp(p.curvature.x, 0.0f, 0.45f) : 0.0f;
+        p.curvature.y = std::isfinite(p.curvature.y)
+            ? std::clamp(p.curvature.y, 0.0f, 0.35f) : 0.0f;
+        p.bevel = clampBevel(p.bevel, p.radii);
     } else {
         p.bevel = 0.0f;
     }
@@ -85,7 +92,10 @@ void sanitizePrimitive(CharacterPrimitive& p, float blendScale) {
     p.profilePower = std::clamp(p.profilePower, 2.0f, 4.0f);
     if (!std::isfinite(p.sweepCapScale)) p.sweepCapScale = 1.0f;
     p.sweepCapScale = std::clamp(p.sweepCapScale, 0.05f, 1.5f);
-    if (p.kind != CharacterPrimitiveKind::SweptTube) {
+    if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+        p.profilePower = std::clamp(p.profilePower, 2.0f, 4.0f);
+        p.sweepCapScale = std::clamp(p.sweepCapScale, 0.45f, 1.10f);
+    } else if (p.kind != CharacterPrimitiveKind::SweptTube) {
         p.profilePower = 2.0f;
         p.sweepCapScale = 1.0f;
     }
@@ -150,6 +160,7 @@ struct RawPrimitive {
     float bevel = 0.0f;
     float profilePower = 2.0f;
     float sweepCapScale = 1.0f;
+    glm::vec2 curvature{0.0f, 0.0f};
     uint32_t sweepOffset = 0u;
     uint32_t sweepCount = 0u;
     glm::vec3 boundsMin{0.0f};
@@ -280,6 +291,52 @@ std::vector<RawSegment> bakeSweepSegments(
     return out;
 }
 
+// Mirrors CharacterGeometryTemplate::evaluateCurvedPlate and the GLSL
+// rmCharSdCurvedPlate implementation exactly (CPU/GPU parity).
+float evaluateCurvedPlateRaw(const RawPrimitive& p, const glm::vec3& q) {
+    const float W = std::max(p.radii.x, 1.0e-4f);
+    const float L = std::max(p.radii.y, 1.0e-4f);
+    const float H = std::max(p.radii.z, 1.0e-5f);
+    const float ct = std::clamp(p.curvature.x, 0.0f, 0.45f);
+    const float cl = std::clamp(p.curvature.y, 0.0f, 0.35f);
+    const float power = std::clamp(p.profilePower, 2.0f, 4.0f);
+    const float taper = std::clamp(p.sweepCapScale, 0.45f, 1.10f);
+    const float yn = q.y / L;
+    const float taperT = std::clamp((yn + 0.10f) / 0.95f, 0.0f, 1.0f);
+    const float taperBlend = taperT * taperT * (3.0f - 2.0f * taperT);
+    const float halfWidthAtY = W * glm::mix(1.0f, taper, taperBlend);
+    const float ux = std::abs(q.x) / std::max(halfWidthAtY, 1.0e-5f);
+    const float uy = std::abs(q.y) / L;
+    const float rp = std::pow(
+        std::pow(ux, power) + std::pow(uy, power), 1.0f / power);
+    const float planScale =
+        std::min(W, L) * std::pow(2.0f, 0.5f - 1.0f / power) * 0.82f;
+    const float dPlan = (rp - 1.0f) * planScale;
+    const float zMid = -(ct / W) * q.x * q.x - (cl / L) * q.y * q.y;
+    const float vn = std::clamp(yn, -1.5f, 1.5f);
+    const float freeBlend = std::clamp((vn - 0.45f) / 0.55f, 0.0f, 1.0f);
+    const float freeT = freeBlend * freeBlend * (3.0f - 2.0f * freeBlend);
+    const float rootBlend = std::clamp((vn + 1.0f) / 0.8f, 0.0f, 1.0f);
+    const float rootT = rootBlend * rootBlend * (3.0f - 2.0f * rootBlend);
+    const float thickProfile = glm::mix(1.0f, 0.72f, freeT) *
+                               glm::mix(0.92f, 1.04f, rootT);
+    const float halfTh = H * thickProfile;
+    const float slopeX = (2.0f * ct / W) * q.x;
+    const float slopeY = (2.0f * cl / L) * q.y;
+    const float zScale = 0.86f /
+        std::sqrt(1.0f + slopeX * slopeX + slopeY * slopeY);
+    const float dThick = (std::abs(q.z - zMid) - halfTh) * zScale;
+    const float edgeR = std::clamp(p.bevel, 0.0f,
+                                   std::min(std::min(W, L), H) * 0.85f);
+    const float r = std::min(edgeR, H * 0.55f);
+    const float a = dPlan + r;
+    const float b = dThick + r;
+    const float rounded =
+        glm::length(glm::vec2(std::max(a, 0.0f), std::max(b, 0.0f))) +
+        std::min(std::max(a, b), 0.0f) - r;
+    return rounded * 0.90f;
+}
+
 float evaluatePrimitiveRaw(const RawPrimitive& p, const RawSegment* segments,
                            const glm::vec3& localPoint) {
     const glm::quat inv = glm::conjugate(glm::normalize(p.rotation));
@@ -310,6 +367,8 @@ float evaluatePrimitiveRaw(const RawPrimitive& p, const RawSegment* segments,
     }
     if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::SweptTube))
         return evaluateSweptSegmentsRaw(segments, p.sweepCount, q, p.profilePower, p.sweepCapScale);
+    if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::CurvedPlate))
+        return evaluateCurvedPlateRaw(p, q);
     // TaperedCapsule / round cone (exact Inigo Quilez distance).
     const float halfLength = std::max(p.radii.z, 1.0e-4f);
     const float r1 = p.radii.x;
@@ -369,6 +428,11 @@ float cullSlopeFor(const CharacterPrimitive& p) {
         slope *= std::min(1.0f, std::clamp(p.sweepCapScale, 0.05f, 1.5f));
         return std::max(slope, 1.0e-4f);
     }
+    if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+        // The conservative curved-plate field is scaled by 0.90; keep a
+        // safety margin below 1 for conservative BVH lower bounds.
+        return 0.78f;
+    }
     return 1.0f;
 }
 
@@ -386,6 +450,8 @@ float minFieldValueFor(const CharacterPrimitive& p) {
             rmax = std::max(rmax, std::max(sample.radii.x, sample.radii.y));
         return -std::max(rmax, 0.001f);
     }
+    if (p.kind == CharacterPrimitiveKind::CurvedPlate)
+        return -std::max(p.radii.z * 1.20f, std::max(p.bevel, 1.0e-4f));
     return -0.01f;
 }
 
@@ -408,6 +474,15 @@ float boundRadiusFor(const CharacterPrimitive& p) {
                 std::max(std::max(s.radii.x, s.radii.y), 1.0e-4f));
         }
         return maxDist + maxRadius;
+    }
+    if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+        const float W = std::max(p.radii.x, 1.0e-4f);
+        const float L = std::max(p.radii.y, 1.0e-4f);
+        const float H = std::max(p.radii.z, 1.0e-5f);
+        const float ct = std::clamp(p.curvature.x, 0.0f, 0.45f);
+        const float cl = std::clamp(p.curvature.y, 0.0f, 0.35f);
+        const float zMin = -(ct * W + cl * L) - H * 1.10f;
+        return glm::length(glm::vec3(W, L, std::max(H * 1.10f, -zMin)));
     }
     return 0.1f;
 }
@@ -550,7 +625,8 @@ struct CharacterSdfModel::Impl {
             const float distC = glm::length(point - p.center);
             float lb = p.minValue;
             if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::Ellipsoid) ||
-                p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::SweptTube)) {
+                p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::SweptTube) ||
+                p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::CurvedPlate)) {
                 const float x = distC - p.boundRadius;
                 if (x > 0.0f) lb = p.cullSlope * x;
             } else {
@@ -815,6 +891,7 @@ void CharacterSdfModel::build(const std::vector<CharacterPrimitive>& primitives,
         raw.bevel = p.bevel;
         raw.profilePower = p.profilePower;
         raw.sweepCapScale = p.sweepCapScale;
+        raw.curvature = p.curvature;
         raw.originalIndex = static_cast<uint32_t>(inputIndex);
         if (p.kind == CharacterPrimitiveKind::SweptTube) {
             raw.sweepOffset = static_cast<uint32_t>(impl->segments.size());
@@ -1042,9 +1119,15 @@ void CharacterSdfModel::packGpuWords(std::vector<glm::vec4>& outWords,
                                  p.rotation.w);
         rec.radiiBlend = glm::vec4(p.radii, p.blendRadius);
         const float packedStyleLayer = static_cast<float>(p.style + 32u * p.layer);
-        rec.bevelMeta = glm::vec4(p.bevel, static_cast<float>(p.sweepOffset),
-                                  static_cast<float>(p.sweepCount),
-                                  packedStyleLayer);
+        if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::CurvedPlate)) {
+            rec.bevelMeta = glm::vec4(p.bevel, p.curvature.x, p.curvature.y,
+                                      packedStyleLayer);
+        } else {
+            rec.bevelMeta = glm::vec4(p.bevel,
+                                      static_cast<float>(p.sweepOffset),
+                                      static_cast<float>(p.sweepCount),
+                                      packedStyleLayer);
+        }
         rec.boundsMinGroup = glm::vec4(
             p.sweepCapScale, p.profilePower,
             static_cast<float>(p.surfaceGroup),
@@ -1105,8 +1188,14 @@ float CharacterSdfModel::evaluatePackedWords(
         p.radii = glm::vec3(rec.radiiBlend);
         p.blendRadius = rec.radiiBlend.w;
         p.bevel = rec.bevelMeta.x;
-        p.sweepOffset = static_cast<uint32_t>(rec.bevelMeta.y + 0.5f);
-        p.sweepCount = static_cast<uint32_t>(rec.bevelMeta.z + 0.5f);
+        if (p.kind == static_cast<uint32_t>(CharacterPrimitiveKind::CurvedPlate)) {
+            p.curvature = glm::vec2(rec.bevelMeta.y, rec.bevelMeta.z);
+            p.sweepOffset = 0u;
+            p.sweepCount = 0u;
+        } else {
+            p.sweepOffset = static_cast<uint32_t>(rec.bevelMeta.y + 0.5f);
+            p.sweepCount = static_cast<uint32_t>(rec.bevelMeta.z + 0.5f);
+        }
         const uint32_t packed = static_cast<uint32_t>(rec.bevelMeta.w + 0.5f);
         p.style = packed % 32u;
         p.layer = packed / 32u;

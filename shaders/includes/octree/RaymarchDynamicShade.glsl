@@ -39,6 +39,8 @@ struct RmCharSkinData {
     vec4 globC;  // elasticity, tension, reserved, inspectionMode
     vec4 globD;  // poreFrequency, poreIntensity, microNormal, fineDetail
     vec4 globE;  // macroColour, follicle, freckle, reserved
+    vec4 nailRoughness; // leftHand, rightHand, leftFoot, rightFoot
+    vec4 nailLunula;    // leftHand, rightHand, leftFoot, rightFoot
 };
 
 uint rmCharSkinHash3(ivec3 c, uint seed) {
@@ -150,6 +152,8 @@ bool rmCharSkinRead(uint idx, uint region, out RmCharSkinData d) {
     d.globC = vec4(0.55, 0.50, 0.0, 0.0);
     d.globD = vec4(0.50, 0.55, 0.55, 0.50);
     d.globE = vec4(0.45, 0.40, 0.25, 0.0);
+    d.nailRoughness = vec4(0.35, 0.35, 0.35, 0.35);
+    d.nailLunula = vec4(0.50, 0.50, 0.50, 0.50);
     if (idx >= min(rmDynParams.x, 2048u)) return false;
     DynamicSdfBody b = rmDynBodies[idx];
     const uint base = uint(b.cutMax.z + 0.5);
@@ -164,6 +168,8 @@ bool rmCharSkinRead(uint idx, uint region, out RmCharSkinData d) {
     d.globC = rmCharWords[base + 3u];
     d.globD = rmCharWords[base + 4u];
     d.globE = rmCharWords[base + 5u];
+    d.nailRoughness = rmCharWords[base + 6u];
+    d.nailLunula = rmCharWords[base + 7u];
     const uint r = min(region, regionCount - 1u);
     const uint w = base + uint(RM_CHAR_SKIN_REGION_OFFSET) +
                    r * uint(RM_CHAR_SKIN_REGION_WORDS);
@@ -455,6 +461,7 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             const float fadeMid = 1.0 - smoothstep(0.8, 3.5, camDist);
             const float fadePore = 1.0 - smoothstep(0.55, 2.7, camDist);
             const float fadeMicro = 1.0 - smoothstep(0.35, 1.9, camDist);
+            const float fadeRidge = 1.0 - smoothstep(0.15, 0.36, camDist);
             skinInspection = int(clamp(floor(sd.globC.w + 0.5), 0.0, 7.0));
             const bool handRegion =
                 charRegion == 7u || charRegion == 10u ||
@@ -568,17 +575,17 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                 follicleHalo = (1.0 - smoothstep(fr, fr * 2.2, f1)) *
                     selected * clamp(follicleEff, 0.0, 1.5) * fadePore;
             }
-            if (palmSole && fadeMid > 0.01) {
+            if (palmSole && fadeRidge > 0.01) {
                 ridgeDir = normalize(palmSide ? vec3(0.78, 0.32, 0.54)
                                               : vec3(0.66, 0.42, 0.62));
                 const float ridgeFreq =
-                    2900.0 * exp2((clamp(fineDetailEff, 0.0, 1.5) - 0.5) *
+                    1900.0 * exp2((clamp(fineDetailEff, 0.0, 1.5) - 0.5) *
                                   0.8);
                 ridgeCoord = dot(local, ridgeDir) * ridgeFreq +
-                             med0.x * 2.4 + lowN.x * 1.2;
+                             med0.x * 1.10 + lowN.x * 0.55;
                 const float wave = 0.5 + 0.5 * cos(ridgeCoord);
-                ridge = wave * fadeMid;
-                ridgeSlope = -sin(ridgeCoord) * 0.55 * fadeMid;
+                ridge = wave * fadeRidge;
+                ridgeSlope = -sin(ridgeCoord) * 0.85 * fadeRidge;
             }
             const float pores = clamp(poreMask + follicleMask * 0.85,
                                       0.0, 1.5);
@@ -600,9 +607,9 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             // restrained large-scale warm/cool and value drift.
             const float melaninLow = clamp(melanin * 2.0, 0.0, 1.0);
             const float melaninHigh = clamp(melanin * 2.0 - 1.0, 0.0, 1.0);
-            vec3 skinBase = mix(vec3(0.68, 0.51, 0.42),
-                                vec3(0.41, 0.27, 0.205), melaninLow);
-            skinBase = mix(skinBase, vec3(0.145, 0.088, 0.062), melaninHigh);
+            vec3 skinBase = mix(vec3(0.64, 0.47, 0.38),
+                                vec3(0.36, 0.235, 0.175), melaninLow);
+            skinBase = mix(skinBase, vec3(0.135, 0.082, 0.058), melaninHigh);
             const float regionalWarm = clamp(
                 (handRegion || footRegion ? 0.62 : 0.0) +
                 (facialRegion ? 0.28 : 0.0), 0.0, 1.0);
@@ -619,6 +626,7 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                             macroStrength * fadeLow);
             skinBase *= 1.0 + 0.04 * med0.x * fadeMid *
                                (0.4 + 0.6 * macroStrength);
+            skinBase *= 1.0 + 0.022 * fineN.x * fadeMicro;
             // Subtle regional blood perfusion (nose/ears/cheeks/knuckles/
             // fingertips) modulated by coherent tone, restrained saturation.
             float blush = 0.0;
@@ -632,8 +640,8 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             // Freckles only darken the existing melanin hue.
             skinBase = mix(skinBase, skinBase * vec3(0.68, 0.56, 0.46),
                            clamp(freckleField * 0.65, 0.0, 0.65));
-            skinBase *= 1.0 - 0.16 * clamp(pores, 0.0, 1.2) -
-                        0.040 * ridge;
+            skinBase *= 1.0 - 0.14 * clamp(pores, 0.0, 1.2) -
+                        0.060 * ridge;
             skinBase *= 1.0 + 0.012 * (1.0 - smoothstep(0.0, 1.0,
                                clamp((thicknessMm - 0.55) / 1.9, 0.0, 1.0)));
 
@@ -661,8 +669,8 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
                                            0.0, 1.0);
             const float palmSoleF = palmSole ? 1.0 : 0.0;
             roughness = clamp(0.16 + 0.74 * roughEff +
-                              0.050 * med0.x * fadeMid +
-                              0.028 * fineN.x * fadeMicro -
+                              0.070 * med0.x * fadeMid +
+                              0.045 * fineN.x * fadeMicro -
                               0.14 * oilEff + 0.11 * palmSoleF -
                               0.03 * clamp(pores, 0.0, 1.0), 0.14, 0.94);
             metallic = 0.0;
@@ -696,22 +704,22 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
 
             // Coarse pore/follicle/ridge cavity occlusion and coherent
             // micro-normal from fine grain, pore walls, ridges and creases.
-            detailAo *= 1.0 - 0.26 * clamp(pores, 0.0, 1.2) -
+            detailAo *= 1.0 - 0.28 * clamp(pores, 0.0, 1.2) -
                         0.14 * clamp(follicleHalo, 0.0, 1.0) -
-                        0.045 * ridge - 0.26 * wrinkleMask;
+                        0.060 * ridge - 0.26 * wrinkleMask;
             detailAo = clamp(detailAo, 0.35, 1.0);
             if (fadeMicro > 0.01) {
-                vec3 grad = fineN.yzw * 1.05 + med0.yzw * 0.14 +
-                            lowN.yzw * 0.03;
-                grad += poreRadial * (clamp(poreMask, 0.0, 1.0) * 1.55 +
-                                      clamp(follicleMask, 0.0, 1.0) * 1.10);
+                vec3 grad = fineN.yzw * 1.15 + med0.yzw * 0.20 +
+                            lowN.yzw * 0.04;
+                grad += poreRadial * (clamp(poreMask, 0.0, 1.0) * 2.35 +
+                                      clamp(follicleMask, 0.0, 1.0) * 1.55);
                 grad += ridgeDir * ridgeSlope;
                 if (wrinkleMask > 0.001) {
-                    grad += wrinkleGrad * (0.018 * wrinkleEff *
+                    grad += wrinkleGrad * (0.020 * wrinkleEff *
                                            wrinkleDrive);
                 }
                 vec3 tangentGrad = grad - N * dot(grad, N);
-                const float amp = 0.036 * clamp(microNormalEff, 0.0, 1.5) *
+                const float amp = 0.060 * clamp(microNormalEff, 0.0, 1.5) *
                                   (0.62 + 0.66 * roughEff) * fadeMicro;
                 N = normalize(N - tangentGrad * amp);
             }
@@ -778,11 +786,21 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             envStrength = 0.036;
             microNormalStrength = 0.0;
         } else if (style == RM_CHAR_STYLE_EYELASH) {
+            // Keratin fibre shading: warm dark-brown variation (never pure
+            // black), soft directional highlights, subtle strand breakup.
             const float strand = charNoiseMid.x * 0.5 + 0.5;
-            albedo *= 0.80 + 0.30 * strand;
-            roughness = 0.40 + 0.10 * strand;
-            specStrength = 0.14;
-            envStrength = 0.040;
+            const float fibre = charNoiseHigh.x * 0.5 + 0.5;
+            const float tone = clamp(0.45 * strand + 0.55 * fibre, 0.0, 1.0);
+            albedo = mix(vec3(0.038, 0.025, 0.016),
+                         vec3(0.105, 0.068, 0.040), tone);
+            albedo *= 0.88 + 0.20 * strand;
+            roughness = 0.40 + 0.12 * strand;
+            specStrength = 0.105 + 0.035 * fibre;
+            envStrength = 0.030 + 0.012 * fibre;
+            metallic = 0.0;
+            subsurfaceWrap = 0.12;
+            subsurfaceStrength = 0.06;
+            subsurfaceColor = vec3(0.34, 0.20, 0.13);
             microNormalStrength = 0.0;
         } else if (style == RM_CHAR_STYLE_EYE) {
             roughness = 0.22;
@@ -887,16 +905,33 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             specStrength = 0.55;
             envStrength = 0.20;
         } else if (style == RM_CHAR_STYLE_MUCOSA) {
-            // Vermilion lip surface: smooth muted rose with filtered coherent
-            // micro-variation instead of periodic stripe noise.
-            const float lipTone = charNoiseHigh.x * 0.5 + 0.5;
-            albedo *= 0.968 + 0.032 * lipTone;
-            roughness = 0.34 + 0.055 * lipTone;
-            specStrength = 0.26;
-            envStrength = 0.085;
-            subsurfaceWrap = 0.42;
-            subsurfaceStrength = 0.24;
-            subsurfaceColor = vec3(0.54, 0.15, 0.14);
+            const float mucosaTone = charNoiseHigh.x * 0.5 + 0.5;
+            if (charRegion == 18u || charRegion == 19u) {
+                // Eyelid waterline / tear meniscus / caruncle: restrained
+                // moist rose mucosa, soft specular and low-roughness film
+                // without a bright white stripe.
+                albedo = mix(vec3(0.47, 0.24, 0.21),
+                             vec3(0.58, 0.31, 0.27), mucosaTone * 0.75 + 0.15);
+                albedo *= 0.94 + 0.10 * mucosaTone;
+                roughness = 0.16 + 0.035 * mucosaTone;
+                metallic = 0.0;
+                specStrength = 0.19 + 0.03 * mucosaTone;
+                envStrength = 0.065 + 0.015 * mucosaTone;
+                subsurfaceWrap = 0.48;
+                subsurfaceStrength = 0.32;
+                subsurfaceColor = vec3(0.50, 0.22, 0.18);
+                microNormalStrength = 0.0;
+            } else {
+                // Vermilion lip surface: smooth muted rose with filtered
+                // coherent micro-variation instead of periodic stripe noise.
+                albedo *= 0.968 + 0.032 * mucosaTone;
+                roughness = 0.34 + 0.055 * mucosaTone;
+                specStrength = 0.26;
+                envStrength = 0.085;
+                subsurfaceWrap = 0.42;
+                subsurfaceStrength = 0.24;
+                subsurfaceColor = vec3(0.54, 0.15, 0.14);
+            }
         } else if (style == RM_CHAR_STYLE_GUMS || style == RM_CHAR_STYLE_TONGUE) {
             const float bumps = 0.5 + 0.5 * sin(local.x * 700.0 + local.y * 620.0 +
                                                 seed);
@@ -945,38 +980,88 @@ vec3 rmShadeDynamicHit(vec3 hitPos, vec3 normal, uint bodyIndex, int material,
             RmCharSkinData nailSkin;
             rmCharSkinRead(bodyIndex, charRegion, nailSkin);
             const float melanin = clamp(nailSkin.regB.y, 0.0, 1.0);
-            const vec3 bedColor = mix(vec3(0.66, 0.40, 0.35),
-                                      vec3(0.40, 0.23, 0.20),
+            const bool nailToe =
+                (charNailFrame >= 5u && charNailFrame < 10u) ||
+                charNailFrame >= 15u;
+            const bool nailRight = charNailFrame >= 10u;
+            const float nailRoughness = clamp(
+                nailToe ? (nailRight ? nailSkin.nailRoughness.w
+                                     : nailSkin.nailRoughness.z)
+                        : (nailRight ? nailSkin.nailRoughness.y
+                                     : nailSkin.nailRoughness.x),
+                0.0, 1.0);
+            const float lunulaVisibility = clamp(
+                nailToe ? (nailRight ? nailSkin.nailLunula.w
+                                     : nailSkin.nailLunula.z)
+                        : (nailRight ? nailSkin.nailLunula.y
+                                     : nailSkin.nailLunula.x),
+                0.0, 1.0);
+            // Underlying vascular bed colour influenced by skin melanin and
+            // local capillary warmth; the translucent plate sits over it.
+            const vec3 bedColor = mix(vec3(0.78, 0.40, 0.36),
+                                      vec3(0.48, 0.25, 0.22),
                                       smoothstep(0.0, 1.0, melanin));
-            const vec3 plateColor = vec3(0.57, 0.42, 0.35);
-            const float freeEdge = smoothstep(0.78, 0.97, sCoord);
-            const float lunula = (1.0 - smoothstep(-0.82, -0.42, sCoord)) *
-                (1.0 - smoothstep(0.26, 0.72, abs(uCoord)));
-            const float lateral = smoothstep(0.70, 1.0, abs(uCoord));
+            const vec3 plateBase = mix(vec3(0.65, 0.50, 0.42),
+                                       vec3(0.80, 0.65, 0.56),
+                                       0.30 + 0.38 * (charNoiseLow.x * 0.5 + 0.5));
+            // The nail bed covers the proximal ~77% of the plate by default;
+            // the distal quarter is the free edge and remains unsupported.
+            const float freeEdge = smoothstep(0.54, 0.88, sCoord);
+            const float digitHash = fract(
+                sin(float(charNailFrame) * 12.9898 + 4.1414) * 43758.5453);
+            const float lunulaWidth = 0.22 + 0.26 * digitHash;
+            const float lunulaSpan = 0.28 + 0.22 * digitHash;
+            const float lunula = (1.0 - smoothstep(-0.90, -0.34, sCoord)) *
+                (1.0 - smoothstep(lunulaWidth * 0.62,
+                                  lunulaWidth + 0.26, abs(uCoord))) *
+                (0.45 + 0.55 * lunulaVisibility) *
+                (0.55 + 0.45 * digitHash) *
+                (0.80 + 0.20 * lunulaSpan);
+            const float lateral = smoothstep(0.62, 1.0, abs(uCoord));
             const float proximal = 1.0 - smoothstep(-0.98, -0.78, sCoord);
-            vec3 nailColor = mix(bedColor, plateColor,
-                                 0.50 + 0.16 * smoothstep(0.0, 0.5, sCoord));
-            nailColor = mix(nailColor, vec3(0.63, 0.56, 0.50),
-                            freeEdge * 0.38);
-            nailColor = mix(nailColor, vec3(0.70, 0.56, 0.48),
-                            lunula * 0.24);
-            nailColor *= 1.0 - 0.11 * lateral * (1.0 - freeEdge) -
+            const float longitudinal =
+                charNoiseMid.x * 0.5 + 0.5;
+            const float microStriation =
+                charNoiseHigh.x * 0.5 + 0.5;
+            vec3 nailColor = mix(bedColor, plateBase,
+                                 0.34 + 0.28 * smoothstep(-0.25, 0.50, sCoord));
+            // Subtle free-edge whitening and translucent ivory rim.
+            nailColor = mix(nailColor, vec3(0.86, 0.79, 0.72),
+                            freeEdge * (0.44 + 0.12 * nailRoughness));
+            // Lunula emerges from the bed/plate relationship, with natural
+            // digit-to-digit size/visibility variation rather than a painted
+            // uniform white ellipse.
+            nailColor = mix(nailColor, vec3(0.89, 0.78, 0.71),
+                            lunula * (0.44 + 0.22 * lunulaVisibility));
+            nailColor *= 1.0 - 0.17 * lateral * (1.0 - freeEdge) -
                          0.06 * proximal;
-            nailColor *= 0.965 + 0.055 * (charNoiseMid.x * 0.5 + 0.5);
+            nailColor *= 0.955 + 0.075 * longitudinal;
+            nailColor *= 0.975 + 0.045 * microStriation;
             albedo = nailColor;
-            roughness = clamp(mix(0.25, 0.34, freeEdge) +
-                              0.045 * lunula + 0.030 * lateral, 0.18, 0.52);
+            roughness = clamp(
+                mix(0.20, 0.46, nailRoughness) +
+                    0.06 * longitudinal + 0.035 * freeEdge +
+                    0.025 * lunula + 0.035 * lateral,
+                0.16, 0.62);
             metallic = 0.0;
-            specStrength = 0.38 - 0.05 * freeEdge;
-            envStrength = 0.10 + 0.025 * freeEdge;
-            subsurfaceWrap = 0.26;
-            subsurfaceStrength = 0.14;
-            subsurfaceColor = vec3(0.62, 0.28, 0.22);
+            specStrength = clamp(0.32 + 0.08 * (1.0 - nailRoughness) -
+                                 0.05 * freeEdge, 0.16, 0.46);
+            envStrength = 0.095 + 0.055 * (1.0 - nailRoughness);
+            subsurfaceWrap = 0.32;
+            subsurfaceStrength = 0.17 + 0.09 * (1.0 - nailRoughness);
+            subsurfaceColor = mix(vec3(0.62, 0.31, 0.25),
+                                  vec3(0.46, 0.24, 0.20),
+                                  smoothstep(0.0, 1.0, melanin));
+            detailAo *= 1.0 - 0.14 * lateral * (1.0 - freeEdge) -
+                        0.08 * proximal;
             microNormalStrength = 0.0;
             if (haveFrame) {
                 const vec3 nailSide = normalize(cross(nailAlong, nailDorsal));
-                N = normalize(N + nailSide * (charNoiseHigh.y * 0.012) +
-                              nailDorsal * (charNoiseHigh.w * 0.006));
+                // Subtle longitudinal surface striation following the nail
+                // frame instead of hash-cell speckle.
+                N = normalize(N + nailSide * (charNoiseMid.y * 0.016 +
+                                              charNoiseHigh.y * 0.012) +
+                              nailDorsal * (charNoiseHigh.w * 0.008));
             }
         } else if (style == RM_CHAR_STYLE_CARTILAGE) {
             albedo *= 0.92 + 0.12 * rmDynUnitHash(rmDynHashCell(

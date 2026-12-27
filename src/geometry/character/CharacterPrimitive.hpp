@@ -20,6 +20,11 @@
 // primitive-local space) with variable elliptical cross-sections; center holds
 // the sample centroid and radii hold aggregate (mean width, mean thickness,
 // half path length) for diagnostics/legacy consumers.
+// CurvedPlate: thin doubly-curved plate in local space (X=width, Y=length,
+// Z=dorsal normal); radii = (halfWidth, halfLength, halfThickness), curvature
+// = (transverseNormalizedDrop, longitudinalNormalizedDrop), profilePower =
+// planform superellipse exponent (2..4), sweepCapScale = distal width taper
+// factor, bevel = rim rounding radius. Center is the curved mid-surface center.
 // Anatomy primitives additionally carry tissue layer, owning bone/region
 // (rest-space authoring; legacy templates ignore bone/region and evaluate in
 // template-local space) and a per-primitive smooth blend radius.
@@ -44,7 +49,11 @@ struct CharacterPrimitive {
     // SweptTube endpoint cap radius multiplier relative to min(width,thickness).
     // Values < 1 flatten the axial end caps so adjacent region sweeps match
     // without long capsule-cap overlap; 1 = standard rounded capsule caps.
+    // For CurvedPlate this stores the distal width taper factor (0.45..1.1).
     float sweepCapScale = 1.0f;
+    // CurvedPlate normalized mid-surface curvature drops (x transverse across
+    // halfWidth, y longitudinal along halfLength), both convex dorsal.
+    glm::vec2 curvature{0.0f, 0.0f};
     uint32_t depthLayer = 0;  // muscle depth: 0 superficial, 1 intermediate, 2 deep
     // Compact semantic sub-id within a shared surface group (currently the
     // 0..19 posed nail digit frame for nail plates/cuticles; 0 elsewhere),

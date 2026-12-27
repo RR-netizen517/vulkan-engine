@@ -25,7 +25,10 @@
 //     [3] (elasticity, tension, reserved, skinInspectionModeId)
 //     [4] (poreFrequency, poreIntensity, microNormalStrength, fineDetailScale)
 //     [5] (macroColourVariation, follicleIntensity, freckleIntensity, reserved)
-//     [6..7] reserved
+//     [6] (leftHandNailRoughness, rightHandNailRoughness,
+//          leftFootNailRoughness, rightFootNailRoughness)
+//     [7] (leftHandLunulaVisibility, rightHandLunulaVisibility,
+//          leftFootLunulaVisibility, rightFootLunulaVisibility)
 //   regions[36 * 4]:
 //     [r*4+0] (roughness, pore, wrinkle, sss) effective values
 //     [r*4+1] (oiliness, melanin, thicknessMm, wrinkleDriver [0..1])
@@ -58,7 +61,8 @@ public:
         std::vector<glm::vec4>& words, const SkinParameters& skin,
         const std::array<float, kCharacterRegionCount>& wrinkleDrivers,
         const std::array<CharacterNailFrame, 20>& nailFrames,
-        uint32_t inspectionMode = 0u);
+        uint32_t inspectionMode = 0u,
+        const std::array<float, 8>* nailAppearance = nullptr);
 
     // Normalised deformation wrinkle driver for one anatomical region derived
     // through SkinParameters::wrinkleField at a deterministic representative
@@ -86,6 +90,9 @@ public:
                                     float& freckleIntensity);
     static bool decodeInspectionMode(const std::vector<glm::vec4>& words,
                                      uint32_t offset, uint32_t& outMode);
+    static bool decodeNailAppearance(const std::vector<glm::vec4>& words,
+                                     uint32_t offset,
+                                     std::array<float, 8>& out);
     static bool decodeNailFrame(const std::vector<glm::vec4>& words,
                                 uint32_t offset, uint32_t frameIndex,
                                 CharacterNailFrame& out);

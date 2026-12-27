@@ -20,6 +20,7 @@ struct CharacterDiagnostics {
     uint32_t dynamicCapsuleCount = 0;
     uint32_t dynamicEllipsoidCount = 0;
     uint32_t dynamicRoundedBoxCount = 0;
+    uint32_t dynamicCurvedPlateCount = 0;
     uint32_t dynamicBodyCapacity = 0;
     uint32_t gpuUploadBytes = 0;
     float lastPoseUpdateMs = 0.0f;

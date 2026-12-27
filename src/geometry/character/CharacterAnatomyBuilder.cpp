@@ -3040,10 +3040,18 @@ private:
 
             const float open = left ? face.effectiveLeftEyelidOpen()
                                     : face.effectiveRightEyelidOpen();
-            const float upperHeight = R * 0.42f;
-            const float lowerHeight = R * 0.32f;
+            const float foldProm = std::clamp(face.eyelidFoldProminence, 0.0f, 1.0f);
+            const float marginDef = std::clamp(face.eyelidMarginDefinition, 0.0f, 1.0f);
+            const float tearAppear = std::clamp(face.tearlineAppearance, 0.0f, 1.0f);
+            const float marginScale = 0.74f + 0.52f * marginDef;
+            const float foldFactor = 0.55f + 0.90f * foldProm;
+            const float tearScale = 0.55f + 0.90f * tearAppear;
+            const float upperHeight = R * 0.44f;
+            const float lowerHeight = R * 0.34f;
             const float cornerTilt = 0.00065f;
-            const float apexShift = -s * 0.12f;  // peak toward medial canthus
+            // u = -1 is the medial canthus on both eyes (marginX uses s*u),
+            // so the upper-lid peak offset is side-independent.
+            const float apexShift = -0.12f;
             const auto marginX = [&](float u) {
                 return eyeX + s * u * R * 0.94f;
             };
@@ -3078,28 +3086,28 @@ private:
                                    const glm::vec3& normal) {
                 CharacterSweepSample sample;
                 sample.position = pos;
-                sample.radii = glm::vec2(std::max(w, 0.000015f),
-                                         std::max(d, 0.000015f));
+                sample.radii = glm::vec2(std::max(w, 0.000005f),
+                                         std::max(d, 0.000005f));
                 sample.normal = normal;
                 return sample;
             };
 
-            // Broad upper/lower lid skin shells (test-compatible radii.y),
-            // wrapping the globe and moving with blink. The anterior centre
-            // advances at closure so the cornea is fully covered.
-            const float lidRy = 0.0058f;
+            // Deep orbital soft-tissue bed/shell (kept compact so the
+            // conformal margin curtains, folds and orbital transitions define
+            // the visible lid surface instead of a broad detached ellipsoid).
+            const float lidRy = R * (0.46f + 0.06f * marginDef);
             const float lidOffset = R * (0.38f + 0.56f * open);
-            const float lidRx = R * 1.12f;
-            const float lidRz = R * 0.56f;
-            const float lidCenterZ = eyeZ + R * (0.50f - 0.12f * open);
+            const float lidRx = R * 1.04f;
+            const float lidRz = R * 0.54f;
+            const float lidCenterZ = eyeZ + R * (0.48f - 0.10f * open);
             const glm::vec3 lidRadii(lidRx, lidRy, lidRz);
             add(ellipsoidPrimitive(
                 {eyeX, eyeY + lidOffset, lidCenterZ}, lidRadii, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.0045f));
+                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.0042f));
             add(ellipsoidPrimitive(
                 {eyeX, eyeY - lidOffset, lidCenterZ - R * 0.05f},
-                {lidRx, lidRy, lidRz * 0.94f}, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.0032f));
+                {lidRx, lidRy * 0.94f, lidRz * 0.92f}, epi,
+                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id, 0.0030f));
 
             // Wrapped lid margins on the true globe surface: distinct upper
             // and lower thickness/taper profiles, converging at blink.
@@ -3108,45 +3116,59 @@ private:
             std::vector<CharacterSweepSample> lowerRoll;
             std::vector<CharacterSweepSample> upperWater;
             std::vector<CharacterSweepSample> lowerWater;
+            std::vector<CharacterSweepSample> lowerMeniscus;
             upperRoll.reserve(static_cast<size_t>(lidSamples));
             lowerRoll.reserve(static_cast<size_t>(lidSamples));
+            const float marginTaperPow = 0.34f - 0.12f * marginDef;
             for (int i = 0; i < lidSamples; ++i) {
                 const float u = -1.0f + 2.0f * static_cast<float>(i) /
                                            static_cast<float>(lidSamples - 1);
                 const float almond = std::max(0.0f, 1.0f - u * u);
                 const float cornerTaper =
-                    std::pow(almond, 0.30f) * (0.38f + 0.62f * almond);
-                const float taper = std::clamp(cornerTaper, 0.30f, 1.0f);
+                    std::pow(almond, marginTaperPow) *
+                    (0.34f + 0.66f * almond);
+                const float taper = std::clamp(cornerTaper, 0.24f, 1.0f);
                 const float x = marginX(u);
                 const float upperMargin = marginY(u, true);
                 const float lowerMargin = marginY(u, false);
                 const float upperZ = globeZAt(x, upperMargin);
                 const float lowerZ = globeZAt(x, lowerMargin);
-                const float upperR = R * (0.078f + 0.014f * open) * taper;
-                const float lowerR = R * (0.060f + 0.010f * open) * taper;
-                const float upperThick = upperR * 0.74f;
-                const float lowerThick = lowerR * 0.66f;
+                // Margin thickness variation: fuller central tarsal roll,
+                // tapered medial/lateral commissures and responsive to the
+                // margin-definition control.
+                const float rollBelly = 0.82f + 0.18f * std::sqrt(almond);
+                const float upperR = R * (0.078f + 0.014f * open) *
+                                     marginScale * taper * rollBelly;
+                const float lowerR = R * (0.060f + 0.010f * open) *
+                                     marginScale * taper * rollBelly;
+                const float upperThick = upperR * (0.68f + 0.10f * marginDef);
+                const float lowerThick = lowerR * (0.60f + 0.10f * marginDef);
                 upperRoll.push_back(fineSt(
-                    {x, upperMargin + upperR * 0.48f,
-                     upperZ + upperThick * 0.58f},
+                    {x, upperMargin + upperR * 0.46f,
+                     upperZ + upperThick * 0.62f},
                     upperR, upperThick, glm::vec3(0.0f, 0.0f, 1.0f)));
                 lowerRoll.push_back(fineSt(
-                    {x, lowerMargin - lowerR * 0.44f,
-                     lowerZ + lowerThick * 0.52f},
+                    {x, lowerMargin - lowerR * 0.42f,
+                     lowerZ + lowerThick * 0.54f},
                     lowerR * 0.86f, lowerThick,
                     glm::vec3(0.0f, 0.0f, 1.0f)));
                 if (i >= 2 && i + 2 < lidSamples) {
                     const float wetTaper = std::clamp(
-                        std::pow(almond, 0.25f), 0.25f, 1.0f);
+                        std::pow(almond, 0.25f), 0.25f, 1.0f) * tearScale;
                     upperWater.push_back(fineSt(
                         {x, upperMargin - R * 0.018f,
                          upperZ + R * 0.020f},
-                        R * 0.024f * wetTaper, R * 0.018f * wetTaper,
+                        R * 0.022f * wetTaper, R * 0.016f * wetTaper,
                         glm::vec3(0.0f, 0.0f, 1.0f)));
                     lowerWater.push_back(fineSt(
                         {x, lowerMargin + R * 0.015f,
                          lowerZ + R * 0.017f},
-                        R * 0.019f * wetTaper, R * 0.014f * wetTaper,
+                        R * 0.018f * wetTaper, R * 0.013f * wetTaper,
+                        glm::vec3(0.0f, 0.0f, 1.0f)));
+                    lowerMeniscus.push_back(fineSt(
+                        {x, lowerMargin + R * 0.006f,
+                         lowerZ + R * 0.024f},
+                        R * 0.012f * wetTaper, R * 0.009f * wetTaper,
                         glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
             }
@@ -3159,6 +3181,9 @@ private:
                      2.0f);
             addSweep(std::move(lowerWater), CharacterMaterialStyle::Mucosa,
                      AnatomicalLayer::SkinEpidermis, eyeRegion, skull, 0.0010f,
+                     2.0f);
+            addSweep(std::move(lowerMeniscus), CharacterMaterialStyle::Mucosa,
+                     AnatomicalLayer::SkinEpidermis, eyeRegion, skull, 0.0008f,
                      2.0f);
 
             // Conformal orbital skin curtains follow the full margin curve and
@@ -3192,6 +3217,12 @@ private:
                         outward = upper
                             ? glm::vec2(-t.y, t.x)
                             : glm::vec2(t.y, -t.x);
+                        // u increases with x on the left eye and decreases
+                        // with x on the right eye (marginX = eyeX + s*u*...),
+                        // so the tangent-rotated normal flips side with the
+                        // parameter direction. Mirror it back for the right
+                        // eye so both upper curtains sit above the margin.
+                        outward *= static_cast<float>(s);
                     }
                     if (glm::dot(outward, outward) < 1.0e-8f)
                         outward = glm::vec2(0.0f, upper ? 1.0f : -1.0f);
@@ -3207,45 +3238,72 @@ private:
                          0.0025f, 2.0f);
             }
 
-            // Upper eyelid crease, superior fold and lower lid transition are
-            // real skin sweeps coupled to the margin motion (not painted
-            // texture lines): they converge and flatten with blink/squint.
+            // Upper eyelid crease, superior fold, orbital transition and
+            // subtle lower lid/tear-trough folds are real skin sweeps coupled
+            // to margin motion and expression (not static painted lines):
+            // they deepen/lift with fold prominence, converge with blink and
+            // compress with squint/orbicularis oculi.
             {
                 const int contourSamples = 13;
                 std::vector<CharacterSweepSample> crease;
                 std::vector<CharacterSweepSample> fold;
+                std::vector<CharacterSweepSample> orbitalHood;
                 std::vector<CharacterSweepSample> lowerTransition;
+                std::vector<CharacterSweepSample> tearTrough;
                 for (int i = 0; i < contourSamples; ++i) {
                     const float u = -0.82f + 1.64f * static_cast<float>(i) /
                                                static_cast<float>(
                                                    contourSamples - 1);
                     const float almond = std::max(0.0f, 1.0f - u * u);
                     const float curveProfile = std::sqrt(almond);
-                    const float taper = 0.28f + 0.72f * std::pow(almond, 0.35f);
+                    const float taper = 0.26f + 0.74f *
+                        std::pow(almond, 0.35f);
                     const float x = marginX(u);
                     const float upper = marginY(u, true);
                     const float lower = marginY(u, false);
                     const float creaseY = upper +
-                        R * (0.105f + 0.085f * open) * curveProfile;
+                        R * (0.095f + 0.085f * open) * curveProfile *
+                            foldFactor;
                     const float foldY = creaseY +
-                        R * (0.115f + 0.055f * open) * curveProfile;
+                        R * (0.105f + 0.055f * open) * curveProfile *
+                            (0.55f + 0.90f * foldProm);
+                    const float orbitalY = foldY +
+                        R * (0.075f + 0.020f * (1.0f - open)) * curveProfile;
+                    const float creaseDepth = R * (0.020f + 0.026f * foldProm);
+                    const float foldLift = R * (0.045f + 0.072f * foldProm);
                     const float lowerY = lower -
-                        R * (0.095f + 0.045f * open) * curveProfile;
+                        R * (0.068f + 0.045f * open) * curveProfile *
+                            (0.55f + 0.90f * foldProm);
+                    const float troughY = lowerY -
+                        R * (0.038f + 0.022f * foldProm) * curveProfile;
+                    const float foldWidth =
+                        (0.76f + 0.48f * marginDef) * taper;
                     crease.push_back(fineSt(
                         {x, creaseY,
-                         lidSkinZ(x, creaseY, -R * 0.024f)},
-                        R * 0.034f * taper, R * 0.030f,
+                         lidSkinZ(x, creaseY, -creaseDepth)},
+                        R * 0.030f * foldWidth, R * (0.024f + 0.010f * foldProm),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
                     fold.push_back(fineSt(
-                        {x, foldY,
-                         lidSkinZ(x, foldY, R * 0.062f)},
-                        R * 0.056f * taper, R * 0.042f,
+                        {x, foldY, lidSkinZ(x, foldY, foldLift)},
+                        R * 0.052f * foldWidth,
+                        R * (0.034f + 0.016f * foldProm),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
+                    orbitalHood.push_back(fineSt(
+                        {x, orbitalY,
+                         lidSkinZ(x, orbitalY, R * (0.020f + 0.018f * foldProm))},
+                        R * 0.078f * (0.72f + 0.45f * marginDef),
+                        R * 0.040f, glm::vec3(0.0f, 0.0f, 1.0f)));
                     lowerTransition.push_back(fineSt(
                         {x, lowerY,
-                         lidSkinZ(x, lowerY, R * 0.014f)},
-                        R * 0.030f * taper, R * 0.024f,
+                         lidSkinZ(x, lowerY, R * 0.012f)},
+                        R * 0.028f * foldWidth * 0.85f,
+                        R * (0.018f + 0.008f * foldProm),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
+                    tearTrough.push_back(fineSt(
+                        {x, troughY,
+                         lidSkinZ(x, troughY, -R * 0.006f)},
+                        R * 0.036f * taper,
+                        R * 0.016f, glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
                 addSweep(std::move(crease), epi,
                          AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
@@ -3253,150 +3311,219 @@ private:
                 addSweep(std::move(fold), epi,
                          AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
                          0.0018f, 2.0f);
+                addSweep(std::move(orbitalHood), epi,
+                         AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
+                         0.0020f, 2.0f);
                 addSweep(std::move(lowerTransition), epi,
                          AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
                          0.0014f, 2.0f);
-                // Subtle infraorbital soft-tissue fullness follows the eye.
+                addSweep(std::move(tearTrough), epi,
+                         AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
+                         0.0011f, 2.0f);
+                // Subtle infraorbital soft-tissue fullness follows the eye
+                // without creating an exaggerated bag.
                 add(ellipsoidPrimitive(
-                    {eyeX + s * R * 0.32f, eyeY - R * 0.80f,
-                     eyeZ + R * 0.24f},
-                    {R * 0.34f, R * 0.085f, R * 0.13f}, epi,
+                    {eyeX + s * R * 0.30f, eyeY - R * 0.78f,
+                     eyeZ + R * 0.22f},
+                    {R * 0.30f, R * (0.070f + 0.014f * foldProm),
+                     R * 0.115f}, epi,
                     AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id,
                     0.0022f));
             }
-            // Canthi frame the medial/lateral corners with the natural
-            // lateral elevation of the palpebral fissure.
-            add(ellipsoidPrimitive(
-                {eyeX - s * R * 0.96f, eyeY - R * 0.07f, eyeZ + R * 0.42f},
-                {R * 0.17f, R * 0.15f, R * 0.22f}, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id,
-                0.0018f));
-            add(ellipsoidPrimitive(
-                {eyeX + s * R * 0.96f, eyeY + R * 0.09f, eyeZ + R * 0.45f},
-                {R * 0.18f, R * 0.16f, R * 0.23f}, epi,
-                AnatomicalLayer::SkinEpidermis, eyeRegion, skull, id,
-                0.0018f));
-            // Medial canthus mucosa / lacrimal caruncle tucked into the
-            // aperture.
-            add(ellipsoidPrimitive(
-                {eyeX - s * R * 0.86f, eyeY - R * 0.02f, eyeZ + R * 0.60f},
-                {R * 0.075f, R * 0.055f, R * 0.065f},
-                CharacterMaterialStyle::Mucosa, AnatomicalLayer::SkinEpidermis,
-                eyeRegion, skull, id, 0.0012f));
-
-            // ── Procedural eyelashes: deterministic individual curved
-            // tapered swept fibres rooted on the actual lid margins. Each lash
-            // is an independent compact SDF primitive in one zero-blend hair
-            // domain per eye so silhouettes stay crisp without creating one
-            // SDF domain per lash. All roots/trajectories move with blink. ──
+            // Conformal canthal commissure sweeps connect the upper and lower
+            // lid margin tissue around the corners instead of isolated
+            // spherical bumps.
+            const auto addCanthus = [&](bool medial) {
+                const float sideU = medial ? -1.0f : 1.0f;
+                std::vector<CharacterSweepSample> canthus;
+                const float cornerY =
+                    0.5f * (marginY(sideU, true) + marginY(sideU, false)) -
+                    (medial ? R * 0.012f : -R * 0.012f);
+                for (int i = 0; i < 7; ++i) {
+                    const float t = static_cast<float>(i) / 6.0f;
+                    const bool upperBranch = t <= 0.5f;
+                    const float local = t <= 0.5f ? t * 2.0f
+                                                  : (1.0f - t) * 2.0f;
+                    const float uAbs = 0.82f + 0.18f * local;
+                    const float u = sideU * uAbs;
+                    const float x = marginX(u);
+                    const float marginYv = upperBranch ? marginY(u, true)
+                                                       : marginY(u, false);
+                    const float y = glm::mix(marginYv, cornerY, local);
+                    const float z = globeZAt(x, y) + R * 0.048f +
+                                    (medial ? R * 0.004f : R * 0.008f);
+                    const float rad = R * (0.013f +
+                                           0.010f * std::sin(kPi * t)) *
+                                      (0.72f + 0.56f * marginDef);
+                    canthus.push_back(fineSt({x, y, z}, rad,
+                                             rad * (0.68f + 0.12f * marginDef),
+                                             glm::vec3(0.0f, 0.0f, 1.0f)));
+                }
+                addSweep(std::move(canthus), epi,
+                         AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
+                         0.0016f, 2.0f);
+            };
+            addCanthus(true);
+            addCanthus(false);
+            // Medial canthus lacrimal caruncle: a small tapered mucosal
+            // crescent tucked into the medial aperture (not a sphere).
             {
+                std::vector<CharacterSweepSample> caruncle;
+                const glm::vec3 carCenter(
+                    eyeX - s * R * 0.86f, eyeY - R * 0.02f,
+                    eyeZ + R * 0.58f);
+                const float carScale = 0.55f + 0.85f * tearAppear;
+                for (int i = 0; i < 5; ++i) {
+                    const float t = static_cast<float>(i) / 2.0f - 1.0f;
+                    const float arch = 1.0f - t * t;
+                    const glm::vec3 p(
+                        carCenter.x + s * R * 0.025f * arch,
+                        carCenter.y + t * R * 0.085f,
+                        carCenter.z + R * 0.022f * arch);
+                    const float rad = R * 0.038f * carScale *
+                                      (1.0f - 0.45f * std::abs(t));
+                    caruncle.push_back(fineSt(p, rad, rad * 0.76f,
+                                              glm::vec3(0.0f, 0.0f, 1.0f)));
+                }
+                addSweep(std::move(caruncle), CharacterMaterialStyle::Mucosa,
+                         AnatomicalLayer::SkinEpidermis, eyeRegion, skull,
+                         0.0010f, 2.0f);
+            }
+
+            // ── Procedural eyelashes: deterministic individual five-station
+            // curved, tapered swept fibres rooted on the actual lid margins.
+            // Each lash is one compact SDF primitive in a per-eye zero-blend
+            // hair domain; roots/trajectories follow blink, squint, opening
+            // and expression state. Distribution uses stratified spacing with
+            // bounded deterministic jitter (no adjacent collisions). ──────
+            {
+                const float lashDetail =
+                    std::clamp(profile.anatomyDetail, 0.40f, 1.0f);
+                const float countScale = 0.65f + 0.35f * lashDetail;
+                const float sideAsym = 1.0f +
+                    (left ? 1.0f : -1.0f) *
+                        std::clamp(face.asymmetry, -1.0f, 1.0f) * 0.08f;
                 const auto addLash = [&](float u, bool upper, float length,
                                          float rootR, uint32_t seed,
                                          float drift) {
                     const float x = marginX(u);
                     const float margin = marginY(u, upper);
                     const float z = globeZAt(x, margin) +
-                                    (upper ? R * 0.15f : R * 0.11f);
-                    const float rollOut = R * (upper ? 0.055f : 0.035f) *
+                                    (upper ? R * 0.135f : R * 0.105f);
+                    const float rollOut = R * (upper ? 0.048f : 0.030f) *
                         (0.86f + 0.28f * hashUnit(seed ^ 0x6d2b79f5u));
-                    glm::vec3 root(x, margin + (upper ? rollOut : -rollOut), z);
-                    const float fan = s * (upper ? 0.16f : 0.10f) +
-                                      s * u * (upper ? 0.27f : 0.19f) +
+                    const glm::vec3 root(x, margin + (upper ? rollOut : -rollOut),
+                                         z);
+                    const float fan = s * (upper ? 0.15f : 0.10f) +
+                                      s * u * (upper ? 0.26f : 0.18f) +
                                       drift;
+                    const float openPhase = std::clamp(open, 0.0f, 1.0f);
+                    // Open upper lashes fan upward/outward; during closure
+                    // they rotate down/outward with the lid. Lower lashes
+                    // remain shorter, finer and downward-swept.
+                    const float vertical = upper
+                        ? (0.28f * openPhase - 0.24f * (1.0f - openPhase))
+                        : (-0.34f + 0.10f * openPhase);
                     const glm::vec3 forward =
-                        glm::normalize(glm::vec3(fan, upper ? 0.25f : -0.36f,
-                                                 1.0f));
-                    const float curvature = face.eyelashCurvature;
-                    const float curlSign = upper ? 1.0f : -1.0f;
-                    root -= forward * (rootR * 0.35f);
-                    const glm::vec3 p1 = root + forward * (length * 0.48f) +
-                        glm::vec3(s * u * length * 0.018f,
-                                  curlSign * length *
-                                      (0.028f + 0.075f * curvature),
-                                  0.0f);
-                    const glm::vec3 p2 = root + forward * (length * 0.78f) +
-                        glm::vec3(s * u * length * 0.050f,
-                                  curlSign * length *
-                                      (0.12f + 0.22f * curvature),
-                                  -length * 0.025f);
+                        glm::normalize(glm::vec3(fan, vertical, 1.0f));
+                    const glm::vec3 lift = glm::normalize(glm::vec3(
+                        -fan * 0.25f, upper ? 1.0f : -1.0f, 0.18f));
+                    const float curvature =
+                        std::clamp(face.eyelashCurvature, 0.0f, 1.0f);
+                    const float curlAmp =
+                        (0.040f + 0.22f * curvature) *
+                        (upper ? 1.0f : 0.70f) *
+                        (upper ? (0.55f + 0.45f * openPhase) : 0.88f);
+                    const glm::vec3 r0 = root - forward * (rootR * 0.40f);
+                    const auto lashPoint = [&](float t, float curlFrac) {
+                        return r0 + forward * (length * t) +
+                               lift * (length * curlAmp * curlFrac);
+                    };
+                    const float ts[5] = {0.0f, 0.22f, 0.48f, 0.74f, 0.95f};
+                    const float curls[5] = {0.0f, 0.06f, 0.26f, 0.58f, 1.0f};
+                    const float rads[5] = {1.0f, 0.78f, 0.52f, 0.28f, 0.085f};
                     std::vector<CharacterSweepSample> samples;
-                    samples.reserve(3);
-                    samples.push_back(fineSt(root, rootR, rootR * 0.90f,
-                                             glm::vec3(0.0f, 0.0f, 1.0f)));
-                    samples.push_back(fineSt(p1, rootR * 0.62f,
-                                             rootR * 0.55f,
-                                             glm::vec3(0.0f, 0.0f, 1.0f)));
-                    samples.push_back(fineSt(p2, rootR * 0.13f,
-                                             rootR * 0.12f,
-                                             glm::vec3(0.0f, 0.0f, 1.0f)));
+                    samples.reserve(5);
+                    for (int k = 0; k < 5; ++k) {
+                        const float rr = std::max(rootR * rads[k], 0.000005f);
+                        samples.push_back(fineSt(
+                            lashPoint(ts[k], curls[k]), rr, rr * 0.86f,
+                            lift));
+                    }
                     CharacterPrimitive lash = sweptTubePrimitive(
                         std::move(samples), CharacterMaterialStyle::Eyelash,
                         AnatomicalLayer::HairClothing, eyeRegion, skull, 0.0f,
-                        2.0f, 0.28f);
+                        2.0f, 0.34f);
                     lash.surfaceGroup = left
                         ? CharacterSurfaceGroupId::kHairLashLeft
                         : CharacterSurfaceGroupId::kHairLashRight;
                     addRuntimeSkinPrimitive(lash);
-                    (void)seed;
                 };
                 const int upperCount = static_cast<int>(std::lround(
-                    face.upperEyelashDensity * 46.0f));
+                    face.upperEyelashDensity * 76.0f * countScale));
                 const int lowerCount = static_cast<int>(std::lround(
-                    face.lowerEyelashDensity * 24.0f));
+                    face.lowerEyelashDensity * 34.0f * countScale));
                 const uint32_t seedBase = left ? 0x1a2b3c4du : 0x5d6e7f80u;
+                const float upperSpacing =
+                    1.84f / static_cast<float>(std::max(upperCount, 1));
                 for (int i = 0; i < upperCount; ++i) {
                     const float t = (static_cast<float>(i) + 0.5f) /
                                     static_cast<float>(std::max(upperCount, 1));
                     const uint32_t h = seedBase ^
                         (0x9e3779b9u * static_cast<uint32_t>(i + 1));
-                    const float jitter =
-                        (hashUnit(h) - 0.5f) * 0.055f * std::sin(kPi * t);
+                    const float jitter = (hashUnit(h) - 0.5f) *
+                        upperSpacing * 0.55f * std::sin(kPi * t);
                     const float u = std::clamp(
-                        -0.94f * std::cos(kPi * t) + jitter, -0.96f, 0.96f);
-                    const float edge = 0.44f + 0.56f *
+                        -0.92f + 1.84f * t + jitter, -0.95f, 0.94f);
+                    const float edge = 0.45f + 0.55f *
                         std::pow(std::sin(kPi * std::clamp(t, 0.02f, 0.98f)),
-                                 0.34f);
-                    const float lateral = 0.88f + 0.22f * t;
+                                 0.36f);
+                    const float lateral = 0.86f + 0.24f * t;
                     const float vary = 1.0f + (hashUnit(h ^ 0x51ed270bu) -
-                                               0.5f) * 0.56f *
+                                               0.5f) * 0.60f *
                                                   face.eyelashVariation;
                     const float length = std::max(
                         0.0015f,
                         R * (0.44f + 0.74f * face.eyelashLength) * edge *
-                            lateral * vary);
+                            lateral * vary * sideAsym);
                     const float rootR = std::max(
-                        0.00005f,
-                        R * (0.0030f + 0.0085f * face.eyelashThickness) *
-                            (0.78f + 0.44f * hashUnit(h ^ 0x27d4eb2fu)));
+                        0.000022f,
+                        R * (0.0018f + 0.0040f * face.eyelashThickness) *
+                            (0.72f + 0.56f * hashUnit(h ^ 0x27d4eb2fu)) *
+                            (0.80f + 0.40f * lashDetail));
                     const float drift = (hashUnit(h ^ 0x165667b1u) - 0.5f) *
-                                        0.16f * face.eyelashVariation;
+                                        0.18f * face.eyelashVariation;
                     addLash(u, true, length, rootR, h, drift);
                 }
+                const float lowerSpacing =
+                    1.72f / static_cast<float>(std::max(lowerCount, 1));
                 for (int i = 0; i < lowerCount; ++i) {
                     const float t = (static_cast<float>(i) + 0.5f) /
                                     static_cast<float>(std::max(lowerCount, 1));
                     const uint32_t h = (seedBase ^ 0xa5a5a5a5u) ^
                         (0x85ebca6bu * static_cast<uint32_t>(i + 1));
-                    const float jitter =
-                        (hashUnit(h) - 0.5f) * 0.045f * std::sin(kPi * t);
+                    const float jitter = (hashUnit(h) - 0.5f) *
+                        lowerSpacing * 0.55f * std::sin(kPi * t);
                     const float u = std::clamp(
-                        -0.88f * std::cos(kPi * t) + jitter, -0.92f, 0.92f);
-                    const float edge = 0.50f + 0.50f *
+                        -0.86f + 1.72f * t + jitter, -0.91f, 0.91f);
+                    const float edge = 0.48f + 0.52f *
                         std::pow(std::sin(kPi * std::clamp(t, 0.03f, 0.97f)),
-                                 0.38f);
+                                 0.40f);
+                    const float lateral = 0.94f + 0.10f * t;
                     const float vary = 1.0f + (hashUnit(h ^ 0x51ed270bu) -
-                                               0.5f) * 0.50f *
+                                               0.5f) * 0.54f *
                                                   face.eyelashVariation;
                     const float length = std::max(
                         0.0010f,
                         R * (0.22f + 0.38f * face.eyelashLength) * edge *
-                            vary);
+                            lateral * vary * sideAsym);
                     const float rootR = std::max(
-                        0.00004f,
-                        R * (0.0022f + 0.0055f * face.eyelashThickness) *
-                            (0.76f + 0.42f * hashUnit(h ^ 0x27d4eb2fu)));
+                        0.000016f,
+                        R * (0.0014f + 0.0032f * face.eyelashThickness) *
+                            (0.72f + 0.52f * hashUnit(h ^ 0x27d4eb2fu)) *
+                            (0.80f + 0.40f * lashDetail));
                     const float drift = (hashUnit(h ^ 0x165667b1u) - 0.5f) *
-                                        0.12f * face.eyelashVariation;
+                                        0.14f * face.eyelashVariation;
                     addLash(u, false, length, rootR, h, drift);
                 }
             }
@@ -4218,10 +4345,10 @@ private:
 
     // ── Nails: conformal curved plate + bed/root + proximal/lateral skin
     // folds + cuticle/eponychium + hyponychium per digit. Each plate is one
-    // transverse curved superellipse swept SDF wrapping the dorsal digit
-    // surface (curve follows the finger/toe cross-section instead of a flat
-    // floating slab); surrounding structures use skin/dermis layers so the
-    // exact one-nail-plate-per-digit contract stays intact. ──────────────
+    // analytic CurvedPlate SDF wrapping the dorsal digit surface (doubly
+    // curved superellipse planform instead of a flat floating slab);
+    // surrounding structures use skin/dermis layers so the exact
+    // one-nail-plate-per-digit contract stays intact. ─────────────────────
     void buildStaticNailsLayer() {
         struct NailBuild {
             CharacterRegion region = CharacterRegion::LeftHand;
@@ -4232,7 +4359,12 @@ private:
             glm::vec3 centerOffset{0.0f};
             float halfLength = 0.004f;
             float halfWidth = 0.003f;
-            float halfThickness = 0.0005f;
+            float halfThickness = 0.00035f;
+            float transverseCurvature = 0.18f;
+            float longitudinalCurvature = 0.055f;
+            float superellipse = 2.55f;
+            float distalTaper = 0.88f;
+            float bedFraction = 0.74f;
             float skinHeight = 0.005f;
             float skinWidth = 0.006f;
             float skinPower = 2.18f;
@@ -4250,9 +4382,11 @@ private:
             dorsal = glm::normalize(dorsal);
             const glm::vec3 lateral = glm::normalize(glm::cross(along, dorsal));
             const glm::vec3 anchor = n.centerBase + n.centerOffset;
+            const glm::quat plateRot = glm::normalize(
+                glm::quat_cast(glm::mat3(lateral, along, dorsal)));
             // Approximate dorsal skin surface around the digit axis (wrapped
-            // superellipse cross-section). Plate/fold/cuticle/bed all sample
-            // this surface so the nail wraps the digit naturally.
+            // superellipse cross-section) used for folds/cuticle/bed
+            // conformity and conservative skin-height matching.
             const auto surfacePoint = [&](float u, float s) {
                 const float lat = u * n.halfWidth * 1.02f;
                 const float frac = std::clamp(
@@ -4267,139 +4401,171 @@ private:
             const auto offsetPoint = [&](float u, float s, float dorsalOffset) {
                 return surfacePoint(u, s) + dorsal * dorsalOffset;
             };
-            // Curved plate: swept transversely across the digit width with
-            // rounded lateral edges (shorter/thinner toward the sides) and
-            // the zero surface following the digit curvature. Top sits a
-            // fraction of a millimetre proud of the skin surface.
-            const float us[7] = {-1.0f, -0.72f, -0.38f, 0.0f, 0.38f, 0.72f, 1.0f};
-            const auto lengthProfile = [](float u) {
-                return 0.82f + 0.18f * std::sqrt(std::max(0.0f, 1.0f - u * u));
-            };
-            const auto thicknessProfile = [](float u) {
-                return 0.42f + 0.58f * std::pow(
-                    std::max(0.0f, 1.0f - u * u), 0.45f);
-            };
-            std::vector<CharacterSweepSample> plate;
-            plate.reserve(7);
-            for (float u : us) {
-                const float thick = std::max(
-                    n.halfThickness * thicknessProfile(u), 0.00012f);
-                CharacterSweepSample sample;
-                sample.position = surfacePoint(u, 0.0f) +
-                    dorsal * n.protrusion;
-                sample.radii = glm::vec2(
-                    std::max(n.halfLength * lengthProfile(u), 0.0005f),
-                    thick);
-                sample.normal = dorsal;
-                plate.push_back(sample);
-            }
             const uint32_t nailSlot = static_cast<uint32_t>(
                 (left ? 0 : 10) + (n.toe ? 5 : 0) + digit);
-            CharacterPrimitive platePrim = sweptTubePrimitive(
-                std::move(plate), CharacterMaterialStyle::Nail,
-                AnatomicalLayer::Nails, n.region, n.distalBone, 0.0003f,
-                2.15f, 0.50f);
+            const float plateLift = n.halfThickness * 0.55f +
+                                    n.protrusion * 0.30f;
+            const glm::vec3 plateCenter =
+                anchor + dorsal * (n.skinHeight + plateLift);
+            const float power = std::clamp(n.superellipse, 2.0f, 4.0f);
+            const float ct = std::clamp(n.transverseCurvature, 0.0f, 0.45f);
+            const float cl = std::clamp(n.longitudinalCurvature, 0.0f, 0.35f);
+            const auto plateMidZ = [&](float x, float y) {
+                return -(ct / std::max(n.halfWidth, 1.0e-4f)) * x * x -
+                       (cl / std::max(n.halfLength, 1.0e-4f)) * y * y;
+            };
+            const auto plateSurfacePoint = [&](float u, float s,
+                                               float offset) {
+                const float x = u * n.halfWidth;
+                const float y = s * n.halfLength;
+                return plateCenter + lateral * x + along * y +
+                       dorsal * (plateMidZ(x, y) + offset);
+            };
+
+            // CurvedPlate: thin doubly-curved keratin plate wrapping the
+            // dorsal digit. Transverse/longitudinal curvature, superellipse
+            // silhouette, distal free-edge taper, variable profile thickness
+            // and rounded rim are evaluated analytically by one primitive.
+            CharacterPrimitive platePrim;
+            platePrim.kind = CharacterPrimitiveKind::CurvedPlate;
+            platePrim.center = plateCenter;
+            platePrim.rotation = plateRot;
+            platePrim.radii = glm::vec3(n.halfWidth, n.halfLength,
+                                        n.halfThickness);
+            platePrim.curvature = glm::vec2(ct, cl);
+            platePrim.profilePower = power;
+            platePrim.sweepCapScale = std::clamp(n.distalTaper, 0.45f, 1.10f);
+            platePrim.bevel = std::clamp(n.halfThickness * 0.48f, 0.00005f,
+                                         0.00022f);
+            platePrim.style = CharacterMaterialStyle::Nail;
+            platePrim.layer = AnatomicalLayer::Nails;
+            platePrim.region = n.region;
+            platePrim.bone = n.distalBone;
+            platePrim.blendRadius = 0.00025f;
             platePrim.surfaceGroup = CharacterSurfaceGroupId::kNailBase;
             platePrim.surfaceSubId = nailSlot;
             addRuntimeSkinPrimitive(platePrim);
 
-            // Nail bed and matrix/root beneath the plate (extends slightly
-            // under the proximal fold); dermis layer.
+            // Conformal nail bed/matrix beneath the plate from the proximal
+            // root to the hyponychium; shorter than the plate so the distal
+            // free edge remains unsupported keratin.
             {
-                const float bedUs[5] = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
-                std::vector<CharacterSweepSample> bed;
-                bed.reserve(5);
-                for (float u : bedUs) {
-                    CharacterSweepSample sample;
-                    sample.position = surfacePoint(u, 0.0f) +
-                        dorsal * (n.protrusion - n.halfThickness * 0.45f);
-                    sample.radii = glm::vec2(
-                        std::max(n.halfLength * 1.03f * lengthProfile(u),
-                                 0.0005f),
-                        std::max(n.halfThickness * 0.42f, 0.00012f));
-                    sample.normal = dorsal;
-                    bed.push_back(sample);
-                }
-                addRuntimeDermisPrimitive(sweptTubePrimitive(
-                    std::move(bed), CharacterMaterialStyle::SkinDermis,
-                    AnatomicalLayer::SkinDermis, n.region, n.distalBone,
-                    0.0f, 2.10f, 0.50f));
+                const float bedFraction = std::clamp(n.bedFraction, 0.55f,
+                                                     0.92f);
+                const float bedHalf = n.halfLength * bedFraction;
+                const glm::vec3 bedCenter =
+                    plateCenter + along * (bedHalf - n.halfLength) -
+                    dorsal * (n.halfThickness * 0.82f);
+                CharacterPrimitive bed;
+                bed.kind = CharacterPrimitiveKind::CurvedPlate;
+                bed.center = bedCenter;
+                bed.rotation = plateRot;
+                bed.radii = glm::vec3(n.halfWidth * 0.97f, bedHalf,
+                                      n.halfThickness * 0.34f);
+                bed.curvature = glm::vec2(ct * 0.94f, cl * 0.80f);
+                bed.profilePower = power;
+                bed.sweepCapScale = std::clamp(n.distalTaper, 0.45f, 1.10f);
+                bed.bevel = std::clamp(n.halfThickness * 0.30f, 0.00004f,
+                                       0.00014f);
+                bed.style = CharacterMaterialStyle::SkinDermis;
+                bed.layer = AnatomicalLayer::SkinDermis;
+                bed.region = n.region;
+                bed.bone = n.distalBone;
+                bed.blendRadius = 0.0f;
+                addRuntimeDermisPrimitive(bed);
             }
 
-            // Proximal nail fold wrapping into the lateral nail folds (one
-            // continuous U-shaped skin sweep around the plate root), riding
-            // on the curved digit surface instead of forming a thick cuff.
+            // Continuous proximal fold wrapping into both lateral nail folds.
+            // Subtle radius, follows the curved digit surface; path runs from
+            // the distal lateral corners around the proximal root.
             {
                 const float foldR = std::clamp(
-                    n.halfWidth * 0.095f, 0.00032f, 0.00056f);
-                const float lift = foldR * 0.12f;
+                    n.halfWidth * (n.toe ? 0.070f : 0.078f),
+                    0.00026f, 0.00048f);
+                const float lift = n.halfThickness * 0.22f;
                 const std::vector<glm::vec3> foldPath = {
-                    offsetPoint(-1.16f, 0.32f, lift),
-                    offsetPoint(-1.18f, -0.32f, lift),
-                    offsetPoint(-1.04f, -0.86f, lift * 1.4f),
-                    offsetPoint(0.0f, -1.14f, lift * 1.8f),
-                    offsetPoint(1.04f, -0.86f, lift * 1.4f),
-                    offsetPoint(1.18f, -0.32f, lift),
-                    offsetPoint(1.16f, 0.32f, lift)};
+                    offsetPoint(-1.04f, 0.76f, lift),
+                    offsetPoint(-1.09f, 0.30f, lift * 1.2f),
+                    offsetPoint(-1.07f, -0.34f, lift * 1.4f),
+                    offsetPoint(-0.78f, -0.94f, lift * 1.6f),
+                    offsetPoint(-0.30f, -1.08f, lift * 1.8f),
+                    offsetPoint(0.0f, -1.12f, lift * 1.9f),
+                    offsetPoint(0.30f, -1.08f, lift * 1.8f),
+                    offsetPoint(0.78f, -0.94f, lift * 1.6f),
+                    offsetPoint(1.07f, -0.34f, lift * 1.4f),
+                    offsetPoint(1.09f, 0.30f, lift * 1.2f),
+                    offsetPoint(1.04f, 0.76f, lift)};
                 const std::vector<glm::vec3> foldPts =
-                    resamplePath(foldPath, 7);
+                    resamplePath(foldPath, 11);
                 std::vector<CharacterSweepSample> fold;
                 fold.reserve(foldPts.size());
-                for (const glm::vec3& fp : foldPts) {
+                for (size_t i = 0; i < foldPts.size(); ++i) {
+                    const float t = foldPts.size() > 1
+                        ? static_cast<float>(i) /
+                              static_cast<float>(foldPts.size() - 1)
+                        : 0.5f;
+                    const float endTaper =
+                        0.70f + 0.30f * std::sin(kPi * std::clamp(t, 0.0f,
+                                                                  1.0f));
                     CharacterSweepSample sample;
-                    sample.position = fp;
+                    sample.position = foldPts[i];
                     sample.radii = glm::vec2(
-                        std::max(foldR, 0.00018f),
-                        std::max(foldR * 0.74f, 0.00014f));
+                        std::max(foldR * endTaper, 0.00016f),
+                        std::max(foldR * 0.72f * endTaper, 0.00012f));
                     sample.normal = dorsal;
                     fold.push_back(sample);
                 }
                 addRuntimeSkinPrimitive(sweptTubePrimitive(
                     std::move(fold), CharacterMaterialStyle::SkinEpidermis,
                     AnatomicalLayer::SkinEpidermis, n.region, n.distalBone,
-                    0.0010f, 2.0f, 0.55f));
+                    0.0009f, 2.0f, 0.55f));
             }
 
-            // Cuticle / eponychium: thin translucent keratin rim over the
-            // proximal plate edge.
+            // Cuticle / eponychium: thin translucent keratin rim flowing from
+            // the proximal fold over the root edge of the curved plate.
             {
                 std::vector<CharacterSweepSample> cuticle;
-                const int cuticleSamples = 5;
+                const int cuticleSamples = 7;
+                const float cuticleZ = n.halfThickness * 0.52f;
                 for (int i = 0; i < cuticleSamples; ++i) {
                     const float u = -0.84f + 1.68f *
                         static_cast<float>(i) /
                         static_cast<float>(cuticleSamples - 1);
+                    const float arch = 1.0f -
+                        0.35f * (u * u);
                     CharacterSweepSample sample;
-                    const float thick = std::max(
-                        n.halfThickness * thicknessProfile(u), 0.00012f);
-                    sample.position = surfacePoint(u, -0.88f) + dorsal *
-                        (n.protrusion + thick * 0.50f);
+                    sample.position = plateSurfacePoint(u, -0.87f,
+                                                        cuticleZ * arch);
                     sample.radii = glm::vec2(
-                        std::max(n.halfLength * 0.070f, 0.00016f),
-                        std::max(n.halfThickness * 0.26f, 0.00009f));
+                        std::max(n.halfLength * 0.050f, 0.00014f),
+                        std::max(n.halfThickness * 0.22f, 0.00007f));
                     sample.normal = dorsal;
                     cuticle.push_back(sample);
                 }
                 CharacterPrimitive cuticlePrim = sweptTubePrimitive(
                     std::move(cuticle), CharacterMaterialStyle::Nail,
                     AnatomicalLayer::SkinEpidermis, n.region, n.distalBone,
-                    0.00025f, 2.0f, 0.50f);
+                    0.00022f, 2.0f, 0.45f);
                 cuticlePrim.surfaceGroup = CharacterSurfaceGroupId::kNailBase;
                 cuticlePrim.surfaceSubId = nailSlot;
                 addRuntimeSkinPrimitive(cuticlePrim);
             }
 
-            // Hyponychium: subtle dermis seal beneath the distal free edge.
+            // Hyponychium: subtle dermis seal beneath the distal bed/free-edge
+            // transition so plate and fingertip skin meet without a gap.
             {
+                const float freeStart =
+                    2.0f * std::clamp(n.bedFraction, 0.55f, 0.92f) - 1.0f;
+                const float hypoZ = -n.halfThickness * 0.78f;
                 std::vector<CharacterSweepSample> hypo;
-                const float hypoUs[3] = {-0.52f, 0.0f, 0.52f};
+                const float hypoUs[5] = {-0.70f, -0.34f, 0.0f, 0.34f, 0.70f};
                 for (float u : hypoUs) {
                     CharacterSweepSample sample;
-                    sample.position = surfacePoint(u, 0.95f) + dorsal *
-                        (n.protrusion - n.halfThickness * 0.05f);
+                    sample.position = plateSurfacePoint(
+                        u, clamp01(freeStart + 0.04f), hypoZ);
                     sample.radii = glm::vec2(
-                        std::max(n.halfLength * 0.060f, 0.00016f),
-                        std::max(n.halfThickness * 0.34f, 0.00010f));
+                        std::max(n.halfLength * 0.050f, 0.00014f),
+                        std::max(n.halfThickness * 0.30f, 0.00009f));
                     sample.normal = dorsal;
                     hypo.push_back(sample);
                 }
@@ -4422,6 +4588,7 @@ private:
                                                : CharacterRegion::RightHand,
                                           left);
             const float handF = profile.morphology.handVolume;
+            const float handFreeEdge = clamp01(hand.nailFreeEdge);
             for (int digit = 0; digit < 5; ++digit) {
                 const HandDigitLayout d = handDigitRuntime(left, digit);
                 const FingerParameters& fp =
@@ -4440,23 +4607,48 @@ private:
                 n.along = dir;
                 n.dorsal = dorsal;
                 n.toe = false;
+                n.bigToe = false;
                 const float nailDigitWidth[5] = {1.08f, 1.00f, 0.98f,
-                                                 0.94f, 0.86f};
-                const float nailDigitLength[5] = {0.96f, 1.00f, 1.02f,
+                                                 0.93f, 0.84f};
+                const float nailDigitLength[5] = {0.96f, 1.00f, 1.03f,
                                                   0.98f, 0.90f};
-                n.halfLength = (0.0034f + hand.nailLength * 0.0036f) *
-                    fp.lengthScale * nailDigitLength[digit];
-                n.halfWidth = (0.0034f + hand.nailWidth * 0.0022f) *
-                    (0.78f + 0.22f * fp.thickness) *
+                const float digitCurvature[5] = {0.92f, 1.00f, 1.04f,
+                                                 0.98f, 0.88f};
+                n.halfLength = std::max(
+                    0.0018f,
+                    (0.0028f + hand.nailLength * 0.0033f) *
+                        fp.lengthScale * nailDigitLength[digit] +
+                        (0.00025f + handFreeEdge * 0.0011f) *
+                            (0.90f + 0.10f * fp.lengthScale));
+                n.halfWidth = (0.0031f + hand.nailWidth * 0.0020f) *
+                    (0.76f + 0.24f * fp.thickness) *
                     nailDigitWidth[digit] * (0.88f + 0.12f * handF);
-                n.halfThickness = (0.00026f + hand.nailLength * 0.00014f) *
-                    (0.90f + 0.10f * fp.thickness);
-                n.centerBase = d.dip + dir * (d.tipLen * 0.56f);
+                n.halfThickness = (0.00022f +
+                                   hand.nailThickness * 0.00020f +
+                                   hand.nailLength * 0.00006f) *
+                    (0.88f + 0.12f * fp.thickness) *
+                    (digit == 0 ? 1.08f : 1.0f);
+                n.transverseCurvature = std::clamp(
+                    (0.10f + hand.nailTransverseCurvature * 0.16f) *
+                        digitCurvature[digit], 0.0f, 0.45f);
+                n.longitudinalCurvature = std::clamp(
+                    (0.022f + hand.nailLongitudinalCurvature * 0.065f) *
+                        (0.92f + 0.10f * digitCurvature[digit]), 0.0f,
+                    0.35f);
+                n.superellipse = 2.45f +
+                    (digit == 0 ? 0.18f : digit == 4 ? 0.20f : 0.10f);
+                n.distalTaper = std::clamp(
+                    0.93f - 0.10f * handFreeEdge +
+                        (digit == 0 ? 0.02f : 0.0f),
+                    0.45f, 1.10f);
+                n.bedFraction = std::clamp(0.88f - 0.26f * handFreeEdge,
+                                           0.58f, 0.90f);
+                n.centerBase = d.dip +
+                    dir * (d.tipLen * (0.50f + 0.08f * handFreeEdge));
                 n.centerOffset = -dir * (d.tipLen * 0.015f);
                 // Match the actual distal phalanx skin loft radius at the
-                // nail station (derived from the same baseR/taper as the
-                // finger sweep) so the curved plate sits proud of the skin
-                // instead of sinking under it.
+                // nail station so the curved plate conforms to the dorsal
+                // digit surface instead of floating or cutting through it.
                 {
                     const glm::vec3 na = (d.thumb ? d.pip : d.dip) -
                                          dir * 0.002f;
@@ -4474,7 +4666,7 @@ private:
                     n.skinWidth = rLocal * 1.04f;
                 }
                 n.skinPower = 2.18f;
-                n.protrusion = 0.00028f;
+                n.protrusion = 0.00018f + 0.00008f * hand.nailThickness;
                 buildNail(n, digit, left);
             }
             const float tFoot =
@@ -4483,6 +4675,7 @@ private:
                                           left);
             const float width = foot.widthScale;
             const float footF = profile.morphology.footVolume;
+            const float footFreeEdge = clamp01(foot.nailFreeEdge);
             for (int toe = 0; toe < 5; ++toe) {
                 const FootToeLayout t = footToeRuntime(left, toe);
                 const float baseW =
@@ -4490,7 +4683,6 @@ private:
                                : std::max(0.0066f,
                                           0.0074f - 0.00030f * toe)) *
                          width + tFoot * 0.05f) * footF;
-                const float verticalR = std::max(baseW * 1.22f, 0.0078f);
                 const glm::vec3 dir = glm::normalize(t.dirDist);
                 glm::vec3 dorsal = glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f) -
                     dir * glm::dot(glm::vec3(0.0f, 1.0f, 0.0f), dir));
@@ -4507,22 +4699,42 @@ private:
                     foot.toeLengthScale[static_cast<size_t>(toe)];
                 const float lesserToeScale =
                     toe == 0 ? 1.0f : (1.0f - 0.11f * static_cast<float>(toe));
-                n.halfLength = ((toe == 0 ? 0.0029f : 0.0024f) +
-                                foot.nailLength *
-                                    (toe == 0 ? 0.0027f : 0.0021f)) *
-                               toeLenScale *
-                               (toe == 0 ? 1.0f : 0.96f - 0.05f * toe);
-                n.halfWidth = ((toe == 0 ? 0.0052f : 0.0028f) +
-                               foot.nailWidth * (toe == 0 ? 0.0015f : 0.0013f)) *
+                n.halfLength = std::max(
+                    0.0015f,
+                    ((toe == 0 ? 0.0026f : 0.0021f) +
+                     foot.nailLength * (toe == 0 ? 0.0024f : 0.0018f)) *
+                        toeLenScale *
+                        (toe == 0 ? 1.0f : 0.96f - 0.05f * toe) +
+                        (0.00018f +
+                         footFreeEdge * (toe == 0 ? 0.0014f : 0.0009f)) *
+                            (0.90f + 0.10f * toeLenScale));
+                n.halfWidth = ((toe == 0 ? 0.0050f : 0.0026f) +
+                               foot.nailWidth *
+                                   (toe == 0 ? 0.0016f : 0.0012f)) *
                                (0.92f + 0.08f * width) * lesserToeScale;
                 n.halfThickness =
-                    (0.00030f + foot.nailLength * 0.00014f) *
-                    (toe == 0 ? 1.32f : 0.95f) * (toe == 0 ? 1.0f : footF);
-                n.centerBase = t.dip + dir * (t.tipLen * 0.52f);
+                    (0.00024f + foot.nailThickness * 0.00018f +
+                     foot.nailLength * 0.00006f) *
+                    (toe == 0 ? 1.32f : 0.92f) *
+                    (toe == 0 ? 1.0f : footF);
+                n.transverseCurvature = std::clamp(
+                    (0.09f + foot.nailTransverseCurvature * 0.15f) *
+                        (toe == 0 ? 1.02f : 0.82f), 0.0f, 0.45f);
+                n.longitudinalCurvature = std::clamp(
+                    (0.018f + foot.nailLongitudinalCurvature * 0.050f) *
+                        (toe == 0 ? 1.10f : 0.84f), 0.0f, 0.35f);
+                n.superellipse = toe == 0 ? 2.65f : 2.80f;
+                n.distalTaper = std::clamp(
+                    0.90f - 0.10f * footFreeEdge +
+                        (toe == 0 ? 0.015f : 0.0f), 0.45f, 1.10f);
+                n.bedFraction = std::clamp(0.88f - 0.24f * footFreeEdge,
+                                           0.58f, 0.90f);
+                n.centerBase = t.dip +
+                    dir * (t.tipLen * (0.50f + 0.08f * footFreeEdge));
                 n.centerOffset = -dir * (t.tipLen *
                     (toe == 0 ? 0.010f : 0.015f));
-                // Match the distal toe loft's actual superellipse radius
-                // (including taper and floor clamp) at the nail station.
+                // Match the distal toe loft's actual superellipse radius at
+                // the nail station.
                 {
                     const glm::vec3 na = t.dip - dir * 0.003f;
                     const glm::vec3 nb = t.dip + dir * t.tipLen;
@@ -4539,9 +4751,8 @@ private:
                     n.skinHeight = hLocal * 0.32f;
                     n.skinWidth = wLocal;
                 }
-                (void)verticalR;
                 n.skinPower = 2.05f;
-                n.protrusion = 0.00030f;
+                n.protrusion = 0.00020f + 0.00008f * foot.nailThickness;
                 buildNail(n, toe, left);
             }
         }
@@ -5514,9 +5725,11 @@ std::array<CharacterNailFrame, 20> CharacterAnatomyBuilder::extractNailFrames(
     std::array<CharacterNailFrame, 20> out{};
     for (const CharacterPrimitive& p : primitives) {
         if (p.layer != AnatomicalLayer::Nails ||
-            p.style != CharacterMaterialStyle::Nail ||
-            p.kind != CharacterPrimitiveKind::SweptTube ||
-            p.sweep.size() < 2u)
+            p.style != CharacterMaterialStyle::Nail)
+            continue;
+        if (p.kind != CharacterPrimitiveKind::CurvedPlate &&
+            !(p.kind == CharacterPrimitiveKind::SweptTube &&
+              p.sweep.size() >= 2u))
             continue;
         bool toe = false;
         bool left = characterRegionIsLeft(p.region);
@@ -5547,13 +5760,24 @@ std::array<CharacterNailFrame, 20> CharacterAnatomyBuilder::extractNailFrames(
             (left ? 0 : 10) + (toe ? 5 : 0) + digit);
         if (slot >= out.size()) continue;
         const glm::quat rot = glm::normalize(p.rotation);
+        if (p.kind == CharacterPrimitiveKind::CurvedPlate) {
+            CharacterNailFrame frame;
+            frame.center = p.center;
+            frame.along = glm::normalize(rot * glm::vec3(0.0f, 1.0f, 0.0f));
+            frame.dorsal = glm::normalize(rot * glm::vec3(0.0f, 0.0f, 1.0f));
+            frame.halfLength = std::max(p.radii.y, 0.0005f);
+            frame.halfWidth = std::max(p.radii.x, 0.0004f);
+            frame.halfThickness = std::max(p.radii.z, 0.0001f);
+            frame.toe = toe;
+            out[slot] = frame;
+            continue;
+        }
         const glm::vec3 localSpan =
             p.sweep.back().position - p.sweep.front().position;
         const float spanLen = glm::length(localSpan);
         if (spanLen < 1.0e-5f) continue;
-        // Nail plates sweep transversely across the digit width; recover the
-        // lateral axis from the path span and the longitudinal axis from the
-        // dorsal normal (along = dorsal x lateral).
+        // Legacy swept transverse plates; kept for backwards compatibility
+        // with older cached templates.
         const glm::vec3 lateral = glm::normalize(rot * (localSpan / spanLen));
         glm::vec3 dorsalSum(0.0f);
         for (const CharacterSweepSample& sample : p.sweep)

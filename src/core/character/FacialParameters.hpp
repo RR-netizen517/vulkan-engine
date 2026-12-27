@@ -31,6 +31,11 @@ struct FacialParameters {
     float eyelashCurvature = 0.55f;
     float eyelashVariation = 0.45f;
 
+    // Eyelid and tearline anatomy controls (geometry-driving, serialized).
+    float eyelidFoldProminence = 0.50f;
+    float eyelidMarginDefinition = 0.50f;
+    float tearlineAppearance = 0.50f;
+
     // Nose.
     float noseBridgeHeight = 0.5f;
     float noseBridgeWidth = 0.5f;

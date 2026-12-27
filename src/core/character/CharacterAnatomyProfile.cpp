@@ -81,6 +81,12 @@ void writeHand(geojson::Value& parent, const char* key,
     setN(o, "tendonVisibility", hand.tendonVisibility);
     setN(o, "nailLength", hand.nailLength);
     setN(o, "nailWidth", hand.nailWidth);
+    setN(o, "nailTransverseCurvature", hand.nailTransverseCurvature);
+    setN(o, "nailLongitudinalCurvature", hand.nailLongitudinalCurvature);
+    setN(o, "nailThickness", hand.nailThickness);
+    setN(o, "nailFreeEdge", hand.nailFreeEdge);
+    setN(o, "nailRoughness", hand.nailRoughness);
+    setN(o, "nailLunulaVisibility", hand.nailLunulaVisibility);
     setN(o, "creaseDepth", hand.creaseDepth);
     setS(o, "gesture", handGestureKey(hand.gesture));
     geojson::Value fingers = array();
@@ -112,6 +118,12 @@ void readHand(const geojson::Value& parent, const char* key,
     readN(*o, "tendonVisibility", hand.tendonVisibility);
     readN(*o, "nailLength", hand.nailLength);
     readN(*o, "nailWidth", hand.nailWidth);
+    readN(*o, "nailTransverseCurvature", hand.nailTransverseCurvature);
+    readN(*o, "nailLongitudinalCurvature", hand.nailLongitudinalCurvature);
+    readN(*o, "nailThickness", hand.nailThickness);
+    readN(*o, "nailFreeEdge", hand.nailFreeEdge);
+    readN(*o, "nailRoughness", hand.nailRoughness);
+    readN(*o, "nailLunulaVisibility", hand.nailLunulaVisibility);
     readN(*o, "creaseDepth", hand.creaseDepth);
     std::string gesture;
     HandGesture parsed;
@@ -146,6 +158,12 @@ void writeFoot(geojson::Value& parent, const char* key,
     setN(o, "ankleAlignmentDeg", foot.ankleAlignmentDeg);
     setN(o, "nailLength", foot.nailLength);
     setN(o, "nailWidth", foot.nailWidth);
+    setN(o, "nailTransverseCurvature", foot.nailTransverseCurvature);
+    setN(o, "nailLongitudinalCurvature", foot.nailLongitudinalCurvature);
+    setN(o, "nailThickness", foot.nailThickness);
+    setN(o, "nailFreeEdge", foot.nailFreeEdge);
+    setN(o, "nailRoughness", foot.nailRoughness);
+    setN(o, "nailLunulaVisibility", foot.nailLunulaVisibility);
     auto writeArray = [&](const char* name, auto getter) {
         geojson::Value arr = array();
         for (size_t i = 0; i < 5; ++i) arr.array.push_back(num(getter(i)));
@@ -169,6 +187,12 @@ void readFoot(const geojson::Value& parent, const char* key,
     readN(*o, "ankleAlignmentDeg", foot.ankleAlignmentDeg);
     readN(*o, "nailLength", foot.nailLength);
     readN(*o, "nailWidth", foot.nailWidth);
+    readN(*o, "nailTransverseCurvature", foot.nailTransverseCurvature);
+    readN(*o, "nailLongitudinalCurvature", foot.nailLongitudinalCurvature);
+    readN(*o, "nailThickness", foot.nailThickness);
+    readN(*o, "nailFreeEdge", foot.nailFreeEdge);
+    readN(*o, "nailRoughness", foot.nailRoughness);
+    readN(*o, "nailLunulaVisibility", foot.nailLunulaVisibility);
     auto readArray = [&](const char* name, auto setter) {
         if (const geojson::Value* arr = documentJsonMember(*o, name);
             arr && arr->isArray()) {
@@ -473,6 +497,9 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "eyelashThickness", face.eyelashThickness);
     setN(fa, "eyelashCurvature", face.eyelashCurvature);
     setN(fa, "eyelashVariation", face.eyelashVariation);
+    setN(fa, "eyelidFoldProminence", face.eyelidFoldProminence);
+    setN(fa, "eyelidMarginDefinition", face.eyelidMarginDefinition);
+    setN(fa, "tearlineAppearance", face.tearlineAppearance);
     setN(fa, "noseBridgeHeight", face.noseBridgeHeight);
     setN(fa, "noseBridgeWidth", face.noseBridgeWidth);
     setN(fa, "noseTipProjection", face.noseTipProjection);
@@ -704,6 +731,9 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "eyelashThickness", q.eyelashThickness);
         readN(*fa, "eyelashCurvature", q.eyelashCurvature);
         readN(*fa, "eyelashVariation", q.eyelashVariation);
+        readN(*fa, "eyelidFoldProminence", q.eyelidFoldProminence);
+        readN(*fa, "eyelidMarginDefinition", q.eyelidMarginDefinition);
+        readN(*fa, "tearlineAppearance", q.tearlineAppearance);
         readN(*fa, "noseBridgeHeight", q.noseBridgeHeight);
         readN(*fa, "noseBridgeWidth", q.noseBridgeWidth);
         readN(*fa, "noseTipProjection", q.noseTipProjection);

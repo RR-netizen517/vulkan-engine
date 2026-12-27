@@ -17,6 +17,12 @@ struct FootParameters {
     float ankleAlignmentDeg = 0.0f;
     float nailLength = 0.5f;
     float nailWidth = 0.5f;
+    float nailTransverseCurvature = 0.50f;
+    float nailLongitudinalCurvature = 0.45f;
+    float nailThickness = 0.50f;
+    float nailFreeEdge = 0.50f;
+    float nailRoughness = 0.35f;
+    float nailLunulaVisibility = 0.50f;
 
     FootParameters();
     void sanitize();

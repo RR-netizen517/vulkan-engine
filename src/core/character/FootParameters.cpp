@@ -27,6 +27,15 @@ void FootParameters::sanitize() {
     ankleAlignmentDeg = clampFinite(ankleAlignmentDeg, -25.0f, 25.0f, 0.0f);
     nailLength = clampFinite(nailLength, 0.0f, 1.0f, 0.5f);
     nailWidth = clampFinite(nailWidth, 0.0f, 1.0f, 0.5f);
+    nailTransverseCurvature =
+        clampFinite(nailTransverseCurvature, 0.0f, 1.0f, 0.5f);
+    nailLongitudinalCurvature =
+        clampFinite(nailLongitudinalCurvature, 0.0f, 1.0f, 0.5f);
+    nailThickness = clampFinite(nailThickness, 0.0f, 1.0f, 0.5f);
+    nailFreeEdge = clampFinite(nailFreeEdge, 0.0f, 1.0f, 0.5f);
+    nailRoughness = clampFinite(nailRoughness, 0.0f, 1.0f, 0.35f);
+    nailLunulaVisibility =
+        clampFinite(nailLunulaVisibility, 0.0f, 1.0f, 0.5f);
 }
 
 bool FootParameters::valid() const {
@@ -38,7 +47,13 @@ bool FootParameters::valid() const {
         !eq(copy.heelWidth, heelWidth) ||
         !eq(copy.heelProjection, heelProjection) ||
         !eq(copy.ankleAlignmentDeg, ankleAlignmentDeg) ||
-        !eq(copy.nailLength, nailLength) || !eq(copy.nailWidth, nailWidth))
+        !eq(copy.nailLength, nailLength) || !eq(copy.nailWidth, nailWidth) ||
+        !eq(copy.nailTransverseCurvature, nailTransverseCurvature) ||
+        !eq(copy.nailLongitudinalCurvature, nailLongitudinalCurvature) ||
+        !eq(copy.nailThickness, nailThickness) ||
+        !eq(copy.nailFreeEdge, nailFreeEdge) ||
+        !eq(copy.nailRoughness, nailRoughness) ||
+        !eq(copy.nailLunulaVisibility, nailLunulaVisibility))
         return false;
     for (size_t i = 0; i < 5; ++i) {
         if (!eq(copy.toeLengthScale[i], toeLengthScale[i]) ||

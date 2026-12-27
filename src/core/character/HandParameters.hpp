@@ -20,6 +20,12 @@ struct HandParameters {
     float tendonVisibility = 0.5f;   // 0..1 dorsal/palmar tendon prominence
     float nailLength = 0.5f;
     float nailWidth = 0.5f;
+    float nailTransverseCurvature = 0.50f;
+    float nailLongitudinalCurvature = 0.45f;
+    float nailThickness = 0.50f;
+    float nailFreeEdge = 0.50f;
+    float nailRoughness = 0.35f;
+    float nailLunulaVisibility = 0.50f;
     float creaseDepth = 0.4f;
     HandGesture gesture = HandGesture::Relaxed;
 
