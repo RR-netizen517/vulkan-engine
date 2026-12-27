@@ -1,0 +1,303 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  columns=fullflexible,xleftmargin=0.4em,xrightmargin=0.4em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Advanced Human Eyelid Anatomy and Procedural Eyelashes}
+\author{Vulkan Engine}
+\date{27 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Initial audit}
+\label{sec:audit}
+
+The starting HEAD already contained the facial microanatomy continuation:
+analytic sclera/iris/pupil geometry, curved swept upper/lower eyelid margin
+rolls, conformal orbital skin curtains, broad eyelid filler ellipsoids,
+upper crease/fold/lower transition sweeps, two isolated canthus ellipsoids,
+upper/lower waterline mucosa sweeps, a small ellipsoid caruncle and
+deterministic three-sample swept eyelashes. The six eyelash controls
+(\code{upperEyelashDensity}, \code{lowerEyelashDensity},
+\code{eyelashLength}, \code{eyelashThickness}, \code{eyelashCurvature},
+\code{eyelashVariation}) were already serialized in
+\code{FacialParameters} and exposed in the Face Editor.
+
+The audit found these deficiencies relative to a production eye region:
+\begin{enumerate}
+\item The eyelid base used broad flattened ellipsoids as the main visible
+  shells, with limited orbital transition sweeps; canthus anatomy was two
+  isolated ellipsoid bumps rather than tapered commissure tissue.
+\item Eyelid margins had no dedicated margin-definition, fold-prominence or
+  tearline-appearance controls. Fold/crease radius and projection were fixed
+  except through opening/blink/expression state.
+\item The caruncle was a small ellipsoid and the tearline consisted of two
+  thin waterline sweeps with fixed size; an explicit lower tear meniscus was
+  absent, and eye mucosa used the same lip-material branch as vermilion.
+\item Eyelashes used only three stations, relatively thick roots
+  ($\approx 0.08$\,mm radius by default), widely spaced roots and a compact
+  count (46 upper / 24 lower maximum per eye), producing a sparse comb of
+  straight dark rods. Lash direction used a simplified fixed vertical bias
+  rather than a blink-responsive lid frame.
+\item There was no detail scaling for lashes and no explicit tests for
+  lash curvature, root spacing/collision avoidance, partial-blink/squint/
+  wide-open root attachment, canthus continuity or tearline continuity.
+\end{enumerate}
+
+Expression and blink updates were already rebuilt through the incremental
+region deformer: \code{CharacterAnatomyProfile} changes mark the facial dirty
+mask, \code{HumanCharacterStudioController::commitAnatomyEdit()} updates the
+deformer and rebuilds the combined field/skin sidecar. Eyelid and lash
+primitives are generated from the effective eyelid opening each rebuild, so
+blink, partial blink, squint and expression states automatically move both
+margins and lash roots. Existing blink-contact and material identifiers
+(\code{CharacterMaterialStyle::Eyelid} is not a separate style; eyelid skin
+uses \code{SkinEpidermis}, lash uses \code{Eyelash = 25}, mucosa uses
+\code{Mucosa = 21}) were preserved.
+
+\section{Eyelid architecture}
+\label{sec:eyelids}
+
+\paragraph{Opening model.}
+\code{FacialParameters::effectiveLeftEyelidOpen()} and the right counterpart
+now map the neutral aperture to 0.94 of the anatomical maximum and add a
+frontalis retraction term (up to 1.0 for wide-open/surprise states), while
+blink forces contact and orbicularis oculi/squint close the aperture. The
+existing contact threshold and independent left/right control are preserved.
+
+\paragraph{Margins and shells.}
+Upper/lower margin rolls remain 19-station swept tubes following the globe
+surface. Margin radii, belly profile and thickness now scale with
+\code{eyelidMarginDefinition}; the medial/lateral taper exponent changes with
+the same control. Broad filler ellipsoids were reduced and embedded as
+deep orbital support, while the visible lid surface is formed by the margin
+rolls, conformal curtains, crease, fold and orbital transition sweeps.
+
+\paragraph{Bilateral aperture correction.}
+Validation exposed a pre-existing right-eye defect: the margin parameter
+$u$ runs opposite to world $x$ on the right eye, so rotating the margin
+tangent to obtain the outward curtain normal mirrored both orbital skin
+curtains onto the palpebral aperture and made the right eye appear closed.
+The outward normal is now multiplied by the eye side, and the upper-lid peak
+offset is side-independent (the medial canthus is $u=-1$ on both eyes). A
+bilateral regression check verifies that the upper curtain lies above and
+the lower curtain below the globe centre on both eyes.
+
+\paragraph{Folds and orbital transition.}
+The upper crease, superior fold and a new orbital hood sweep follow the lid
+skin height function and respond to opening, blink, squint and the new
+\code{eyelidFoldProminence} control (crease depth, fold lift, width and
+position). A subtle lower lid transition and tear-trough sweep follow the
+lower margin into the cheek with restrained prominence so no exaggerated
+bag is produced. These are real analytic swept geometry, not decorative
+surface lines.
+
+\paragraph{Canthi and caruncle.}
+The isolated canthus ellipsoids were replaced with two tapered commissure
+sweeps connecting the upper and lower margins at the medial and lateral
+corners; their middle thickness is larger than the tapered ends and they
+follow the globe curvature. The lacrimal caruncle is a small tapered
+mucosal crescent tucked into the medial aperture rather than a sphere.
+
+\paragraph{Tearline and moisture.}
+Upper and lower waterline sweeps, a distinct lower tear-meniscus sweep and
+the caruncle use \code{CharacterMaterialStyle::Mucosa} in the eye regions
+(\code{LeftEye}/\code{RightEye}). Their radii scale with
+\code{tearlineAppearance}. In \code{RaymarchDynamicShade.glsl}, mucosa in
+those two regions uses a separate restrained wet-rose branch
+(roughness 0.16--0.20, soft specular, subtle subsurface scatter) rather than
+the lip branch; it avoids a bright white stripe or plastic gloss. The
+existing eye material identifiers and sclera/iris/pupil/cornea geometry are
+unchanged.
+
+\section{Procedural eyelashes}
+\label{sec:lashes}
+
+\paragraph{Individual geometry.}
+Each eyelash is one independent swept SDF fibre
+(\code{CharacterPrimitiveKind::SweptTube}, \code{Eyelash} style,
+\code{HairClothing} layer) in a per-eye zero-blend hair surface group
+(\code{kHairLashLeft}/\code{kHairLashRight}). Each fibre has five stations:
+root (embedded slightly into the margin roll), three progressively curving
+stations and a tapered tip. Radii decrease monotonically from root to tip
+with a tip/root ratio $\le 0.085$, using the existing 5\,$\mu$m minimum
+radius precision and conservative swept metric.
+
+\paragraph{Distribution.}
+Upper lashes use stratified spacing over $u\in[-0.92,0.94]$ with bounded
+deterministic jitter ($\pm 0.55$ of a slot), shorter corner lengths, fan
+direction tied to the local margin side and deterministic per-lash length,
+radius and drift variation. Lower lashes use a narrower, less dense,
+shorter, finer set over $u\in[-0.86,0.91]$. Root separation is enforced by
+the stratified slot spacing; no adjacent roots collide. The upper/lower
+maximum counts are 76 and 34 per eye, scaled by \code{anatomyDetail}
+(0.4--1.0) with a continuous 0.65--1.0 density factor; the default eye has
+33 upper and 7 lower lashes.
+
+\paragraph{Orientation and attachment.}
+Roots are evaluated from \code{marginX/marginY} and the globe surface at the
+current effective opening, then rolled slightly outward from the lid
+margin. The forward/lift basis is built per lash from the margin side, eye
+side, fan drift, curvature control and blink state: open upper lashes fan
+upward, closed upper lashes rotate down/outward with the lid, and lower
+lashes remain shorter and downward-swept. Every root and station is
+recomputed after blink/squint/expression changes, so roots follow the lid
+margin and trajectories stay outside the globe (verified by tests for open,
+partial, squint, wide-open and closed states).
+
+\paragraph{Material response.}
+\code{CharacterMaterialStyle::Eyelash} remains id 25. Shading now varies
+warm dark-brown fibre colour, roughness, soft specular and a small subsurface
+term from coherent body-local noise, keeping lashes readable under studio
+and grazing light rather than rendering as pure black rods.
+
+\section{Parameters and Studio integration}
+\label{sec:parameters}
+
+\code{FacialParameters} appends three serialized controls with defaults 0.5:
+\code{eyelidFoldProminence}, \code{eyelidMarginDefinition} and
+\code{tearlineAppearance}. They are clamped to [0,1], validated, included in
+\code{CharacterAnatomyProfile} JSON and content hash, and default when older
+documents omit them. Existing eyelash and eye controls are unchanged.
+
+The existing Face Editor now contains a grouped ``Eye detail (eyelid folds,
+margins, tearline \& lashes)'' section with the three new controls and all
+six lash controls; every edit commits through the existing facial dirty mask,
+so geometry, packed field and skin sidecar update through the normal path.
+No separate editor or configuration subsystem was added.
+
+The validation catalogue appends eight eye-region cameras after the fixed
+36-view baseline: right eye front, upper eyelid, lower eyelid, medial/lateral
+canthus, upper/lower lashes and eye side profile. Both validation scenes carry
+matching metadata; the 54-view catalogue preserves all original camera keys,
+positions and order. The sweep adds squint, wide-open/frontalis, gaze
+directions, eye expressions, fold/margin/tearline control pairs and related
+lighting frames while preserving the original sweep ordering.
+
+\section{Validation and performance}
+\label{sec:validation}
+
+\paragraph{Automated contracts.}
+The CPU suites were extended and rerun with zero failures:
+\code{human_anatomy_test} performs 1,602 checks (including the
+new bilateral orbital-curtain aperture regression check),
+\code{human_character_test} 1,702, \code{human_anatomy_validation_test} 531
+and \code{scene_document_test} 399. The frozen water-only flat SPIR-V
+SHA-256 remains
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+The debug build completes with zero warnings. The eye contracts cover the
+effective-opening model (0.94 neutral aperture plus frontalis retraction to
+1.0, blink contact, orbicularis/squint closure), margin/globe contact,
+blink contact, partial closure, squint, wide opening, canthus taper and
+location, tearline continuity, fold/margin/tearline controls,
+eye-size/spacing/socket adaptation, five-station lash curvature/taper/root
+spacing/eye clearance/partial-blink+squint+wide root deformation/detail
+scaling, profile serialization/default migration/hash and shader
+layout/material contracts.
+
+\paragraph{Maximum-mode capture evidence.}
+All captures were rendered headlessly in Maximum graphics mode
+(\code{VULKAN_GRAPHICS_QUALITY=maximum}) with the
+\code{human-anatomy-validation} scene. The final combined-HEAD 54-view suite
+completed all 54 frames in 217.971\,s wall time
+(0 skipped, 55,195,582 bytes / 52.639\,MiB of PNG
+output; total readback 216.703\,s, mean 4.013\,s per frame,
+maximum 7.995\,s on \code{closeup-eye-side-profile}; clean log with no
+validation errors or warnings). The 8 appended eye views are frames 36--43
+and, together with the 54-frame manifest, are stored under
+\fpath{logs/human-eyelid-eyelash-upgrade/final/views/} (hardlinked from the
+shared run with provenance). The final 88-frame batched sweep
+completed in 376.777\,s (0 skipped, 79,985,337 bytes;
+mean readback 4.259\,s, maximum 9.990\,s on sweep frame
+19, clean log); its 16 appended eye/nail state frames are staged
+under \fpath{logs/human-eyelid-eyelash-upgrade/final/sweeps/}.
+
+Relative to the skin-material-v2 phase 36-view captures, the same-camera eye
+close-ups changed with mean absolute pixel differences of 5.706
+(\code{closeup-eye-front}), 5.140
+(\code{closeup-eyelid-margin}), 4.970 (\code{closeup-eyelash}) and
+4.181 (\code{closeup-skin-eyelid}); these include the right-eye
+curtain correction, refined folds/canthi/waterlines and the new individual
+lashes. The final 54-view suite first-36-frame mean readback was
+3.640\,s (max 7.522\,s on \code{closeup-eye-three-quarter}),
+comparable to the earlier 3.979\,s mean / 7.921\,s max phase result. Within
+the final sweep, paired state differences (mean absolute over 1280x720 RGB)
+were: fold low/high 0.465, margin low/high 1.138, tearline
+low/high 0.152; gaze left/right 4.562, gaze up/down
+2.369; squint/surprise and wide-open/squint
+13.146/13.132. Squint and wide-open frames differ from
+the neutral \code{closeup-eye-front} view by 11.550/11.806 (the
+sweep now restores the baseline key-light direction on frames without a
+key-direction override so state frames share the baseline studio lighting);
+eye expression smile/surprise/sadness frames differ from the neutral view by
+8.668/11.460/11.367. Actual rendered PNGs (right eye,
+upper/lower lids, medial/lateral canthi, upper/lower lashes, eye side
+profile and all 16 state frames) were inspected: both eyes now open
+symmetrically, lashes read as individual curved tapered fibres rather than
+rods, canthi taper continuously, the tearline/caruncle mucosa is visible, and
+fold/margin/tearline and gaze/expression edits produce the expected visible
+changes. The side-profile view still exposes the simplified orbital/nasal
+shell construction recorded under limitations.
+
+\paragraph{Geometry and CPU cost.}
+The current default 1.75\,m profile builds 1,318 layered primitives; the
+Complete mask keeps 494 surface primitives in 23 domains / 18 surface groups
+with 1,753 baked swept segments and packs 12,018 combined-field words plus
+the unchanged 212-word (3,392\,B) v2 skin sidecar (12,230 vec4 words =
+195,680\,B). The CPU audit probe
+(\fpath{logs/human-procedural-skin-material/audit/perf_probe_final.log})
+measured a 1.412\,ms build (0.353\,ms model build, 0.099\,ms word pack,
+0.090\,ms sidecar append) and a CPU mirror query averaging 16.227\,$\mu$s
+(90.25 evaluated primitives, 187.38 visited BVH nodes). Default eyes contain
+80 lash fibres (33 upper + 7 lower per eye, 320 swept segments);
+\code{anatomyDetail} scales the 76/34 maximum per-eye counts toward the
+configured density. The 192\,B body record, combined-field BVH and frozen
+water-only SPIR-V module are unchanged.
+
+\section{Remaining limitations}
+\label{sec:limitations}
+
+\begin{itemize}
+\item Lashes are analytic SDF fibres rather than simulated hair strands;
+  their distribution is deterministic procedural placement, not a
+  per-follicle growth simulation. Detail scaling is controlled by the
+  existing \code{anatomyDetail} profile parameter rather than a camera-driven
+  runtime LOD switch, avoiding geometry popping at the cost of requiring an
+  explicit profile/detail change for reduced lash counts.
+\item Tearline moisture is a shading approximation of a thin mucosal film;
+  there is no fluid simulation or moving tear film.
+\item Canthi and folds use compact swept analytic geometry blended with the
+  surrounding skin domains; extreme non-default anatomy combinations can
+  still expose a domain seam.
+\item The outer eye region still uses compact analytic orbital shells and
+  skin ellipsoids over the globe; extreme near-side macro views (the appended
+  eye side-profile camera) expose the simplified globe/nasal profile rather
+  than a watertight lateral socket reconstruction.
+\end{itemize}
+
+\end{document}

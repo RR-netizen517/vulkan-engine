@@ -1,0 +1,462 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  xleftmargin=0.4em,
+  xrightmargin=0.4em
+}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\title{Vulkan Engine --- Production-Quality Procedural Human Skin Material System}
+\author{Vulkan Engine}
+\date{27 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Initial pipeline audit}
+\label{sec:audit}
+
+This document records the audit, architecture, GPU parameter layout,
+implementation, validation and measured results for upgrading the Human
+Character Studio skin material to a fully parameter-driven procedural system.
+The work is performed on top of the completed anthropometric and facial
+microanatomy implementation (current baseline \code{6dad0201}, descended from
+\code{fa09292f}); no body geometry or combined-SDF packing structure is
+rebuilt.
+
+\paragraph{Existing serialized model.}
+\code{SkinParameters} already carries global epidermis/dermis thickness,
+elasticity, tension, roughness, pore size, wrinkle depth, SSS strength,
+oiliness and melanin, plus 36 \code{SkinRegionModifiers} entries. The
+profile serializer (\fpath{src/core/character/CharacterAnatomyProfile.cpp})
+writes every global field and the region array; older documents load defaults
+for missing fields. The Skin Editor in
+\fpath{src/ui/widgets/HumanCharacterStudioWidget.cpp} exposes the global
+sliders and the eight region-modifier sliders.
+
+\paragraph{Existing parameter-to-GPU path.}
+\code{HumanCharacterStudioController::rebuildBodies()} computes effective
+per-region values (global control multiplied by the region modifier),
+computes deformation wrinkle drivers from the effective skeleton pose,
+facial expressions, regional fat thickness and postural strain, appends a
+140-vector-word \code{CharacterSkinGpuSidecar} after the combined-field words
+in binding 7, and stores the sidecar start in the unused
+\code{DynamicSdfBodyGpu::cutMax.z}. The 192-byte body record, the combined
+character SDF packing and the descriptor contracts remain unchanged.
+\code{RaymarchDynamicSdf.glsl} decodes the packed trace material
+(style, region, surface/nail sub-id) and \code{RaymarchDynamicShade.glsl}
+reads the sidecar in the skin branch and uses it for:
+
+\begin{itemize}
+\item melanin palette mixing (two-point light-to-deep palette), macro
+  low-frequency tone variation, regional warm/blush tinting;
+\item three fixed coherent value-noise samples (27, 330 and 2300 cycles/m)
+  used for a broad tone shift, thresholded pore blobs and normal grain;
+\item roughness/oiliness modulation of a Blinn-style direct specular and
+  environment term, thickness/SSS modulation of a wrapped diffuse term, and
+  a deformation-driven crease mask;
+\item fixed region checks for hand/foot/facial classification and a binary
+  world-normal palm/sole test.
+\end{itemize}
+
+\paragraph{Defects and missing functionality found by the audit.}
+\begin{enumerate}
+\item Only the original ten global controls and eight region modifiers reach
+  the GPU. There are no pore-frequency, pore-intensity, micro-normal-strength,
+  fine-detail-scale, macro-colour-variation, follicle-intensity or
+  freckle-intensity controls; there is no per-region thickness or texture
+  control.
+\item The 140-word sidecar has only two words per region and only global
+  roughness/melanin/pore/SSS/oiliness; a richer regional texture contract
+  cannot be represented without extending the sidecar. The header still has
+  four completely unused reserved words that can carry global texture
+  controls and the inspection mode compactly.
+\item The procedural pores are thresholded peaks of a single high-frequency
+  value-noise field. Peak contours are blobs aligned to the value-noise
+  lattice; there is no cellular pore/follicle distance field, no domain
+  warping to break the lattice, no follicle or freckle distribution, and no
+  separate micro-bump versus pore-rim normal contribution.
+\item The medium and fine scales are hardcoded (330/2300 cycles/m), only
+  amplitude-faded by camera distance; fine-detail scale and pore-frequency
+  controls do not exist. Skin micro-grain uses one isotropic gradient; there
+  is no directional (Langer-line) anisotropy.
+\item The skin shader is largely hardcoded: melanin uses a two-point mix,
+  regional blush and oil/SSS constants are scattered in branches, and the
+  SSS colour/wrap/strength use fixed coefficients rather than deriving
+  optical response from thickness, melanin and oiliness. Thin ears/fingertips
+  and thick torso skin do not have a true regional thickness definition
+  (thickness only varies through elasticity/tension).
+\item \code{SkinParameters::wrinkleField()} produces a generic hashed
+  two-ridge pattern for every region, does not include skin tension and does
+  not encode anatomical crease families (forehead lines, periorbital crow's
+  feet, perioral folds, neck rings, knuckles, palms, elbows, knees, abdomen).
+  The controller computes good bend/expression/fat/posture drivers, but the
+  shader material response is still a fixed crease wave.
+\item There are no dedicated skin inspection modes. The existing
+  \code{sdf-normals} visualization shows geometric SDF normals, not the
+  material's effective albedo, pore field, perturbed micro-normal, roughness,
+  pigmentation, SSS or regional parameter distribution.
+\item The Skin Editor has no controls for the new material layers and no
+  per-region thickness/texture controls; changing regional texture values is
+  not serializable.
+\item The shader has no CPU/GPU parity contract for the new parameters,
+  and no GPU layout version negotiation for the extended sidecar.
+\end{enumerate}
+
+\section{Material architecture and procedural algorithms}
+\label{sec:architecture}
+
+\paragraph{Global and regional controls.}
+The material keeps the existing controls (melanin, roughness, pore size,
+SSS strength, oiliness, wrinkle depth, epidermis/dermis thickness,
+elasticity, tension, regional modifiers) and adds serializable global
+controls \code{poreFrequency} (0.50), \code{poreIntensity} (0.55),
+\code{microNormalStrength} (0.55), \code{fineDetailScale} (0.50),
+\code{macroColourVariation} (0.45), \code{follicleIntensity} (0.40) and
+\code{freckleIntensity} (0.25), plus regional modifiers for thickness and
+the seven detail layers. Older profile JSON documents receive those defaults
+for missing fields. All effective region values are
+\code{clamp(global * regionModifier, 0, 1.5)} so the editor's global sliders
+remain the primary control and region modifiers create anatomical variation
+rather than disconnected materials. Defaults provide substantive difference
+between forehead, face, nose, eyelids, ears, neck, chest, abdomen, pelvis,
+shoulders, arms, forearms, hands, fingers, thighs, lower legs, feet and
+toes, with symmetric left/right regions and distinct palm/sole response.
+
+\paragraph{Multiscale coherent material.}
+The shader evaluates a deterministic function of body-local hit position
+(which is fixed to the skin during camera motion and pose, uses a single
+region-independent character seed for seam-free transitions, and does not
+depend on frame time or screen derivatives):
+\begin{enumerate}
+\item \textbf{Large scale (macro):} 27 cycles/m coherent gradient value
+  noise controls warm/cool tone drift and macro pigment variation, scaled by
+  \code{macroColourVariation} and regional pigmentation; a three-stop
+  melanin palette (fair, medium, deep) avoids a uniform pale result and keeps
+  pore/normal contrast independent of tone.
+\item \textbf{Medium scale:} 330 cycles/m coherent gradient value noise
+  provides small pigmentation variations, coherent roughness breakup,
+  medium irregularities, freckle clusters and cellular density variation;
+  combined with the low- and fine-scale values it acts as a three-octave
+  fBm field.
+\item \textbf{Cellular pores and follicles:} a deterministic jittered 3D
+  cellular (Worley F1) field at \code{1400 * exp2((poreFrequency-0.5)*1.2)}
+  cycles/m in a rotated, domain-warped body-local lattice (3x3x3 neighbour
+  search, per-cell random and analytic radial direction) is warped by the
+  large/medium coherent values. Every cell has a jittered feature point and a
+  per-cell random value; the F1 distance and its analytic direction give
+  round pores with irregular placement and natural size variation. Sparse
+  high-random cells form follicular openings with a soft halo.
+  \code{poreSize} controls the feature radius, \code{poreFrequency} the
+  spatial scale, and \code{poreIntensity}/\code{follicleIntensity} the
+  visible depth/contrast. Palms and soles suppress cellular pores/follicles
+  and use warped dermatoglyphic ridges instead; the palmar/plantar side is
+  determined from the outward body-space SDF normal rather than the
+  camera-facing shading normal, so the pattern cannot swap sides during
+  camera motion.
+\item \textbf{Fine scale:} $4300 \times 2^{(\code{fineDetailScale}-0.5)\cdot
+  1.4}$ cycles/m coherent gradient value noise (\code{exp2}) supplies
+  micro-bump/micro-grain and micro-roughness; the analytic gradient is
+  projected onto the tangent plane for non-sinusoidal coherent skin detail
+  without SDF displacement.
+\item \textbf{Distance filtering:} low, medium and micro detail have
+  separate smooth camera-distance amplitude fades; high-frequency octaves
+  fade before lower ones so distant skin does not alias or shimmer, while the
+  spatial field remains fixed in world space and stable during camera
+  movement.
+\end{enumerate}
+
+\paragraph{Pigmentation and regional colour.}
+Melanin is mapped through a three-stop palette; a restrained regional
+perfusion/tonal layer follows anatomical regions (nose, ears, cheeks, mouth,
+hands/digits, feet, joints) with low saturation; freckles come from soft
+medium-noise clusters scaled by \code{freckleIntensity} and regional
+modifiers, never random hash-cell spots; macro colour variation and warm/cool
+transition are coherent and fade with distance. Dermal styles retain their
+tinted subsurface colour.
+
+\paragraph{Roughness, oiliness and specular response.}
+Effective regional roughness and oiliness modulate a smooth roughness range
+(0.14--0.94), micro-roughness breakup, restrained specular strength and
+environment reflection. Oiliness is intentionally subtle; palms/soles have
+higher roughness and lower specular strength; faces/nose/forehead are
+oilier with softer highlights, producing natural variation under direct and
+indirect lighting without plastic or polished-rubber highlights.
+
+\paragraph{Subsurface scattering.}
+Wrapped diffuse SSS uses effective regional strength, skin thickness,
+melanin-dependent subsurface colour, oiliness and a thin-region transmittance
+term. Thin regions (ears, eyelids, fingertips, toes) receive more wrap and a
+small back-lit transmittance lobe; thick torso regions receive deeper warm
+scattering with lower transmittance. The subsurface colour is derived from
+skin albedo plus a restrained haemoglobin tint rather than saturated red
+constants, and a small indirect sky-bounce contribution keeps scattering
+consistent under indirect lighting.
+
+\paragraph{Anatomical wrinkle integration.}
+\code{SkinParameters::wrinkleField()} is updated to use explicit
+region-specific anatomical crease families and skin tension in addition to
+joint bend, expression, fat fold and posture, while remaining zero without
+physical drivers. The controller's per-region driver is uploaded in the
+sidecar and the shader combines it with region-aware crease
+orientation/frequency (forehead horizontal lines, periorbital arcs,
+perioral vertical folds, neck rings, knuckle/finger joint and palm creases,
+elbow/knee flexure creases, abdominal folds), coherent noise-warped phase
+and patch masks and localized feature envelopes so no generic periodic
+pattern is applied to the whole character. The neutral face/body remains
+smooth because the default physical driver is zero when all physical
+drivers are zero.
+
+\paragraph{Skin inspection modes.}
+Seven appended \code{CharacterVisualizationMode} entries
+(\code{skin-albedo}, \code{skin-pores}, \code{skin-normals},
+\code{skin-roughness}, \code{skin-pigmentation}, \code{skin-sss},
+\code{skin-regions}) select skin-only layer masks (epidermis and dermis)
+and upload inspection ids 1--7 in the sidecar header. The shader returns
+unlit diagnostic outputs before lighting: raw albedo; pores (red pores,
+green follicles, blue dermatoglyphic ridges); perturbed micro-normal; raw
+effective roughness; pigmentation (red melanin, green freckles, blue
+vascular perfusion); SSS (red strength, green thickness, blue thin-region
+transmittance); and regional parameters (anatomical region hue modulated by
+combined regional texture strength). The Skin Editor exposes the same modes
+and channel legend; no geometry changes are required.
+
+\section{GPU parameter layout and CPU/GPU parity}
+\label{sec:gpu}
+
+The extended \code{CharacterSkinGpuSidecar} is version 2 and remains appended
+after the combined-field words in set-2 binding 7; \code{cutMax.z} continues
+to store its word offset, the 192-byte \code{DynamicSdfBodyGpu} record is
+unchanged, and no anatomical primitive carries redundant skin fields. The
+layout is 212 vec4 words (3,392 bytes):
+\begin{itemize}
+\item 8 header words:
+  \code{[0]} version=2/regionCount=36/nailFrameCount=20/flags;
+  \code{[1]} melanin, roughness, pore size, SSS;
+  \code{[2]} oiliness, wrinkle depth, epidermis mm, dermis mm;
+  \code{[3]} elasticity, tension, reserved, inspection mode id;
+  \code{[4]} pore frequency, pore intensity, micro-normal strength,
+  fine-detail scale;
+  \code{[5]} macro colour variation, follicle intensity, freckle intensity,
+  reserved; \code{[6]} nail roughness (left/right hand/foot, later nail
+  upgrade), \code{[7]} nail lunula visibility (left/right hand/foot, later
+  nail upgrade).
+\item 36 x 4 region words:
+  \code{[r*4+0]} roughness, pore size, wrinkle, SSS;
+  \code{[r*4+1]} oiliness, melanin, thickness mm, wrinkle driver;
+  \code{[r*4+2]} pore frequency, pore intensity, micro-normal, fine detail;
+  \code{[r*4+3]} macro colour, follicle, freckle, reserved.
+\item 20 x 3 nail frame words (offset 152) unchanged.
+\end{itemize}
+
+CPU parity helpers \code{decodeRegion}, \code{decodeRegionTexture},
+\code{decodeInspectionMode}, \code{decodeNailAppearance} and
+\code{decodeNailFrame} decode global/region fields, texture region fields,
+inspection id, nail roughness/lunula appearance and nail frames; contract
+tests assert exact packing, bounds, serialization, sanitization, profile hash
+sensitivity and shader source layout constants. At the skin-v2 phase the GPU
+word count grew from 10,594 to 10,666 vec4 words (170,656 bytes) for the
+Complete mask (10,454 combined-field words + 212 sidecar words); with the
+subsequent eyelid/eyelash/nail geometry on the unchanged 212-word sidecar the
+current Complete mask is 12,230 vec4 words (195,680 bytes: 12,018
+combined-field words + 212 sidecar words), still well under the
+65,536-vec4/1 MiB slot limit. The 192-byte \code{DynamicSdfBodyGpu} record
+and the combined-field packing are unchanged; the shader accepts sidecar
+versions 1.5--2.5.
+
+\section{Human Character Studio integration}
+\label{sec:studio}
+
+The existing Skin Editor is extended in place with grouped sliders for the
+seven new global controls, seven new regional texture controls plus regional
+thickness, and an inspection-mode selector with a channel legend. Every
+control marks the appropriate all-region or per-region dirty mask and commits
+through \code{commitAnatomyEdit()}, so the sidecar is rebuilt and uploaded to
+the GPU like every other edit. New fields are included in profile JSON,
+validation, default migration for older documents and the content hash.
+Visualization modes also appear in the existing Visualization Modes combo.
+
+\section{Validation, comparisons and performance}
+\label{sec:validation}
+
+\paragraph{Automated contracts.}
+The CPU suites were extended and rerun with zero failures:
+\code{human_anatomy_test} now performs 1,602 checks (v2 sidecar layout and
+decode parity, new global/regional defaults, sanitization and validation,
+profile serialization/hash/default migration, wrinkle-family and tension
+behaviour, seven inspection modes and shader source contracts);
+\code{human_character_test} performs 1,702 checks;
+\code{human_anatomy_validation_test} performs 531 checks;
+\code{scene_document_test} performs 399 checks. The frozen water-only flat
+SPIR-V SHA-256 remains
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1}.
+The debug build completes with zero warnings.
+
+\paragraph{Maximum-mode capture matrix.}
+All visual comparisons are rendered headlessly in Maximum graphics mode
+(\code{VULKAN_GRAPHICS_QUALITY=maximum}) with the
+\code{human-anatomy-validation} scene. Before captures were produced from the
+prior committed baseline (\code{6dad0201}) into
+\code{logs/human-procedural-skin-material/before/}: the full 36-view suite
+and the preserved first 49 sweep frames. Skin-phase after captures under
+\code{logs/human-procedural-skin-material/after/} include the same 36
+cameras, the full 72-frame batched skin sweep (the original 49 frames plus 14
+new-control low/high pairs, the seven skin inspection modes and grazing and
+backlit lighting frames), plus repeated-capture stability checks. For the
+final combined HEAD, Maximum-mode captures were repeated under
+\code{logs/human-procedural-skin-material/final/}: the 54-view catalogue
+(36 baseline views + 18 appended eyelid/canthus/eyelash/nail views) and the
+88-frame batched sweep (the 72 skin frames plus 16 eye/nail state frames).
+Representative close-ups cover forehead, nose, cheeks, eyelids, hands,
+fingers, forearms, chest/torso, shoulder/arm and leg plus multi-tone,
+side/three-quarter, grazing and backlit configurations.
+
+\paragraph{CPU cost measurement.}
+The audit probe
+\code{logs/human-procedural-skin-material/audit/perf_probe.cpp} (compiled
+from the sources, log \code{perf_probe_v2.log}) measured at the skin-v2 phase
+1,282 primitives built in 1.423\,ms, the Complete mask keeping 458 primitives
+in 23 domains / 18 surface groups with 1,465 swept segments, 10,454
+combined-field words packed in 0.078\,ms plus the 212-word v2 sidecar
+appended in 0.077\,ms (10,666 words / 170,656\,B), and a CPU mirror query
+average of 29.58\,$\mu$s (134.6 evaluated primitives, 209.9 visited BVH
+nodes); geometry counts and packing were unchanged from the baseline and
+only the sidecar grew by 72 vec4 words (1,152\,B). Re-running the same probe
+on the final combined HEAD (log \code{perf_probe_final.log}) measured 1,318
+primitives built in 1.412\,ms, the Complete mask keeping 494 primitives in
+23 domains / 18 surface groups with 1,753 swept segments, 12,018
+combined-field words packed in 0.099\,ms plus the 212-word sidecar appended
+in 0.090\,ms (12,230 words / 195,680\,B), and a CPU mirror query average of
+16.227\,$\mu$s (90.25 evaluated primitives, 187.38 visited BVH nodes). The
+geometry increase comes from the later eyelid/eyelash/nail upgrades on the
+same 212-word sidecar.
+
+\paragraph{Rendered-image results.}
+All captures completed cleanly with no validation errors or device-loss
+messages. The 36-view Maximum suite took 144.7\,s of offline render wall time
+and produced 40,099,739 bytes of PNG images; mean per-frame readback was
+3.979\,s (max 7.921\,s) versus the baseline 3.979\,s mean and 7.926\,s max,
+so the added procedural skin evaluation did not measurably increase the
+complete-suite GPU frame cost. Against the baseline 36-view captures the
+mean absolute pixel difference was 2.673 (maximum view mean 8.409), with the
+largest changes confined to high-magnification skin/eye/nail close-ups where
+the old blocky value-noise pores were replaced by round cellular detail and
+coherent micro-normal relief. Visual inspection of the rendered cheek,
+forehead, finger, hand and full-view images confirmed that the old lattice
+stair-stepping is gone, pores read as small rounded depressions with sparse
+follicles rather than square blobs, tone transitions stay restrained, and
+the body-level views remain coherent.
+
+The 72-frame batched sweep completed in 251.7\,s with mean readback 3.478\,s
+(max 9.209\,s, below the 49-frame baseline max of 9.175\,s by only about one
+percent). The 49 preserved frames had mean absolute before/after difference
+2.051 (max frame mean 13.846). Paired sweep differences (mean absolute over
+1280x720 RGB) were: melanin low/high 98.952 (changed fraction 1.000), SSS
+low/high 16.976, oiliness low/high 0.787, roughness low/high 0.404, pore
+size low/high 0.541 (nose 0.451), wrinkle low/high 0.256, key-light
+left/right 7.942, top/right 9.156 and cheek-side/grazing 3.559. For the new
+controls: pore frequency low/high 0.290, pore intensity 0.176, micro-normal
+strength 1.087 (11.8\% pixels changed), fine detail scale 1.188 (12.0\%
+pixels changed), macro colour variation 2.653 (62.6\% pixels changed),
+follicle intensity 0.461 (6.9\% pixels changed) and freckle intensity 0.477
+(5.9\% pixels changed). The seven inspection-mode frames and the grazing and
+backlit eyelid frames were also visually inspected: albedo shows the unlit
+melanin palette, pores/freckles/follicles separate cleanly into their
+channels, roughness and SSS show spatially coherent fields, and the regional
+view preserves anatomical region structure.
+
+On the final combined HEAD the 54-view Maximum suite completed all
+54 frames in 217.971\,s wall time (0
+skipped, 55,195,582 bytes / 52.639\,MiB; mean readback
+4.013\,s, max 7.995\,s on \code{closeup-eye-side-profile}; clean
+log). The first 36 frames averaged 3.640\,s readback (max
+7.522\,s on \code{closeup-eye-three-quarter}). Against the skin-phase
+36-view captures the mean absolute pixel difference over those 36 cameras
+was 1.325 (maximum view mean 5.706 on
+\code{closeup-eye-front}), reflecting the final ridge-fade adjustment and the
+appended eyelid/eyelash/nail geometry updated on the same HEAD. The final
+88-frame sweep completed in 376.777\,s (0
+skipped; mean readback 4.259\,s, max 9.990\,s on sweep
+frame 19; 79,985,337 bytes; clean log). Its 72 skin frames
+re-exercised the full skin matrix with the final shader and geometry; paired
+mean absolute differences were melanin low/high 99.292 (changed
+fraction 1.000), SSS 16.703, oiliness 1.151, roughness
+0.397, pore size 0.513 (nose 0.452), wrinkle
+0.256, pore frequency 0.284, pore intensity 0.171,
+micro-normal 0.868 (8.1\% pixels changed), fine detail
+1.092 (11.6\%), macro colour 3.357
+(72.5\%), follicle 0.442 (6.2\%) and freckle
+0.535 (6.4\%); key-light left/right 7.948,
+top/right 9.163 and cheek-side/grazing 3.650. The
+remaining 16 frames are the appended eyelid/eyelash/nail states and are
+reported in their task reports.
+
+\paragraph{Stability and CPU/GPU consistency.}
+In the final combined-HEAD stability pass under
+\code{logs/human-procedural-skin-material/final/stability/}, two independent
+runs of both the shaded cheek capture and the \code{skin-pores} inspection
+capture produced byte-identical PNGs and zero pixel difference on both
+pairs (see \code{stability_summary.json} and \code{sha256.txt}): the shaded
+cheek pair SHA-256 is
+\code{026ec94ed8b376d0bbd1fbfe5806b3d9f5ec4037d019baa5c6ba974dcec7874a}
+and the \code{skin-pores} pair SHA-256 is
+\code{f9e5dfc30591fbf1a73556cb739cbd8371541f47892f0ec2c052939bd24e5787}.
+(The skin-v2 phase \code{skin-pores} pair had likewise been byte-identical
+at \code{06924bcb...e0436386b35} before the final ridge-fade/shader
+updates.) Together with the body-local noise coordinates,
+region-independent seed, analytic derivatives and absence of
+frame-time/screen-space inputs, this verifies camera-motion determinism.
+CPU/GPU sidecar parity is covered by the 1,602-check contract suite (v2
+header/global/region/nail-appearance packing, decode helpers and shader
+layout strings), while the rendered low/high sweeps and inspection frames
+demonstrate the GPU consumes those parameters.
+
+\section{Remaining limitations}
+\label{sec:limitations}
+
+\begin{itemize}
+\item The skin detail layers are evaluated in the fragment shader as
+  analytic procedural functions rather than baked textures; this preserves
+  parameter editability and camera-motion stability at the cost of a
+  per-pixel Worley/cellular evaluation on close-up skin pixels. Distance
+  fades suppress the cellular and fine octaves at full-body distances.
+\item Region parameters are stored per anatomical primitive region; smooth
+  transitions rely on the continuous region-independent body-local noise,
+  smooth facial T-zone masks, restrained regional contrasts and the
+  blended SDF anatomy domains. Extreme per-region overrides can still expose
+  a parameter boundary at anatomical domain seams.
+\item Skin is a surface material with wrapped-diffuse and thin-region
+  transmittance approximations; it is not a transport or finite-element
+  dermis simulation. Freckles, follicles and pores are deterministic
+  material patterns, not individual simulated hair shafts.
+\end{itemize}
+
+\end{document}
