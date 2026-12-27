@@ -492,45 +492,97 @@ float smoothProfileAt(const std::vector<float>& profile, float t) {
     return glm::mix(profile[i0], profile[i0 + 1], smooth);
 }
 
+std::vector<float> arcFractions(const std::vector<glm::vec3>& path) {
+    std::vector<float> out(path.size(), 0.0f);
+    if (path.size() < 2) return out;
+    float total = 0.0f;
+    for (size_t i = 1; i < path.size(); ++i)
+        total += glm::length(path[i] - path[i - 1]);
+    if (total < 1.0e-6f) {
+        for (size_t i = 0; i < path.size(); ++i)
+            out[i] = static_cast<float>(i) /
+                     static_cast<float>(path.size() - 1);
+        return out;
+    }
+    float acc = 0.0f;
+    for (size_t i = 1; i < path.size(); ++i) {
+        acc += glm::length(path[i] - path[i - 1]);
+        out[i] = acc / total;
+    }
+    out.back() = 1.0f;
+    return out;
+}
+
+glm::vec3 samplePathUniform(const std::vector<glm::vec3>& path, float u) {
+    if (path.empty()) return glm::vec3(0.0f);
+    if (path.size() == 1) return path.front();
+    const float scaled = clamp01(u) * static_cast<float>(path.size() - 1);
+    const size_t i = std::min<size_t>(static_cast<size_t>(scaled),
+                                      path.size() - 2);
+    return glm::mix(path[i], path[i + 1], scaled - static_cast<float>(i));
+}
+
+float muscleProfileAt(const std::vector<float>& profile, float t,
+                      float bellyLengthScale) {
+    if (profile.empty()) return 1.0f;
+    const float base = smoothProfileAt(profile, t);
+    if (profile.size() < 3 ||
+        std::abs(bellyLengthScale - 1.0f) < 1.0e-4f)
+        return base;
+    size_t peakIndex = 0;
+    for (size_t i = 1; i < profile.size(); ++i) {
+        if (profile[i] > profile[peakIndex]) peakIndex = i;
+    }
+    const float peakT = static_cast<float>(peakIndex) /
+                        static_cast<float>(profile.size() - 1);
+    const float scale = std::clamp(bellyLengthScale, 0.75f, 1.30f);
+    const float sourceT = clamp01(peakT + (t - peakT) / scale);
+    const float warped = smoothProfileAt(profile, sourceT);
+    const float interior = clamp01(std::sin(kPi * clamp01(t)) * 2.2f);
+    return glm::mix(base, warped, interior);
+}
+
 struct CrossAspect {
     float width = 1.0f;      // lateral/tangential radius scale
     float thickness = 0.9f;  // radial/normal radius scale
 };
 
-CrossAspect muscleCrossAspect(const std::string& id) {
-    auto has = [&](const char* token) {
-        return id.find(token) != std::string::npos;
-    };
-    if (has("orbicularis")) return {1.15f, 0.48f};
-    if (has("frontalis") || has("temporalis") || has("zygomaticus") ||
-        has("risorius") || has("buccinator") || has("masseter") ||
-        has("mentalis") || has("depressor") || has("nasalis") ||
-        has("platysma"))
-        return {1.05f, 0.42f};
-    if (has("thenar") || has("hypothenar") || has("interossei") ||
-        has("lumbricals"))
-        return {1.08f, 0.82f};
-    if (has("pectoralis") || has("latissimus") || has("trapezius") ||
-        has("rhomboid") || has("serratus") || has("obliques") ||
-        has("transversus") || has("rectus_abdominis") || has("erector") ||
-        has("multifidus") || has("gluteus") || has("tensor") ||
-        has("sartorius") || has("gracilis") || has("diaphragm") ||
-        has("iliopsoas") || has("adductor") || has("pectineus"))
-        return {1.42f, 0.58f};
-    if (has("forearm") || has("brachioradialis") || has("pronator") ||
-        has("supinator") || has("flexor_") || has("extensor_") ||
-        has("palmaris"))
-        return {1.28f, 0.66f};
-    if (has("tibialis") || has("peroneus") || has("fibularis") ||
-        has("extensor_hallucis") || has("extensor_digitorum_longus") ||
-        has("flexor_digitorum_longus") || has("flexor_hallucis_longus"))
-        return {1.24f, 0.70f};
-    if (has("soleus") || has("gastrocnemius") || has("vastus") ||
-        has("rectus_femoris") || has("biceps_femoris") ||
-        has("semitendinosus") || has("semimembranosus") ||
-        has("biceps_brachii") || has("triceps") || has("deltoid"))
-        return {1.06f, 0.94f};
-    return {1.10f, 0.86f};
+// Cross-section orientation driven by the muscle's fibre architecture and
+// aponeurosis coverage. Flat convergent/pennate sheets become broad and thin;
+// fusiform bellies stay close to circular; sphincters flatten around orifices.
+CrossAspect muscleCrossAspect(const MuscleDefinition& def,
+                              float effectivePennationDeg) {
+    float width = 1.0f;
+    float thickness = 0.90f;
+    switch (def.architecture) {
+        case MuscleArchitecture::Fusiform:
+            width = 1.04f; thickness = 0.94f; break;
+        case MuscleArchitecture::ParallelStrap:
+            width = 1.02f; thickness = 0.72f; break;
+        case MuscleArchitecture::Convergent:
+            width = 1.42f; thickness = 0.56f; break;
+        case MuscleArchitecture::Unipennate:
+            width = 1.18f; thickness = 0.68f; break;
+        case MuscleArchitecture::Bipennate:
+            width = 1.28f; thickness = 0.62f; break;
+        case MuscleArchitecture::Multipennate:
+            width = 1.36f; thickness = 0.58f; break;
+        case MuscleArchitecture::Circular:
+            width = 1.15f; thickness = 0.48f; break;
+        case MuscleArchitecture::Sphincter:
+            width = 1.08f; thickness = 0.44f; break;
+        case MuscleArchitecture::Count:
+            break;
+    }
+    const float flat = clamp01(def.aponeurosisFraction);
+    width *= 1.0f + 0.22f * flat;
+    thickness *= 1.0f - 0.18f * flat;
+    const float s = std::sin(glm::radians(std::clamp(
+        effectivePennationDeg, 0.0f, 55.0f)));
+    width *= 1.0f + 0.22f * s;
+    thickness *= 1.0f - 0.20f * s;
+    return {std::clamp(width, 0.72f, 1.85f),
+            std::clamp(thickness, 0.36f, 1.05f)};
 }
 
 glm::vec3 closestOnSegment(const glm::vec3& p, const glm::vec3& a,
@@ -4898,7 +4950,14 @@ private:
         }
         glm::vec3 v(0.0f, 0.0f, 1.0f);
         if (haveAxis) {
-            const glm::vec3 c = closestOnSegment(p, a, b);
+            // Project onto the infinite limb axis so cross-section frames
+            // stay perpendicular and rotate smoothly past the wrist/ankle
+            // attachments instead of flipping around a clamped joint point.
+            const glm::vec3 axis = b - a;
+            const float axisLen2 = glm::dot(axis, axis);
+            const glm::vec3 c = axisLen2 > 1.0e-8f
+                ? a + axis * (glm::dot(p - a, axis) / axisLen2)
+                : a;
             v = p - c;
         } else if (characterRegionIsFacial(region) ||
                    region == CharacterRegion::Head) {
@@ -4935,6 +4994,14 @@ private:
 
     void buildDynamicMuscles() {
         const BodyProportions& prop = profile.proportions;
+        const float bellyLengthScale =
+            std::clamp(profile.muscleBellyLengthScale, 0.75f, 1.30f);
+        const float pennationScale =
+            std::clamp(profile.musclePennationScale, 0.50f, 1.50f);
+        const auto smooth01 = [](float a, float b, float x) {
+            const float t = clamp01((x - a) / std::max(b - a, 1.0e-5f));
+            return t * t * (3.0f - 2.0f * t);
+        };
         for (size_t muscleIndex = 0; muscleIndex < muscles.size();
              ++muscleIndex) {
             const MuscleDefinition& def = muscles[muscleIndex];
@@ -4967,8 +5034,6 @@ private:
                 activationValue = std::max(activationValue, breathingValue * 0.85f);
             }
             if (activationValue < 0.0f) {
-                // Pose-derived activation: muscles shorten (d1 < d0) when a
-                // joint flexes; add resting tone from the profile.
                 const float shortened = clamp01((1.0f - stretchRatio) * 2.2f);
                 activationValue = clamp01(
                     std::max(def.restingActivation,
@@ -4978,98 +5043,221 @@ private:
             const float a = clamp01(activationValue);
             const float contractionRange = profile.muscleContractionRangeFor(
                 def.id, def.contractionRange);
-            const float activeShorten = std::clamp(
-                1.0f - contractionRange * a * 0.55f, 0.65f, 1.0f);
-            const float volumeScale = std::sqrt(std::max(0.1f,
+            const float volumeFactor = std::sqrt(std::max(0.1f,
                 profile.muscleVolumeScaleFor(
                     def.id, prop.muscleVolumeForSide(muscleIsLeft(def)))));
             const float radiusOverride = profile.muscleRadiusScaleFor(def.id);
-            const float radialScale = std::clamp(
-                volumeScale * (1.0f + 0.10f * (profile.muscleTone - 0.5f)) /
-                    std::sqrt(std::max(0.30f, stretchRatio * activeShorten)),
-                0.45f, 2.4f);
+            const float toneScale = 1.0f + 0.10f *
+                (profile.muscleTone - 0.5f);
+            const float effectivePennationDeg = std::clamp(
+                def.fiberAngleDeg * pennationScale, 0.0f, 60.0f);
+            const float cosPennation =
+                std::cos(glm::radians(effectivePennationDeg));
+            const float sinPennation =
+                std::sin(glm::radians(effectivePennationDeg));
 
-            // Smooth Catmull-Rom resampling of the anatomical trajectory. The
-            // sample count is a deterministic function of the definition so
-            // activation/pose updates remain continuous.
+            const float bellyStart = std::clamp(def.proximalTendonFraction,
+                                                0.0f, 0.42f);
+            const float distalTendon = std::clamp(def.distalTendonFraction,
+                                                  0.0f, 0.42f);
+            const float bellyEnd = 1.0f - distalTendon;
+            const float bellySpan = std::max(0.18f, bellyEnd - bellyStart);
+            const float bellyCenter = bellyStart + 0.5f * bellySpan;
+
+            // Contraction shortens the contractile belly along its actual
+            // anatomical arc while proximal/distal tendon transitions stay
+            // attached to their bone/fascia landmarks. The warp is a smooth
+            // material-coordinate compression about the belly centre; it is
+            // NOT a straight-chord pull, so intermediate waypoints and joint
+            // wrapping remain on the anatomical route.
+            const float shortenAmount = std::clamp(
+                contractionRange * a * 1.15f *
+                    (0.72f + 0.28f * cosPennation),
+                0.0f, 0.55f);
+            const auto warpU = [&](float u) {
+                const float uc = clamp01(u);
+                if (uc <= bellyStart || uc >= bellyEnd) return uc;
+                const float x = clamp01((uc - bellyCenter) /
+                                        (0.5f * bellySpan) * 0.5f + 0.5f) *
+                                    2.0f - 1.0f;
+                // Monotonic belly material warp with zero displacement at the
+                // myotendinous junctions; the quartic envelope concentrates
+                // shortening in the central belly and leaves a nearly rigid
+                // tendon attachment zone. Endpoints map exactly to +/-1.
+                const float xSrc = x - shortenAmount *
+                    ((7.0f / 15.0f) * x - (2.0f / 3.0f) * x * x * x +
+                     (1.0f / 5.0f) * x * x * x * x * x);
+                return clamp01(bellyCenter +
+                               0.5f * bellySpan * xSrc);
+            };
+            const auto tendonWeightAt = [&](float u) {
+                float w = 0.0f;
+                if (bellyStart > 1.0e-4f && u < bellyStart)
+                    w = std::max(w, 1.0f -
+                        smooth01(0.0f, bellyStart, u));
+                if (distalTendon > 1.0e-4f && u > bellyEnd)
+                    w = std::max(w, 1.0f -
+                        smooth01(0.0f, distalTendon, 1.0f - u));
+                return clamp01(w);
+            };
+
+            // Bone-blended anatomical control points; attachments are exact.
+            const std::vector<float> restFractions = arcFractions(def.restPath);
+            std::vector<glm::vec3> posedControl;
+            posedControl.reserve(def.restPath.size());
+            for (size_t i = 0; i < def.restPath.size(); ++i) {
+                glm::vec3 p = blendBonePoint(def.restPath[i],
+                                             restFractions[i],
+                                             def.originBone,
+                                             def.insertionBone);
+                if (i == 0) p = posedOrigin;
+                if (i + 1 == def.restPath.size()) p = posedInsertion;
+                posedControl.push_back(p);
+            }
+            posedControl.front() = posedOrigin;
+            posedControl.back() = posedInsertion;
             const int baseSamples = std::clamp<int>(
                 static_cast<int>(def.restPath.size()) * 2 - 1, 7, 11);
             const int sampleCount = std::clamp<int>(
                 static_cast<int>(std::lround(
                     static_cast<float>(baseSamples) *
                     std::clamp(profile.anatomyDetail, 0.4f, 1.0f))),
-                5, 11);
-            const std::vector<glm::vec3> restPath =
-                resamplePath(def.restPath, sampleCount);
-            const CrossAspect aspect = muscleCrossAspect(def.id);
-            std::vector<glm::vec3> posedPath(static_cast<size_t>(sampleCount));
+                7, 11);
+            // Smooth 25-point rest/posed parameter curves. restSmooth supplies
+            // the rest material metric; posedSmooth supplies the articulated
+            // anatomical route along which the contraction warp samples.
+            const std::vector<glm::vec3> restSmooth =
+                resamplePath(def.restPath, 25);
+            const std::vector<glm::vec3> posedSmooth =
+                resamplePath(posedControl, 25);
+            const CrossAspect aspect =
+                muscleCrossAspect(def, effectivePennationDeg);
+
+            std::vector<CharacterSweepSample> stations;
+            stations.reserve(static_cast<size_t>(sampleCount));
+            std::vector<float> stationRadial;
+            std::vector<float> stationTendon;
+            std::vector<float> stationU;
+            stationRadial.reserve(static_cast<size_t>(sampleCount));
+            stationTendon.reserve(static_cast<size_t>(sampleCount));
+            stationU.reserve(static_cast<size_t>(sampleCount));
             for (int i = 0; i < sampleCount; ++i) {
-                const float t = static_cast<float>(i) /
+                const float u = static_cast<float>(i) /
                                 static_cast<float>(sampleCount - 1);
-                glm::vec3 p = blendBonePoint(restPath[static_cast<size_t>(i)], t,
-                                             def.originBone, def.insertionBone);
-                if (i > 0 && i + 1 < sampleCount) {
-                    // Contraction pulls the bowed belly toward the straight
-                    // chord, shortening the muscle while preserving endpoints.
-                    const glm::vec3 chord = glm::mix(posedOrigin, posedInsertion, t);
-                    p = glm::mix(p, chord, (1.0f - activeShorten) * 0.55f *
-                                               std::sin(kPi * t));
+                const float uSrc = warpU(u);
+                const float tendonW = tendonWeightAt(u);
+                glm::vec3 p = samplePathUniform(posedSmooth, uSrc);
+                if (i == 0) p = posedOrigin;
+                if (i == sampleCount - 1) p = posedInsertion;
+
+                // Local longitudinal stretch (articulation + contraction)
+                // relative to the rest material metric, used for controlled
+                // approximate volume preservation along the anatomical route.
+                const float du = 0.025f;
+                const float u0 = std::max(0.0f, u - du);
+                const float u1 = std::min(1.0f, u + du);
+                const float s0 = warpU(u0);
+                const float s1 = warpU(u1);
+                const float posedLen = glm::length(
+                    samplePathUniform(posedSmooth, s1) -
+                    samplePathUniform(posedSmooth, s0));
+                const float restLen = glm::length(
+                    samplePathUniform(restSmooth, u1) -
+                    samplePathUniform(restSmooth, u0));
+                const float localStretch = std::clamp(
+                    posedLen / std::max(restLen, 1.0e-5f), 0.25f, 2.5f);
+
+                float profileValue = muscleProfileAt(def.bellyProfile, u,
+                                                     bellyLengthScale);
+                // Circular/sphincter muscles retain a fuller ring profile
+                // round the orifice rather than tapering to a tendon point.
+                if (def.architecture == MuscleArchitecture::Circular ||
+                    def.architecture == MuscleArchitecture::Sphincter) {
+                    profileValue = glm::mix(profileValue, 0.86f, 0.45f);
                 }
-                posedPath[static_cast<size_t>(i)] = p;
+                // Tendons are much stiffer than the contractile belly: their
+                // radius responds weakly to articulation and never to the
+                // contractile compression warp. Inside the contractile belly
+                // the local material compression plus the activation-driven
+                // shortening envelope gives a controlled uniform thickening
+                // (no thinning near the myotendinous junctions).
+                const float bellyShortening = std::clamp(
+                    contractionRange * a * 0.50f *
+                        (0.72f + 0.28f * cosPennation),
+                    0.0f, 0.30f);
+                const float uniformBellyStretch = 1.0f - bellyShortening;
+                const float bellyWeight = 1.0f - tendonW;
+                const float targetStretch =
+                    std::min(localStretch, uniformBellyStretch);
+                const float effectiveStretch = glm::mix(
+                    localStretch, targetStretch, bellyWeight);
+                const float stretchExponent = -0.5f;
+                float radial = def.baseRadius * radiusOverride * volumeFactor *
+                    toneScale * profileValue *
+                    std::pow(std::max(effectiveStretch, 0.25f),
+                             stretchExponent);
+                // Pennation redirects fibre shortening into radial thickening
+                // of the mid-belly; the term is smooth and decreases in the
+                // tendon transitions.
+                if (sinPennation > 0.01f) {
+                    const float q = clamp01((u - bellyStart) / bellySpan);
+                    radial *= 1.0f + 0.10f * sinPennation * a *
+                        std::sin(kPi * q) * (1.0f - tendonW);
+                }
+                // Broad attachments flare tangentially near their footprint;
+                // compact tendinous attachments do not.
+                const float extent = u < 0.5f
+                    ? glm::length(def.originAttachmentExtent)
+                    : glm::length(def.insertionAttachmentExtent);
+                const float extentRatio = std::clamp(
+                    extent / std::max(def.baseRadius, 1.0e-4f), 0.0f, 1.5f);
+                const float endWeight = std::exp(-std::pow(
+                    std::min(u, 1.0f - u) / 0.12f, 2.0f));
+                const float flare = 1.0f + 0.28f * extentRatio * endWeight;
+                const float widthR = std::max(radial * aspect.width * flare,
+                                              0.0008f);
+                const float thickR = std::max(radial * aspect.thickness,
+                                              0.0008f);
+                CharacterSweepSample sample;
+                sample.position = p;
+                sample.radii = glm::vec2(widthR, thickR);
+                sample.normal = radialNormal(def.region, p);
+                stations.push_back(sample);
+                stationRadial.push_back(radial);
+                stationTendon.push_back(tendonW);
+                stationU.push_back(u);
             }
-            posedPath.front() = posedOrigin;
-            posedPath.back() = posedInsertion;
 
             // Superficial muscle bellies locally modulate the existing skin
-            // envelope (no extra skin primitives). Facial groups stay driven
-            // by the facial expression rig instead of adding bulk here.
+            // envelope with the actual contractile-belly stations (no extra
+            // skin primitives); tendinous ends and facial groups are excluded.
             const bool facialRegion = characterRegionIsFacial(def.region) ||
                                       def.region == CharacterRegion::Head;
             if (def.depthLayer == 0u && !facialRegion &&
-                posedPath.size() >= 2) {
+                stations.size() >= 2u) {
                 const float effort = std::max(
                     0.0f, a - std::min(a, def.restingActivation));
                 if (effort > 1.0e-4f) {
-                    const float influenceRadius = std::max(
-                        0.004f, def.baseRadius * radiusOverride * volumeScale);
-                    for (size_t pi = 0; pi + 1 < posedPath.size(); ++pi) {
+                    for (size_t pi = 0; pi + 1 < stations.size(); ++pi) {
+                        const float tendon = std::max(stationTendon[pi],
+                                                      stationTendon[pi + 1]);
+                        if (tendon > 0.55f) continue;
+                        const float bellyWeight = 1.0f - tendon;
+                        const float radius = 0.5f *
+                            (stationRadial[pi] + stationRadial[pi + 1]) *
+                            std::sqrt(std::max(0.2f,
+                                aspect.width * aspect.thickness));
                         MuscleSkinInfluence inf;
                         inf.region = def.region;
-                        inf.a = posedPath[pi];
-                        inf.b = posedPath[pi + 1];
-                        inf.radius = influenceRadius;
-                        inf.activation = effort;
+                        inf.a = stations[pi].position;
+                        inf.b = stations[pi + 1].position;
+                        inf.radius = std::max(0.0035f, radius);
+                        inf.activation = effort * bellyWeight;
                         muscleSkinInfluences.push_back(inf);
                     }
                 }
             }
 
-            // Swept belly: elliptical/asymmetric cross-section along the
-            // curved path with mid-belly activation bulge and tapered ends.
-            std::vector<CharacterSweepSample> stations;
-            stations.reserve(static_cast<size_t>(sampleCount));
-            for (int i = 0; i < sampleCount; ++i) {
-                const float t = static_cast<float>(i) /
-                                static_cast<float>(sampleCount - 1);
-                const float belly = std::sin(kPi * t);
-                float r = def.baseRadius * radiusOverride *
-                    smoothProfileAt(def.bellyProfile, t) * radialScale;
-                if (def.layer == AnatomicalLayer::Muscle && def.depthLayer == 0)
-                    r *= 1.02f;
-                // Activation and pennation concentrate radial swelling in the
-                // mid-belly rather than uniformly scaling the whole chain.
-                const float activationBulge = 1.0f + 0.12f * a * belly;
-                const float pennation = 1.0f +
-                    0.0012f * std::abs(def.fiberAngleDeg) * belly;
-                r *= activationBulge * pennation;
-                CharacterSweepSample sample;
-                sample.position = posedPath[static_cast<size_t>(i)];
-                sample.radii = glm::vec2(std::max(r * aspect.width, 0.0008f),
-                                         std::max(r * aspect.thickness, 0.0008f));
-                sample.normal = radialNormal(def.region,
-                                             posedPath[static_cast<size_t>(i)]);
-                stations.push_back(sample);
-            }
             const float blend = (def.region == CharacterRegion::Face ||
                                  def.region == CharacterRegion::Mouth ||
                                  def.region == CharacterRegion::Nose ||
@@ -5416,7 +5604,10 @@ private:
     // pose-derived contraction without adding one skin primitive per muscle.
     void applyMuscleSkinContours() {
         if (muscleSkinInfluences.empty()) return;
-        const float maxShift = 0.0045f;
+        const float influenceScale =
+            std::clamp(profile.muscleSkinInfluence, 0.0f, 1.50f);
+        if (influenceScale <= 1.0e-4f) return;
+        const float maxShift = 0.0045f * std::min(influenceScale, 1.5f);
         const auto smooth = [](float x) {
             const float t = clamp01(x);
             return t * t * (3.0f - 2.0f * t);
@@ -5424,18 +5615,22 @@ private:
         const auto displacementAt = [&](CharacterRegion region,
                                         const glm::vec3& p) {
             glm::vec3 total(0.0f);
+            const glm::vec3 outward = radialNormal(region, p);
             for (const MuscleSkinInfluence& inf : muscleSkinInfluences) {
                 if (inf.region != region || inf.activation <= 0.0f) continue;
                 const glm::vec3 q = closestOnSegment(p, inf.a, inf.b);
-                const glm::vec3 delta = p - q;
-                const float dist = glm::length(delta);
-                const float reach = std::max(0.050f, inf.radius * 2.6f);
+                const float dist = glm::length(p - q);
+                // The reach follows the local belly radius instead of one
+                // fixed 5 cm halo, keeping neighbouring muscle compartments
+                // from dragging the skin together.
+                const float reach = std::max(0.032f, inf.radius * 3.2f);
                 if (dist >= reach) continue;
                 const float falloff = 1.0f - smooth(dist / reach);
-                const glm::vec3 dir = dist > 1.0e-4f
-                    ? delta / dist
-                    : radialNormal(region, p);
-                total += dir * (inf.activation * inf.radius * 0.105f * falloff);
+                // Push predominantly along the anatomical outward normal so
+                // activation produces a controlled surface contour rather
+                // than a sideways lump or a spherical bulge.
+                total += outward * (inf.activation * inf.radius * 0.16f *
+                                    falloff * influenceScale);
             }
             const float len = glm::length(total);
             if (len > maxShift) total *= maxShift / len;
@@ -5452,8 +5647,16 @@ private:
                 const glm::vec3 oldCenter = p.center;
                 const glm::quat rot = glm::normalize(p.rotation);
                 const glm::quat invRot = glm::conjugate(rot);
-                const glm::vec3 centerDelta =
-                    displacementAt(p.region, oldCenter);
+                // Average the local contour shift over the sweep so a muscle
+                // belly near one end of a long skin loft still translates
+                // the primitive aggregate centre and local samples coherently.
+                glm::vec3 centerDelta(0.0f);
+                for (const CharacterSweepSample& sample : p.sweep) {
+                    const glm::vec3 worldOld =
+                        oldCenter + rot * sample.position;
+                    centerDelta += displacementAt(p.region, worldOld);
+                }
+                centerDelta /= static_cast<float>(p.sweep.size());
                 p.center = oldCenter + centerDelta;
                 for (CharacterSweepSample& sample : p.sweep) {
                     const glm::vec3 worldOld =

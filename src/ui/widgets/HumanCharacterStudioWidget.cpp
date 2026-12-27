@@ -554,6 +554,21 @@ void HumanCharacterStudioWidget::renderMuscleEditor() {
     selectedMuscle_ = std::clamp(selectedMuscle_, 0,
                                  static_cast<int>(muscles.size()) - 1);
     const MuscleDefinition& muscle = muscles[static_cast<size_t>(selectedMuscle_)];
+    bool globalChanged = false;
+    ImGui::TextDisabled("Global musculature architecture");
+    globalChanged |= ImGui::SliderFloat("Belly Length Scale",
+        &profile.muscleBellyLengthScale, 0.75f, 1.30f, "%.2f");
+    globalChanged |= ImGui::SliderFloat("Pennation Scale",
+        &profile.musclePennationScale, 0.50f, 1.50f, "%.2f");
+    globalChanged |= ImGui::SliderFloat("Skin Contour Influence",
+        &profile.muscleSkinInfluence, 0.0f, 1.50f, "%.2f");
+    globalChanged |= ImGui::SliderFloat("Muscle Tone",
+        &profile.muscleTone, 0.0f, 1.0f, "%.2f");
+    globalChanged |= ImGui::SliderFloat("Resting Activation",
+        &profile.restingMuscleActivation, 0.0f, 1.0f, "%.2f");
+    if (globalChanged)
+        controller_->commitAnatomyEdit(kAllCharacterRegionsMask);
+    ImGui::Separator();
     if (ImGui::BeginCombo("Selected Muscle", muscle.displayName.c_str())) {
         for (size_t i = 0; i < muscles.size(); ++i) {
             if (ImGui::Selectable(muscles[i].displayName.c_str(),
@@ -563,8 +578,21 @@ void HumanCharacterStudioWidget::renderMuscleEditor() {
         ImGui::EndCombo();
     }
     ImGui::TextDisabled("Stable id: %s", muscle.id.c_str());
-    ImGui::Text("Region: %s   Depth layer: %u",
-                characterRegionDisplayName(muscle.region), muscle.depthLayer);
+    ImGui::Text("Region: %s   Depth layer: %u   Architecture: %s",
+                characterRegionDisplayName(muscle.region), muscle.depthLayer,
+                muscleArchitectureName(muscle.architecture));
+    ImGui::Text("Origin footprint: (%.3f, %.3f, %.3f) m   Insertion: "
+                "(%.3f, %.3f, %.3f) m",
+                muscle.originAttachmentExtent.x,
+                muscle.originAttachmentExtent.y,
+                muscle.originAttachmentExtent.z,
+                muscle.insertionAttachmentExtent.x,
+                muscle.insertionAttachmentExtent.y,
+                muscle.insertionAttachmentExtent.z);
+    ImGui::Text("Tendon fractions: proximal %.2f  distal %.2f  "
+                "aponeurosis %.2f",
+                muscle.proximalTendonFraction, muscle.distalTendonFraction,
+                muscle.aponeurosisFraction);
     ImGui::Text("Origin bone: %s  local (%.3f, %.3f, %.3f)",
                 characterBoneDisplayName(muscle.originBone),
                 muscle.originLocal.x, muscle.originLocal.y,

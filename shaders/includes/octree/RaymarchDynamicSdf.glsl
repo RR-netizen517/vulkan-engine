@@ -872,7 +872,12 @@ float rmCharSweptTube(vec3 q, uint sweepBase, uint start, uint count,
         float uz = z / capZ;
         float k0 = sqrt(cross * cross + uz * uz);
         float radial = min(cap, capZ);
-        best = min(best, (k0 - 1.0) * radial);
+        float taperSlope = max(abs(bw.w - aw.w), abs(ub.w - ua.w)) *
+                           inversesqrt(max(l2, 1.0e-12));
+        float dRaw = (k0 - 1.0) * radial;
+        float taperK = taperSlope / max(radial, 1.0e-6);
+        best = min(best, dRaw /
+                   (1.0 + min(max(taperK * dRaw, 0.0), 0.25)));
     }
     return best;
 }

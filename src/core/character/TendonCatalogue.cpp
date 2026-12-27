@@ -163,6 +163,53 @@ void addOne(std::vector<TendonDefinition>& out, const std::string& id,
     out.push_back(std::move(def));
 }
 
+std::vector<glm::vec3> anatomicalTendonPath(const std::string& base,
+                                           const glm::vec3& origin,
+                                           const glm::vec3& insertion,
+                                           const glm::vec3& bow) {
+    auto path = [&](std::initializer_list<glm::vec3> guides) {
+        std::vector<glm::vec3> out;
+        out.push_back(origin);
+        for (const glm::vec3& g : guides) out.push_back(g);
+        out.push_back(insertion);
+        return out;
+    };
+    if (base == "achilles")
+        return path({{0.09f, 0.27f, -0.060f}, {0.09f, 0.20f, -0.064f},
+                     {0.092f, 0.13f, -0.060f}, {0.092f, 0.08f, -0.056f}});
+    if (base == "biceps")
+        return path({{0.218f, 1.225f, 0.030f}, {0.224f, 1.205f, 0.026f}});
+    if (base == "triceps")
+        return path({{0.206f, 1.235f, -0.038f}, {0.202f, 1.21f, -0.034f}});
+    if (base == "patellar")
+        return path({{0.09f, 0.475f, 0.054f}, {0.09f, 0.455f, 0.049f}});
+    if (base == "quadriceps")
+        return path({{0.09f, 0.57f, 0.045f}, {0.09f, 0.54f, 0.053f}});
+    if (base == "wrist_flexor_bundle")
+        return path({{0.198f, 1.01f, 0.020f}, {0.204f, 0.98f, 0.016f},
+                     {0.209f, 0.955f, 0.010f}});
+    if (base == "wrist_extensor_bundle")
+        return path({{0.224f, 1.01f, -0.022f}, {0.216f, 0.98f, -0.022f},
+                     {0.210f, 0.96f, -0.018f}});
+    if (base == "supraspinatus")
+        return path({{0.165f, 1.495f, -0.012f}, {0.19f, 1.485f, -0.005f},
+                     {0.208f, 1.477f, 0.0f}});
+    if (base == "infraspinatus")
+        return path({{0.172f, 1.447f, -0.056f}, {0.194f, 1.454f, -0.034f},
+                     {0.208f, 1.459f, -0.022f}});
+    if (base == "subscapularis")
+        return path({{0.152f, 1.44f, 0.018f}, {0.176f, 1.452f, 0.022f},
+                     {0.192f, 1.46f, 0.024f}});
+    if (base == "teres_minor")
+        return path({{0.188f, 1.425f, -0.052f}, {0.204f, 1.44f, -0.034f}});
+    if (base == "biceps_long_head")
+        return path({{0.168f, 1.465f, 0.018f}, {0.178f, 1.44f, 0.032f},
+                     {0.184f, 1.416f, 0.030f}});
+    if (base == "plantar_fascia_tendon")
+        return path({{0.09f, 0.030f, -0.010f}, {0.092f, 0.024f, 0.022f}});
+    return makePath(origin, insertion, bow);
+}
+
 void addBilateral(std::vector<TendonDefinition>& out, const char* base,
                   const char* display, const char* relatedMuscle,
                   CharacterRegion regionLeft,
@@ -172,8 +219,8 @@ void addBilateral(std::vector<TendonDefinition>& out, const char* base,
                   const glm::vec3& insertionWorld, const glm::vec3& bow,
                   float radius, float restTension, float stiffness,
                   bool wrapsJoint, int samples = 5) {
-    const std::vector<glm::vec3> leftPath =
-        makePath(originWorld, insertionWorld, bow, samples);
+    std::vector<glm::vec3> leftPath =
+        anatomicalTendonPath(base, originWorld, insertionWorld, bow);
     addOne(out, std::string("tendon.") + base + ".left",
            std::string(display) + " Left", relatedMuscle, regionLeft,
            restWorld, originBoneLeft, originWorld, insertionBoneLeft,

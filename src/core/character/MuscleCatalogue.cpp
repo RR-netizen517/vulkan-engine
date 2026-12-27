@@ -15,6 +15,18 @@ namespace {
 
 enum class ProfileKind { Fusiform, Strap, Convergent, Pennate, Sphincter, LongStrap };
 
+MuscleArchitecture architectureForProfile(ProfileKind kind) {
+    switch (kind) {
+        case ProfileKind::Fusiform: return MuscleArchitecture::Fusiform;
+        case ProfileKind::Strap: return MuscleArchitecture::ParallelStrap;
+        case ProfileKind::Convergent: return MuscleArchitecture::Convergent;
+        case ProfileKind::Pennate: return MuscleArchitecture::Bipennate;
+        case ProfileKind::Sphincter: return MuscleArchitecture::Sphincter;
+        case ProfileKind::LongStrap: return MuscleArchitecture::ParallelStrap;
+    }
+    return MuscleArchitecture::Fusiform;
+}
+
 const std::vector<float>& profileFor(ProfileKind kind) {
     static const std::vector<float> kFusiform = {0.35f, 0.78f, 1.0f, 0.80f, 0.38f};
     static const std::vector<float> kStrap = {0.62f, 0.92f, 1.0f, 0.92f, 0.68f};
@@ -131,20 +143,6 @@ glm::vec3 toBoneLocal(const std::array<glm::mat4, kCharacterBoneCount>& restWorl
     return glm::vec3(inv * glm::vec4(worldPoint, 1.0f));
 }
 
-std::vector<glm::vec3> makePath(const glm::vec3& origin,
-                                const glm::vec3& insertion,
-                                const glm::vec3& bow) {
-    std::vector<glm::vec3> path;
-    path.reserve(5);
-    for (int i = 0; i < 5; ++i) {
-        const float t = static_cast<float>(i) / 4.0f;
-        glm::vec3 p = glm::mix(origin, insertion, t);
-        p += bow * std::sin(glm::pi<float>() * t);
-        path.push_back(p);
-    }
-    return path;
-}
-
 float pathSideSign(const std::string& id) {
     const std::string suffix = ".right";
     if (id.size() >= suffix.size() &&
@@ -184,848 +182,366 @@ std::vector<glm::vec3> buildAnatomicalPath(const glm::vec3& origin,
     return path;
 }
 
-// Builds a deterministic muscle-specific trajectory from the rest-space
-// origin/insertion chord plus global and side-signed lateral offset vectors.
-// The side sign mirrors every lateral term so left/right trajectories remain
-// exact reflections; endpoints are always the calibrated attachments.
-std::vector<glm::vec3> makeAnatomicalPath(const std::string& id,
-                                          const glm::vec3& origin,
-                                          const glm::vec3& insertion,
-                                          const glm::vec3& bow,
-                                          float sideSign) {
+struct MuscleRouteSpec {
+    const char* id;
+    std::vector<glm::vec3> guides;
+};
+
+const std::vector<MuscleRouteSpec>& anatomicalRoutes() {
+    static const std::vector<MuscleRouteSpec> routes = {
+        {"pectoralis_major", {{0.0650f, 1.4620f, 0.1020f}, {0.1050f, 1.4560f, 0.0850f}, {0.1480f, 1.4460f, 0.0580f}}},
+        {"pectoralis_major_clavicular", {{0.0950f, 1.4970f, 0.0680f}, {0.1220f, 1.4860f, 0.0740f}, {0.1520f, 1.4720f, 0.0580f}, {0.1760f, 1.4580f, 0.0400f}}},
+        {"pectoralis_major_sternocostal", {{0.0600f, 1.4270f, 0.1030f}, {0.1000f, 1.4280f, 0.0920f}, {0.1450f, 1.4320f, 0.0600f}, {0.1780f, 1.4330f, 0.0360f}}},
+        {"pectoralis_major_abdominal", {{0.0750f, 1.3200f, 0.0920f}, {0.1050f, 1.3550f, 0.0820f}, {0.1400f, 1.3900f, 0.0600f}, {0.1760f, 1.4120f, 0.0340f}}},
+        {"pectoralis_minor", {{0.1000f, 1.4080f, 0.0680f}, {0.1200f, 1.4350f, 0.0520f}, {0.1330f, 1.4550f, 0.0380f}}},
+        {"deltoid_anterior", {{0.1950f, 1.4950f, 0.0420f}, {0.2180f, 1.4600f, 0.0400f}, {0.2320f, 1.4000f, 0.0250f}, {0.2320f, 1.3650f, 0.0100f}}},
+        {"deltoid_lateral", {{0.2520f, 1.4900f, 0.0000f}, {0.2620f, 1.4450f, 0.0000f}, {0.2550f, 1.3900f, 0.0000f}, {0.2440f, 1.3600f, 0.0000f}}},
+        {"deltoid_posterior", {{0.1880f, 1.4880f, -0.0700f}, {0.2180f, 1.4620f, -0.0580f}, {0.2380f, 1.4150f, -0.0350f}, {0.2320f, 1.3750f, -0.0160f}}},
+        {"trapezius", {{0.0450f, 1.6100f, -0.0480f}, {0.0850f, 1.5850f, -0.0640f}, {0.1250f, 1.5450f, -0.0740f}, {0.1520f, 1.5080f, -0.0700f}}},
+        {"trapezius_transversus", {{0.0500f, 1.5000f, -0.0820f}, {0.0850f, 1.4920f, -0.0860f}, {0.1200f, 1.4850f, -0.0780f}}},
+        {"trapezius_ascendens", {{0.0450f, 1.3750f, -0.0920f}, {0.0750f, 1.4050f, -0.0900f}, {0.1050f, 1.4350f, -0.0800f}}},
+        {"latissimus_dorsi", {{0.0850f, 1.2200f, -0.0880f}, {0.1250f, 1.2650f, -0.0820f}, {0.1600f, 1.3150f, -0.0640f}, {0.1880f, 1.3700f, -0.0350f}, {0.2000f, 1.4150f, -0.0080f}}},
+        {"rhomboids", {{0.0450f, 1.4230f, -0.0900f}, {0.0750f, 1.4300f, -0.0930f}, {0.1000f, 1.4400f, -0.0920f}}},
+        {"rhomboid_major", {{0.0480f, 1.4450f, -0.0850f}, {0.0750f, 1.4380f, -0.0900f}, {0.0980f, 1.4320f, -0.0910f}}},
+        {"rhomboid_minor", {{0.0450f, 1.5400f, -0.0680f}, {0.0750f, 1.5120f, -0.0780f}, {0.0950f, 1.4870f, -0.0820f}}},
+        {"serratus_anterior", {{0.1180f, 1.3920f, 0.0200f}, {0.1220f, 1.4070f, -0.0050f}, {0.1280f, 1.4250f, -0.0320f}, {0.1320f, 1.4400f, -0.0500f}}},
+        {"intercostales_externi", {{0.1500f, 1.3400f, -0.0200f}, {0.1600f, 1.3100f, 0.0300f}, {0.1350f, 1.2900f, 0.0750f}, {0.0850f, 1.2850f, 0.0980f}}},
+        {"intercostales_interni", {{0.1420f, 1.3220f, -0.0200f}, {0.1510f, 1.2960f, 0.0250f}, {0.1280f, 1.2790f, 0.0680f}, {0.0840f, 1.2760f, 0.0920f}}},
+        {"quadratus_lumborum", {{0.0550f, 1.0200f, -0.0600f}, {0.0480f, 1.1000f, -0.0660f}, {0.0420f, 1.1600f, -0.0640f}}},
+        {"sternocleidomastoid", {{0.0520f, 1.5200f, 0.0500f}, {0.0620f, 1.5800f, 0.0300f}, {0.0620f, 1.6400f, 0.0150f}}},
+        {"erector_spinae", {{0.0320f, 1.0300f, -0.0720f}, {0.0300f, 1.1300f, -0.0640f}, {0.0320f, 1.2200f, -0.0580f}, {0.0360f, 1.3100f, -0.0660f}, {0.0400f, 1.3800f, -0.0760f}}},
+        {"multifidus", {{0.0210f, 1.0100f, -0.0640f}, {0.0180f, 1.0900f, -0.0610f}, {0.0190f, 1.1800f, -0.0580f}, {0.0210f, 1.2700f, -0.0600f}, {0.0220f, 1.3400f, -0.0640f}}},
+        {"rectus_abdominis", {{0.0320f, 1.0200f, 0.0880f}, {0.0330f, 1.1000f, 0.0920f}, {0.0340f, 1.1800f, 0.0910f}, {0.0350f, 1.2600f, 0.0920f}, {0.0370f, 1.3200f, 0.0950f}}},
+        {"obliques_external", {{0.1220f, 1.3000f, 0.0500f}, {0.1470f, 1.2500f, 0.0480f}, {0.1580f, 1.1800f, 0.0360f}, {0.1530f, 1.1100f, 0.0260f}, {0.1350f, 1.0400f, 0.0220f}}},
+        {"obliques_internal", {{0.0950f, 1.0200f, 0.0320f}, {0.1150f, 1.0800f, 0.0400f}, {0.1250f, 1.1500f, 0.0450f}, {0.1150f, 1.2300f, 0.0520f}, {0.0950f, 1.2900f, 0.0560f}}},
+        {"transversus_abdominis", {{0.1150f, 1.0100f, 0.0000f}, {0.1380f, 1.0700f, 0.0100f}, {0.1500f, 1.1500f, 0.0150f}, {0.1400f, 1.2200f, 0.0300f}, {0.1100f, 1.2600f, 0.0550f}}},
+        {"gluteus_maximus", {{0.1050f, 0.9450f, -0.0950f}, {0.1450f, 0.9300f, -0.0880f}, {0.1550f, 0.9000f, -0.0650f}, {0.1380f, 0.8750f, -0.0450f}}},
+        {"gluteus_medius", {{0.1420f, 1.0050f, -0.0400f}, {0.1550f, 0.9850f, -0.0340f}, {0.1500f, 0.9550f, -0.0240f}, {0.1340f, 0.9350f, -0.0160f}}},
+        {"gluteus_minimus", {{0.1150f, 0.9950f, -0.0240f}, {0.1320f, 0.9800f, -0.0200f}, {0.1280f, 0.9550f, -0.0100f}}},
+        {"tensor_fasciae_latae", {{0.1280f, 0.9600f, 0.0350f}, {0.1400f, 0.9000f, 0.0180f}, {0.1420f, 0.8000f, 0.0000f}, {0.1350f, 0.6900f, 0.0040f}, {0.1220f, 0.6000f, 0.0100f}}},
+        {"iliopsoas", {{0.0420f, 1.1700f, 0.0220f}, {0.0600f, 1.1000f, 0.0360f}, {0.0760f, 1.0200f, 0.0340f}, {0.0880f, 0.9600f, 0.0240f}, {0.0960f, 0.9250f, 0.0140f}}},
+        {"pectineus", {{0.0450f, 0.9150f, 0.0300f}, {0.0580f, 0.8950f, 0.0240f}, {0.0680f, 0.8800f, 0.0140f}}},
+        {"piriformis", {{0.0750f, 0.9500f, -0.0800f}, {0.1050f, 0.9450f, -0.0600f}, {0.1200f, 0.9350f, -0.0350f}}},
+        {"obturator_internus", {{0.0650f, 0.9000f, -0.0400f}, {0.0900f, 0.9150f, -0.0450f}, {0.1150f, 0.9250f, -0.0300f}}},
+        {"obturator_externus", {{0.0450f, 0.9000f, -0.0100f}, {0.0650f, 0.9000f, -0.0250f}, {0.0850f, 0.9050f, -0.0200f}}},
+        {"gemelli", {{0.0700f, 0.9200f, -0.0550f}, {0.0950f, 0.9250f, -0.0420f}, {0.1120f, 0.9250f, -0.0260f}}},
+        {"quadratus_femoris", {{0.0720f, 0.9000f, -0.0600f}, {0.0960f, 0.9050f, -0.0480f}}},
+        {"biceps_brachii", {{0.2160f, 1.2750f, 0.0320f}, {0.2200f, 1.2450f, 0.0320f}, {0.2220f, 1.2150f, 0.0260f}}},
+        {"biceps_long_head", {{0.1860f, 1.4700f, 0.0220f}, {0.1990f, 1.4300f, 0.0360f}, {0.2070f, 1.3800f, 0.0400f}, {0.2120f, 1.3200f, 0.0380f}, {0.2160f, 1.2600f, 0.0320f}}},
+        {"biceps_short_head", {{0.1840f, 1.4620f, 0.0380f}, {0.1980f, 1.4200f, 0.0440f}, {0.2080f, 1.3700f, 0.0420f}, {0.2140f, 1.3100f, 0.0380f}, {0.2180f, 1.2500f, 0.0300f}}},
+        {"brachialis", {{0.2140f, 1.2950f, 0.0180f}, {0.2150f, 1.2600f, 0.0220f}, {0.2100f, 1.2250f, 0.0180f}}},
+        {"coracobrachialis", {{0.1800f, 1.4600f, 0.0320f}, {0.1950f, 1.4250f, 0.0300f}, {0.2040f, 1.3850f, 0.0240f}, {0.2100f, 1.3450f, 0.0140f}}},
+        {"triceps_long_head", {{0.1720f, 1.4350f, -0.0600f}, {0.1880f, 1.3900f, -0.0600f}, {0.1980f, 1.3400f, -0.0520f}, {0.2030f, 1.2800f, -0.0420f}, {0.2030f, 1.2300f, -0.0320f}}},
+        {"triceps_lateral_head", {{0.2400f, 1.3450f, -0.0320f}, {0.2380f, 1.3100f, -0.0400f}, {0.2300f, 1.2700f, -0.0400f}, {0.2200f, 1.2300f, -0.0340f}}},
+        {"triceps_medial_head", {{0.2040f, 1.2820f, -0.0320f}, {0.2060f, 1.2550f, -0.0360f}, {0.2040f, 1.2250f, -0.0340f}}},
+        {"anconeus", {{0.2180f, 1.2070f, -0.0300f}, {0.2120f, 1.1990f, -0.0320f}}},
+        {"teres_major", {{0.1420f, 1.4150f, -0.0760f}, {0.1650f, 1.4250f, -0.0600f}, {0.1880f, 1.4320f, -0.0320f}}},
+        {"teres_minor", {{0.1600f, 1.4550f, -0.0740f}, {0.1820f, 1.4570f, -0.0480f}, {0.1950f, 1.4580f, -0.0260f}}},
+        {"infraspinatus", {{0.1440f, 1.4450f, -0.0800f}, {0.1680f, 1.4520f, -0.0600f}, {0.1880f, 1.4580f, -0.0320f}}},
+        {"supraspinatus", {{0.1250f, 1.4820f, -0.0540f}, {0.1520f, 1.4820f, -0.0380f}, {0.1740f, 1.4760f, -0.0180f}}},
+        {"subscapularis", {{0.1400f, 1.4480f, -0.0400f}, {0.1620f, 1.4550f, -0.0220f}, {0.1820f, 1.4600f, -0.0040f}}},
+        {"forearm_flexor_carpi_radialis", {{0.1900f, 1.1700f, 0.0280f}, {0.1980f, 1.1300f, 0.0320f}, {0.2100f, 1.0800f, 0.0280f}, {0.2200f, 1.0200f, 0.0200f}, {0.2260f, 0.9700f, 0.0140f}}},
+        {"forearm_flexor_carpi_ulnaris", {{0.1860f, 1.1700f, 0.0040f}, {0.1880f, 1.1300f, 0.0080f}, {0.1900f, 1.0800f, 0.0020f}, {0.1920f, 1.0200f, -0.0040f}}},
+        {"forearm_flexor_digitorum_superficialis", {{0.1920f, 1.1600f, 0.0180f}, {0.2000f, 1.1200f, 0.0220f}, {0.2080f, 1.0700f, 0.0200f}, {0.2130f, 1.0200f, 0.0160f}, {0.2100f, 0.9750f, 0.0100f}}},
+        {"forearm_flexor_digitorum_profundus", {{0.1980f, 1.1500f, 0.0160f}, {0.2020f, 1.1100f, 0.0220f}, {0.2080f, 1.0600f, 0.0200f}, {0.2120f, 1.0100f, 0.0140f}}},
+        {"forearm_flexor_pollicis_longus", {{0.2160f, 1.1500f, 0.0220f}, {0.2200f, 1.1000f, 0.0260f}, {0.2260f, 1.0400f, 0.0220f}, {0.2340f, 0.9800f, 0.0180f}}},
+        {"pronator_teres", {{0.1980f, 1.1750f, 0.0280f}, {0.2100f, 1.1500f, 0.0320f}, {0.2200f, 1.1200f, 0.0260f}}},
+        {"palmaris_longus", {{0.1940f, 1.1600f, 0.0280f}, {0.2000f, 1.1000f, 0.0280f}, {0.2040f, 1.0300f, 0.0220f}, {0.2050f, 0.9800f, 0.0160f}}},
+        {"brachioradialis", {{0.2380f, 1.2600f, 0.0280f}, {0.2420f, 1.2000f, 0.0360f}, {0.2400f, 1.1300f, 0.0340f}, {0.2350f, 1.0600f, 0.0240f}}},
+        {"forearm_extensor_carpi_radialis", {{0.2360f, 1.1600f, -0.0200f}, {0.2380f, 1.1200f, -0.0260f}, {0.2320f, 1.0600f, -0.0220f}, {0.2220f, 1.0000f, -0.0160f}}},
+        {"forearm_extensor_carpi_radialis_longus", {{0.2380f, 1.2350f, -0.0200f}, {0.2440f, 1.1900f, -0.0260f}, {0.2440f, 1.1300f, -0.0260f}, {0.2400f, 1.0600f, -0.0200f}, {0.2340f, 1.0000f, -0.0120f}}},
+        {"forearm_extensor_carpi_radialis_brevis", {{0.2380f, 1.2000f, -0.0260f}, {0.2400f, 1.1500f, -0.0320f}, {0.2360f, 1.0900f, -0.0300f}, {0.2280f, 1.0200f, -0.0220f}}},
+        {"forearm_extensor_digitorum", {{0.2360f, 1.1600f, -0.0320f}, {0.2370f, 1.1100f, -0.0360f}, {0.2310f, 1.0500f, -0.0320f}, {0.2220f, 1.0000f, -0.0280f}}},
+        {"forearm_extensor_carpi_ulnaris", {{0.2040f, 1.1600f, -0.0340f}, {0.1940f, 1.1100f, -0.0340f}, {0.1850f, 1.0500f, -0.0260f}, {0.1800f, 0.9900f, -0.0120f}}},
+        {"forearm_extensor_digiti_minimi", {{0.2220f, 1.1900f, -0.0340f}, {0.2140f, 1.1400f, -0.0400f}, {0.2040f, 1.0800f, -0.0360f}, {0.1920f, 1.0100f, -0.0240f}}},
+        {"supinator", {{0.2140f, 1.1850f, 0.0120f}, {0.2220f, 1.1650f, 0.0180f}, {0.2260f, 1.1500f, 0.0140f}}},
+        {"pronator_quadratus", {{0.2030f, 1.0320f, 0.0090f}, {0.2120f, 1.0310f, 0.0110f}}},
+        {"forearm_extensor_pollicis_longus", {{0.2060f, 1.1000f, -0.0340f}, {0.2100f, 1.0400f, -0.0380f}, {0.2240f, 0.9900f, -0.0240f}, {0.2450f, 0.9400f, -0.0040f}, {0.2520f, 0.9000f, 0.0100f}}},
+        {"forearm_extensor_pollicis_brevis", {{0.2300f, 1.1200f, -0.0320f}, {0.2380f, 1.0600f, -0.0340f}, {0.2520f, 1.0100f, -0.0200f}, {0.2620f, 0.9600f, -0.0020f}}},
+        {"rectus_femoris", {{0.0840f, 0.9300f, 0.0560f}, {0.0900f, 0.8700f, 0.0680f}, {0.0920f, 0.8000f, 0.0700f}, {0.0920f, 0.7100f, 0.0640f}, {0.0900f, 0.6200f, 0.0560f}, {0.0900f, 0.5500f, 0.0520f}}},
+        {"vastus_lateralis", {{0.1480f, 0.8000f, 0.0140f}, {0.1560f, 0.7400f, 0.0260f}, {0.1520f, 0.6700f, 0.0300f}, {0.1380f, 0.6000f, 0.0320f}, {0.1180f, 0.5500f, 0.0380f}}},
+        {"vastus_medialis", {{0.0440f, 0.7400f, 0.0260f}, {0.0400f, 0.6900f, 0.0400f}, {0.0460f, 0.6300f, 0.0500f}, {0.0600f, 0.5800f, 0.0520f}, {0.0740f, 0.5400f, 0.0500f}}},
+        {"vastus_intermedius", {{0.0900f, 0.7400f, 0.0380f}, {0.0910f, 0.6800f, 0.0420f}, {0.0910f, 0.6100f, 0.0420f}}},
+        {"biceps_femoris", {{0.0750f, 0.8800f, -0.0720f}, {0.1020f, 0.8200f, -0.0820f}, {0.1180f, 0.7400f, -0.0780f}, {0.1250f, 0.6500f, -0.0640f}, {0.1220f, 0.5600f, -0.0400f}}},
+        {"semitendinosus", {{0.0600f, 0.8700f, -0.0760f}, {0.0700f, 0.8000f, -0.0880f}, {0.0740f, 0.7200f, -0.0880f}, {0.0720f, 0.6300f, -0.0760f}, {0.0700f, 0.5500f, -0.0420f}}},
+        {"semimembranosus", {{0.0720f, 0.8600f, -0.0800f}, {0.0820f, 0.8000f, -0.0900f}, {0.0860f, 0.7200f, -0.0880f}, {0.0840f, 0.6400f, -0.0740f}, {0.0800f, 0.5600f, -0.0460f}}},
+        {"adductor_longus", {{0.0420f, 0.9000f, 0.0300f}, {0.0580f, 0.8650f, 0.0300f}, {0.0680f, 0.8200f, 0.0220f}}},
+        {"adductor_brevis", {{0.0450f, 0.8970f, -0.0040f}, {0.0600f, 0.8600f, 0.0000f}, {0.0700f, 0.8200f, 0.0020f}}},
+        {"adductor_magnus", {{0.0550f, 0.8700f, -0.0380f}, {0.0620f, 0.8000f, -0.0420f}, {0.0680f, 0.7200f, -0.0420f}, {0.0740f, 0.6400f, -0.0320f}}},
+        {"sartorius", {{0.1150f, 0.9300f, 0.0480f}, {0.1180f, 0.8700f, 0.0520f}, {0.1080f, 0.8000f, 0.0500f}, {0.0920f, 0.7200f, 0.0440f}, {0.0730f, 0.6300f, 0.0320f}, {0.0650f, 0.5500f, 0.0200f}}},
+        {"gracilis", {{0.0320f, 0.8800f, 0.0240f}, {0.0330f, 0.8000f, 0.0320f}, {0.0390f, 0.7000f, 0.0340f}, {0.0480f, 0.6000f, 0.0300f}, {0.0580f, 0.5300f, 0.0200f}}},
+        {"tibialis_anterior", {{0.1040f, 0.4300f, 0.0320f}, {0.1030f, 0.3800f, 0.0340f}, {0.0980f, 0.3100f, 0.0300f}, {0.0860f, 0.2300f, 0.0240f}, {0.0740f, 0.1500f, 0.0200f}}},
+        {"tibialis_posterior", {{0.0920f, 0.4200f, -0.0380f}, {0.0860f, 0.3700f, -0.0420f}, {0.0780f, 0.3000f, -0.0380f}, {0.0700f, 0.2000f, -0.0280f}, {0.0740f, 0.1200f, -0.0160f}}},
+        {"gastrocnemius_medialis", {{0.0550f, 0.4900f, -0.0460f}, {0.0520f, 0.4400f, -0.0620f}, {0.0600f, 0.3800f, -0.0720f}, {0.0720f, 0.3100f, -0.0700f}, {0.0820f, 0.2300f, -0.0620f}}},
+        {"gastrocnemius_lateralis", {{0.1300f, 0.4900f, -0.0460f}, {0.1340f, 0.4400f, -0.0620f}, {0.1260f, 0.3800f, -0.0700f}, {0.1100f, 0.3100f, -0.0680f}, {0.0960f, 0.2300f, -0.0600f}}},
+        {"soleus", {{0.0950f, 0.3300f, -0.0480f}, {0.0940f, 0.2900f, -0.0580f}, {0.0920f, 0.2300f, -0.0600f}, {0.0900f, 0.1600f, -0.0580f}}},
+        {"peroneus_longus", {{0.1320f, 0.4400f, 0.0120f}, {0.1360f, 0.3900f, 0.0160f}, {0.1320f, 0.3200f, 0.0080f}, {0.1260f, 0.2400f, -0.0020f}, {0.1260f, 0.1600f, -0.0100f}, {0.1080f, 0.0900f, -0.0040f}}},
+        {"peroneus_brevis", {{0.1320f, 0.3500f, -0.0060f}, {0.1360f, 0.2900f, -0.0080f}, {0.1330f, 0.2200f, -0.0120f}, {0.1290f, 0.1500f, -0.0120f}, {0.1270f, 0.0900f, -0.0060f}}},
+        {"extensor_digitorum_longus", {{0.1060f, 0.4300f, 0.0320f}, {0.1080f, 0.3700f, 0.0360f}, {0.1080f, 0.2900f, 0.0300f}, {0.1060f, 0.2000f, 0.0240f}, {0.1000f, 0.1100f, 0.0220f}}},
+        {"extensor_hallucis_longus", {{0.1080f, 0.4000f, 0.0240f}, {0.1020f, 0.3400f, 0.0280f}, {0.0980f, 0.2600f, 0.0260f}, {0.0940f, 0.1700f, 0.0260f}, {0.0900f, 0.0900f, 0.0440f}, {0.0860f, 0.0400f, 0.0750f}}},
+        {"flexor_digitorum_longus", {{0.0860f, 0.4000f, -0.0320f}, {0.0780f, 0.3300f, -0.0340f}, {0.0700f, 0.2400f, -0.0280f}, {0.0700f, 0.1500f, -0.0180f}, {0.0800f, 0.0900f, 0.0040f}, {0.0880f, 0.0600f, 0.0600f}}},
+        {"flexor_hallucis_longus", {{0.1020f, 0.3800f, -0.0380f}, {0.0900f, 0.3100f, -0.0420f}, {0.0780f, 0.2300f, -0.0360f}, {0.0740f, 0.1500f, -0.0220f}, {0.0800f, 0.0800f, 0.0100f}, {0.0840f, 0.0400f, 0.0600f}}},
+        {"thenar", {{0.2340f, 0.9320f, 0.0340f}, {0.2420f, 0.9200f, 0.0340f}, {0.2460f, 0.9100f, 0.0280f}}},
+        {"hypothenar", {{0.1800f, 0.9360f, 0.0240f}, {0.1770f, 0.9220f, 0.0220f}, {0.1780f, 0.9100f, 0.0120f}}},
+        {"dorsal_interossei", {{0.2180f, 0.9160f, 0.0100f}, {0.2240f, 0.9080f, 0.0120f}, {0.2280f, 0.9000f, 0.0100f}}},
+        {"lumbricals", {{0.2130f, 0.9100f, 0.0180f}, {0.2130f, 0.8980f, 0.0180f}, {0.2120f, 0.8880f, 0.0140f}}},
+        {"diaphragm", {{0.0000f, 1.2800f, 0.0450f}, {0.0000f, 1.3500f, 0.0820f}, {0.0000f, 1.3900f, 0.0950f}}},
+        {"frontalis", {{0.0360f, 1.8050f, 0.0820f}, {0.0410f, 1.7890f, 0.0890f}, {0.0440f, 1.7750f, 0.0920f}}},
+        {"temporalis", {{0.0740f, 1.7860f, 0.0180f}, {0.0690f, 1.7680f, 0.0300f}, {0.0640f, 1.7530f, 0.0380f}}},
+        {"orbicularis_oculi", {{0.0350f, 1.7600f, 0.0980f}, {0.0550f, 1.7400f, 0.0940f}, {0.0380f, 1.7170f, 0.0960f}, {0.0230f, 1.7190f, 0.0980f}}},
+        {"zygomaticus_major", {{0.0480f, 1.7260f, 0.0720f}, {0.0400f, 1.6970f, 0.0860f}, {0.0320f, 1.6780f, 0.0940f}}},
+        {"zygomaticus_minor", {{0.0390f, 1.7300f, 0.0840f}, {0.0320f, 1.7040f, 0.0950f}}},
+        {"risorius", {{0.0500f, 1.7000f, 0.0660f}, {0.0400f, 1.6820f, 0.0860f}}},
+        {"buccinator", {{0.0400f, 1.6880f, 0.0660f}, {0.0340f, 1.6750f, 0.0840f}}},
+        {"masseter", {{0.0600f, 1.7280f, 0.0350f}, {0.0530f, 1.7000f, 0.0270f}}},
+        {"orbicularis_oris", {{0.0170f, 1.6850f, 0.1040f}, {0.0064f, 1.6860f, 0.1053f}}},
+        {"mentalis", {{0.0120f, 1.6650f, 0.0930f}, {0.0120f, 1.6710f, 0.0960f}}},
+        {"depressor_anguli_oris", {{0.0350f, 1.6560f, 0.0900f}, {0.0320f, 1.6620f, 0.0950f}}},
+        {"nasalis", {{0.0120f, 1.7200f, 0.1010f}, {0.0140f, 1.7280f, 0.1040f}}},
+        {"platysma", {{0.0550f, 1.5800f, 0.0700f}, {0.0500f, 1.6200f, 0.0730f}, {0.0420f, 1.6600f, 0.0750f}}},
+    };
+    return routes;
+}
+
+const MuscleRouteSpec* findAnatomicalRoute(const std::string& base) {
+    for (const MuscleRouteSpec& route : anatomicalRoutes()) {
+        if (base == route.id) return &route;
+    }
+    return nullptr;
+}
+
+struct MuscleMorphologySpec {
+    const char* id;
+    MuscleArchitecture architecture;
+    float peak;
+    float width;
+    float proximalRadius;
+    float distalRadius;
+    float segmentation;
+    float proximalTendon;
+    float distalTendon;
+    float aponeurosis;
+    glm::vec3 originExtent;
+    glm::vec3 insertionExtent;
+    float pennationDeg;
+};
+
+const std::vector<MuscleMorphologySpec>& morphologySpecs() {
+    static const std::vector<MuscleMorphologySpec> specs = {
+        {"pectoralis_major", MuscleArchitecture::Convergent, 0.580f, 1.350f, 0.340f, 0.460f, 0.000f, 0.100f, 0.080f, 0.550f, {0.0400f, 0.0400f, 0.0060f}, {0.0240f, 0.0150f, 0.0080f}, 0.0f},
+        {"pectoralis_major_clavicular", MuscleArchitecture::Convergent, 0.520f, 1.250f, 0.380f, 0.420f, 0.000f, 0.080f, 0.080f, 0.350f, {0.0360f, 0.0080f, 0.0080f}, {0.0200f, 0.0120f, 0.0080f}, 0.0f},
+        {"pectoralis_major_sternocostal", MuscleArchitecture::Convergent, 0.600f, 1.450f, 0.340f, 0.440f, 0.000f, 0.080f, 0.080f, 0.450f, {0.0450f, 0.0350f, 0.0100f}, {0.0240f, 0.0150f, 0.0080f}, 0.0f},
+        {"pectoralis_major_abdominal", MuscleArchitecture::Convergent, 0.660f, 1.300f, 0.420f, 0.360f, 0.000f, 0.100f, 0.080f, 0.300f, {0.0360f, 0.0250f, 0.0080f}, {0.0180f, 0.0100f, 0.0070f}, 0.0f},
+        {"pectoralis_minor", MuscleArchitecture::Convergent, 0.550f, 1.100f, 0.420f, 0.380f, 0.000f, 0.120f, 0.140f, 0.250f, {0.0280f, 0.0220f, 0.0060f}, {0.0100f, 0.0060f, 0.0060f}, 0.0f},
+        {"deltoid_anterior", MuscleArchitecture::Fusiform, 0.500f, 1.200f, 0.320f, 0.360f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0400f, 0.0080f, 0.0080f}, {0.0120f, 0.0100f, 0.0080f}, 0.0f},
+        {"deltoid_lateral", MuscleArchitecture::Multipennate, 0.480f, 1.150f, 0.340f, 0.340f, 0.000f, 0.060f, 0.100f, 0.350f, {0.0120f, 0.0080f, 0.0100f}, {0.0120f, 0.0100f, 0.0080f}, 18.0f},
+        {"deltoid_posterior", MuscleArchitecture::Unipennate, 0.460f, 1.200f, 0.360f, 0.340f, 0.000f, 0.080f, 0.100f, 0.100f, {0.0300f, 0.0080f, 0.0080f}, {0.0120f, 0.0100f, 0.0080f}, 10.0f},
+        {"trapezius", MuscleArchitecture::Convergent, 0.520f, 1.400f, 0.320f, 0.380f, 0.000f, 0.080f, 0.080f, 0.450f, {0.0300f, 0.0400f, 0.0080f}, {0.0500f, 0.0180f, 0.0080f}, 0.0f},
+        {"trapezius_transversus", MuscleArchitecture::Convergent, 0.500f, 1.350f, 0.360f, 0.400f, 0.000f, 0.080f, 0.080f, 0.400f, {0.0300f, 0.0300f, 0.0080f}, {0.0450f, 0.0180f, 0.0080f}, 0.0f},
+        {"trapezius_ascendens", MuscleArchitecture::Convergent, 0.540f, 1.300f, 0.400f, 0.340f, 0.000f, 0.100f, 0.080f, 0.350f, {0.0300f, 0.0450f, 0.0080f}, {0.0400f, 0.0200f, 0.0080f}, 0.0f},
+        {"latissimus_dorsi", MuscleArchitecture::Convergent, 0.460f, 1.500f, 0.300f, 0.280f, 0.000f, 0.120f, 0.060f, 0.550f, {0.0600f, 0.0750f, 0.0100f}, {0.0240f, 0.0160f, 0.0080f}, 0.0f},
+        {"rhomboids", MuscleArchitecture::ParallelStrap, 0.500f, 1.100f, 0.440f, 0.420f, 0.000f, 0.100f, 0.120f, 0.150f, {0.0250f, 0.0300f, 0.0060f}, {0.0300f, 0.0150f, 0.0060f}, 0.0f},
+        {"rhomboid_major", MuscleArchitecture::ParallelStrap, 0.500f, 1.100f, 0.400f, 0.420f, 0.000f, 0.100f, 0.120f, 0.100f, {0.0300f, 0.0300f, 0.0060f}, {0.0300f, 0.0120f, 0.0060f}, 0.0f},
+        {"rhomboid_minor", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.400f, 0.440f, 0.000f, 0.100f, 0.120f, 0.100f, {0.0200f, 0.0180f, 0.0050f}, {0.0250f, 0.0100f, 0.0050f}, 0.0f},
+        {"serratus_anterior", MuscleArchitecture::Convergent, 0.450f, 1.150f, 0.420f, 0.300f, 0.000f, 0.100f, 0.120f, 0.200f, {0.0400f, 0.0550f, 0.0080f}, {0.0300f, 0.0350f, 0.0080f}, 0.0f},
+        {"intercostales_externi", MuscleArchitecture::ParallelStrap, 0.500f, 1.350f, 0.360f, 0.360f, 0.000f, 0.100f, 0.100f, 0.250f, {0.0450f, 0.0300f, 0.0080f}, {0.0400f, 0.0250f, 0.0080f}, 0.0f},
+        {"intercostales_interni", MuscleArchitecture::ParallelStrap, 0.500f, 1.300f, 0.380f, 0.380f, 0.000f, 0.100f, 0.100f, 0.200f, {0.0400f, 0.0250f, 0.0070f}, {0.0350f, 0.0220f, 0.0070f}, 0.0f},
+        {"quadratus_lumborum", MuscleArchitecture::ParallelStrap, 0.500f, 1.200f, 0.400f, 0.360f, 0.000f, 0.100f, 0.100f, 0.150f, {0.0200f, 0.0250f, 0.0070f}, {0.0180f, 0.0150f, 0.0060f}, 0.0f},
+        {"sternocleidomastoid", MuscleArchitecture::ParallelStrap, 0.460f, 1.180f, 0.380f, 0.320f, 0.000f, 0.100f, 0.100f, 0.150f, {0.0120f, 0.0100f, 0.0060f}, {0.0140f, 0.0100f, 0.0050f}, 0.0f},
+        {"erector_spinae", MuscleArchitecture::ParallelStrap, 0.500f, 1.250f, 0.520f, 0.460f, 0.000f, 0.100f, 0.120f, 0.150f, {0.0350f, 0.0600f, 0.0080f}, {0.0300f, 0.0400f, 0.0080f}, 0.0f},
+        {"multifidus", MuscleArchitecture::ParallelStrap, 0.500f, 1.100f, 0.460f, 0.440f, 0.000f, 0.120f, 0.120f, 0.100f, {0.0200f, 0.0400f, 0.0060f}, {0.0200f, 0.0300f, 0.0060f}, 0.0f},
+        {"rectus_abdominis", MuscleArchitecture::ParallelStrap, 0.500f, 1.300f, 0.460f, 0.440f, 0.320f, 0.100f, 0.100f, 0.200f, {0.0280f, 0.0300f, 0.0080f}, {0.0360f, 0.0300f, 0.0080f}, 0.0f},
+        {"obliques_external", MuscleArchitecture::Convergent, 0.520f, 1.380f, 0.380f, 0.360f, 0.000f, 0.100f, 0.100f, 0.300f, {0.0400f, 0.0400f, 0.0080f}, {0.0350f, 0.0400f, 0.0080f}, 0.0f},
+        {"obliques_internal", MuscleArchitecture::Convergent, 0.480f, 1.300f, 0.400f, 0.380f, 0.000f, 0.100f, 0.100f, 0.250f, {0.0350f, 0.0350f, 0.0080f}, {0.0400f, 0.0400f, 0.0080f}, 0.0f},
+        {"transversus_abdominis", MuscleArchitecture::ParallelStrap, 0.500f, 1.350f, 0.420f, 0.400f, 0.000f, 0.100f, 0.100f, 0.250f, {0.0400f, 0.0400f, 0.0080f}, {0.0400f, 0.0450f, 0.0080f}, 0.0f},
+        {"gluteus_maximus", MuscleArchitecture::Convergent, 0.480f, 1.450f, 0.300f, 0.280f, 0.000f, 0.100f, 0.080f, 0.350f, {0.0550f, 0.0450f, 0.0100f}, {0.0350f, 0.0200f, 0.0080f}, 0.0f},
+        {"gluteus_medius", MuscleArchitecture::Bipennate, 0.500f, 1.300f, 0.340f, 0.300f, 0.000f, 0.100f, 0.100f, 0.200f, {0.0350f, 0.0400f, 0.0080f}, {0.0200f, 0.0160f, 0.0080f}, 14.0f},
+        {"gluteus_minimus", MuscleArchitecture::Unipennate, 0.520f, 1.250f, 0.380f, 0.340f, 0.000f, 0.120f, 0.120f, 0.100f, {0.0280f, 0.0350f, 0.0070f}, {0.0160f, 0.0140f, 0.0070f}, 12.0f},
+        {"tensor_fasciae_latae", MuscleArchitecture::ParallelStrap, 0.340f, 1.200f, 0.440f, 0.400f, 0.000f, 0.100f, 0.240f, 0.150f, {0.0180f, 0.0200f, 0.0070f}, {0.0200f, 0.0450f, 0.0060f}, 0.0f},
+        {"iliopsoas", MuscleArchitecture::Fusiform, 0.520f, 1.250f, 0.420f, 0.340f, 0.000f, 0.120f, 0.080f, 0.000f, {0.0280f, 0.0300f, 0.0080f}, {0.0200f, 0.0100f, 0.0070f}, 0.0f},
+        {"pectineus", MuscleArchitecture::Convergent, 0.480f, 1.150f, 0.380f, 0.360f, 0.000f, 0.120f, 0.120f, 0.000f, {0.0220f, 0.0180f, 0.0060f}, {0.0160f, 0.0100f, 0.0060f}, 0.0f},
+        {"piriformis", MuscleArchitecture::Convergent, 0.480f, 1.100f, 0.340f, 0.300f, 0.000f, 0.120f, 0.140f, 0.000f, {0.0350f, 0.0250f, 0.0060f}, {0.0100f, 0.0080f, 0.0060f}, 0.0f},
+        {"obturator_internus", MuscleArchitecture::Unipennate, 0.460f, 1.150f, 0.380f, 0.340f, 0.000f, 0.100f, 0.180f, 0.100f, {0.0280f, 0.0250f, 0.0060f}, {0.0100f, 0.0080f, 0.0060f}, 10.0f},
+        {"obturator_externus", MuscleArchitecture::Unipennate, 0.480f, 1.100f, 0.380f, 0.320f, 0.000f, 0.120f, 0.140f, 0.000f, {0.0220f, 0.0200f, 0.0060f}, {0.0100f, 0.0080f, 0.0060f}, 8.0f},
+        {"gemelli", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.360f, 0.340f, 0.000f, 0.120f, 0.160f, 0.000f, {0.0160f, 0.0120f, 0.0040f}, {0.0080f, 0.0060f, 0.0040f}, 0.0f},
+        {"quadratus_femoris", MuscleArchitecture::ParallelStrap, 0.500f, 1.120f, 0.400f, 0.380f, 0.000f, 0.120f, 0.120f, 0.000f, {0.0220f, 0.0250f, 0.0060f}, {0.0220f, 0.0140f, 0.0060f}, 0.0f},
+        {"biceps_brachii", MuscleArchitecture::Fusiform, 0.540f, 1.100f, 0.380f, 0.300f, 0.000f, 0.060f, 0.220f, 0.000f, {0.0120f, 0.0100f, 0.0070f}, {0.0120f, 0.0060f, 0.0060f}, 0.0f},
+        {"biceps_long_head", MuscleArchitecture::Fusiform, 0.540f, 1.180f, 0.300f, 0.320f, 0.000f, 0.120f, 0.100f, 0.000f, {0.0080f, 0.0080f, 0.0060f}, {0.0120f, 0.0080f, 0.0060f}, 0.0f},
+        {"biceps_short_head", MuscleArchitecture::Fusiform, 0.520f, 1.180f, 0.320f, 0.320f, 0.000f, 0.100f, 0.100f, 0.000f, {0.0100f, 0.0060f, 0.0060f}, {0.0120f, 0.0080f, 0.0060f}, 0.0f},
+        {"brachialis", MuscleArchitecture::Fusiform, 0.580f, 1.200f, 0.360f, 0.340f, 0.000f, 0.080f, 0.120f, 0.000f, {0.0350f, 0.0250f, 0.0080f}, {0.0280f, 0.0100f, 0.0070f}, 0.0f},
+        {"coracobrachialis", MuscleArchitecture::Fusiform, 0.500f, 1.180f, 0.320f, 0.360f, 0.000f, 0.100f, 0.120f, 0.000f, {0.0080f, 0.0060f, 0.0050f}, {0.0240f, 0.0120f, 0.0060f}, 0.0f},
+        {"triceps_long_head", MuscleArchitecture::Fusiform, 0.520f, 1.250f, 0.300f, 0.340f, 0.000f, 0.100f, 0.100f, 0.000f, {0.0080f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0060f}, 0.0f},
+        {"triceps_lateral_head", MuscleArchitecture::Unipennate, 0.500f, 1.250f, 0.340f, 0.340f, 0.000f, 0.080f, 0.120f, 0.150f, {0.0350f, 0.0250f, 0.0080f}, {0.0100f, 0.0080f, 0.0060f}, 12.0f},
+        {"triceps_medial_head", MuscleArchitecture::Unipennate, 0.560f, 1.150f, 0.360f, 0.340f, 0.000f, 0.100f, 0.140f, 0.100f, {0.0300f, 0.0350f, 0.0080f}, {0.0100f, 0.0080f, 0.0060f}, 10.0f},
+        {"anconeus", MuscleArchitecture::Fusiform, 0.480f, 1.050f, 0.400f, 0.380f, 0.000f, 0.120f, 0.140f, 0.000f, {0.0120f, 0.0080f, 0.0050f}, {0.0180f, 0.0080f, 0.0050f}, 0.0f},
+        {"teres_major", MuscleArchitecture::Convergent, 0.480f, 1.220f, 0.340f, 0.300f, 0.000f, 0.100f, 0.100f, 0.150f, {0.0200f, 0.0140f, 0.0060f}, {0.0160f, 0.0100f, 0.0060f}, 0.0f},
+        {"teres_minor", MuscleArchitecture::Convergent, 0.500f, 1.150f, 0.340f, 0.300f, 0.000f, 0.100f, 0.160f, 0.100f, {0.0180f, 0.0120f, 0.0060f}, {0.0120f, 0.0080f, 0.0050f}, 0.0f},
+        {"infraspinatus", MuscleArchitecture::Convergent, 0.480f, 1.280f, 0.300f, 0.300f, 0.000f, 0.100f, 0.140f, 0.250f, {0.0320f, 0.0300f, 0.0070f}, {0.0160f, 0.0100f, 0.0060f}, 0.0f},
+        {"supraspinatus", MuscleArchitecture::Convergent, 0.460f, 1.180f, 0.320f, 0.300f, 0.000f, 0.100f, 0.160f, 0.200f, {0.0260f, 0.0120f, 0.0060f}, {0.0120f, 0.0080f, 0.0050f}, 0.0f},
+        {"subscapularis", MuscleArchitecture::Multipennate, 0.480f, 1.300f, 0.300f, 0.320f, 0.000f, 0.100f, 0.120f, 0.300f, {0.0360f, 0.0320f, 0.0080f}, {0.0160f, 0.0100f, 0.0060f}, 14.0f},
+        {"forearm_flexor_carpi_radialis", MuscleArchitecture::Fusiform, 0.580f, 1.150f, 0.280f, 0.340f, 0.000f, 0.140f, 0.280f, 0.000f, {0.0120f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"forearm_flexor_carpi_ulnaris", MuscleArchitecture::ParallelStrap, 0.520f, 1.120f, 0.340f, 0.340f, 0.000f, 0.140f, 0.300f, 0.100f, {0.0120f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"forearm_flexor_digitorum_superficialis", MuscleArchitecture::ParallelStrap, 0.460f, 1.220f, 0.280f, 0.320f, 0.000f, 0.140f, 0.320f, 0.150f, {0.0160f, 0.0100f, 0.0060f}, {0.0160f, 0.0100f, 0.0060f}, 0.0f},
+        {"forearm_flexor_digitorum_profundus", MuscleArchitecture::ParallelStrap, 0.460f, 1.250f, 0.280f, 0.340f, 0.000f, 0.140f, 0.340f, 0.150f, {0.0180f, 0.0100f, 0.0060f}, {0.0180f, 0.0100f, 0.0060f}, 0.0f},
+        {"forearm_flexor_pollicis_longus", MuscleArchitecture::Fusiform, 0.420f, 1.180f, 0.280f, 0.360f, 0.000f, 0.140f, 0.360f, 0.000f, {0.0140f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"pronator_teres", MuscleArchitecture::Fusiform, 0.440f, 1.100f, 0.320f, 0.340f, 0.000f, 0.120f, 0.180f, 0.000f, {0.0140f, 0.0080f, 0.0060f}, {0.0160f, 0.0100f, 0.0060f}, 0.0f},
+        {"palmaris_longus", MuscleArchitecture::ParallelStrap, 0.400f, 1.050f, 0.340f, 0.300f, 0.000f, 0.140f, 0.420f, 0.000f, {0.0100f, 0.0060f, 0.0050f}, {0.0060f, 0.0050f, 0.0040f}, 0.0f},
+        {"brachioradialis", MuscleArchitecture::Fusiform, 0.500f, 1.200f, 0.360f, 0.280f, 0.000f, 0.120f, 0.180f, 0.000f, {0.0180f, 0.0100f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"forearm_extensor_carpi_radialis", MuscleArchitecture::ParallelStrap, 0.420f, 1.100f, 0.340f, 0.320f, 0.000f, 0.160f, 0.360f, 0.100f, {0.0100f, 0.0080f, 0.0050f}, {0.0080f, 0.0060f, 0.0050f}, 0.0f},
+        {"forearm_extensor_carpi_radialis_longus", MuscleArchitecture::Fusiform, 0.480f, 1.120f, 0.320f, 0.320f, 0.000f, 0.140f, 0.300f, 0.000f, {0.0140f, 0.0100f, 0.0060f}, {0.0100f, 0.0070f, 0.0050f}, 0.0f},
+        {"forearm_extensor_carpi_radialis_brevis", MuscleArchitecture::Fusiform, 0.520f, 1.120f, 0.340f, 0.300f, 0.000f, 0.140f, 0.300f, 0.000f, {0.0140f, 0.0100f, 0.0060f}, {0.0100f, 0.0070f, 0.0050f}, 0.0f},
+        {"forearm_extensor_digitorum", MuscleArchitecture::Unipennate, 0.500f, 1.250f, 0.300f, 0.340f, 0.000f, 0.140f, 0.320f, 0.200f, {0.0180f, 0.0120f, 0.0060f}, {0.0160f, 0.0100f, 0.0060f}, 10.0f},
+        {"forearm_extensor_carpi_ulnaris", MuscleArchitecture::ParallelStrap, 0.460f, 1.120f, 0.340f, 0.320f, 0.000f, 0.140f, 0.320f, 0.100f, {0.0140f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"forearm_extensor_digiti_minimi", MuscleArchitecture::ParallelStrap, 0.420f, 1.080f, 0.320f, 0.300f, 0.000f, 0.140f, 0.340f, 0.000f, {0.0100f, 0.0060f, 0.0050f}, {0.0080f, 0.0060f, 0.0040f}, 0.0f},
+        {"supinator", MuscleArchitecture::Convergent, 0.450f, 1.120f, 0.340f, 0.340f, 0.000f, 0.120f, 0.140f, 0.150f, {0.0140f, 0.0080f, 0.0060f}, {0.0160f, 0.0100f, 0.0060f}, 0.0f},
+        {"pronator_quadratus", MuscleArchitecture::ParallelStrap, 0.500f, 1.050f, 0.420f, 0.420f, 0.000f, 0.140f, 0.160f, 0.000f, {0.0120f, 0.0080f, 0.0040f}, {0.0140f, 0.0080f, 0.0040f}, 0.0f},
+        {"forearm_extensor_pollicis_longus", MuscleArchitecture::Unipennate, 0.400f, 1.100f, 0.280f, 0.380f, 0.000f, 0.140f, 0.360f, 0.000f, {0.0140f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 12.0f},
+        {"forearm_extensor_pollicis_brevis", MuscleArchitecture::Unipennate, 0.440f, 1.100f, 0.300f, 0.360f, 0.000f, 0.140f, 0.340f, 0.000f, {0.0120f, 0.0080f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 12.0f},
+        {"rectus_femoris", MuscleArchitecture::Bipennate, 0.520f, 1.220f, 0.340f, 0.300f, 0.000f, 0.100f, 0.200f, 0.200f, {0.0180f, 0.0120f, 0.0070f}, {0.0200f, 0.0120f, 0.0070f}, 12.0f},
+        {"vastus_lateralis", MuscleArchitecture::Multipennate, 0.560f, 1.350f, 0.320f, 0.300f, 0.000f, 0.100f, 0.180f, 0.250f, {0.0300f, 0.0500f, 0.0080f}, {0.0240f, 0.0120f, 0.0070f}, 15.0f},
+        {"vastus_medialis", MuscleArchitecture::Multipennate, 0.640f, 1.280f, 0.340f, 0.260f, 0.000f, 0.100f, 0.180f, 0.200f, {0.0300f, 0.0500f, 0.0080f}, {0.0220f, 0.0120f, 0.0070f}, 15.0f},
+        {"vastus_intermedius", MuscleArchitecture::Unipennate, 0.540f, 1.250f, 0.340f, 0.300f, 0.000f, 0.100f, 0.160f, 0.200f, {0.0200f, 0.0400f, 0.0070f}, {0.0200f, 0.0120f, 0.0070f}, 12.0f},
+        {"biceps_femoris", MuscleArchitecture::Fusiform, 0.480f, 1.300f, 0.280f, 0.280f, 0.000f, 0.100f, 0.160f, 0.150f, {0.0200f, 0.0180f, 0.0070f}, {0.0140f, 0.0100f, 0.0060f}, 0.0f},
+        {"semitendinosus", MuscleArchitecture::Fusiform, 0.440f, 1.250f, 0.280f, 0.220f, 0.000f, 0.100f, 0.240f, 0.000f, {0.0200f, 0.0180f, 0.0070f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"semimembranosus", MuscleArchitecture::Convergent, 0.480f, 1.300f, 0.300f, 0.280f, 0.000f, 0.100f, 0.180f, 0.200f, {0.0220f, 0.0180f, 0.0070f}, {0.0140f, 0.0100f, 0.0060f}, 0.0f},
+        {"adductor_longus", MuscleArchitecture::Convergent, 0.480f, 1.220f, 0.340f, 0.300f, 0.000f, 0.100f, 0.160f, 0.150f, {0.0160f, 0.0100f, 0.0060f}, {0.0200f, 0.0120f, 0.0060f}, 0.0f},
+        {"adductor_brevis", MuscleArchitecture::Convergent, 0.480f, 1.150f, 0.360f, 0.320f, 0.000f, 0.120f, 0.160f, 0.100f, {0.0120f, 0.0080f, 0.0050f}, {0.0180f, 0.0100f, 0.0060f}, 0.0f},
+        {"adductor_magnus", MuscleArchitecture::Convergent, 0.500f, 1.400f, 0.320f, 0.300f, 0.000f, 0.100f, 0.140f, 0.250f, {0.0240f, 0.0180f, 0.0070f}, {0.0280f, 0.0300f, 0.0070f}, 0.0f},
+        {"sartorius", MuscleArchitecture::ParallelStrap, 0.420f, 1.080f, 0.540f, 0.380f, 0.000f, 0.080f, 0.160f, 0.100f, {0.0120f, 0.0100f, 0.0050f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"gracilis", MuscleArchitecture::ParallelStrap, 0.420f, 1.050f, 0.480f, 0.380f, 0.000f, 0.100f, 0.180f, 0.100f, {0.0100f, 0.0080f, 0.0050f}, {0.0080f, 0.0060f, 0.0050f}, 0.0f},
+        {"tibialis_anterior", MuscleArchitecture::Fusiform, 0.500f, 1.180f, 0.340f, 0.260f, 0.000f, 0.100f, 0.320f, 0.000f, {0.0200f, 0.0180f, 0.0070f}, {0.0120f, 0.0080f, 0.0050f}, 0.0f},
+        {"tibialis_posterior", MuscleArchitecture::Unipennate, 0.480f, 1.180f, 0.340f, 0.300f, 0.000f, 0.120f, 0.320f, 0.150f, {0.0180f, 0.0250f, 0.0070f}, {0.0120f, 0.0080f, 0.0050f}, 12.0f},
+        {"gastrocnemius_medialis", MuscleArchitecture::Bipennate, 0.540f, 1.320f, 0.280f, 0.260f, 0.000f, 0.100f, 0.280f, 0.250f, {0.0220f, 0.0200f, 0.0070f}, {0.0140f, 0.0100f, 0.0060f}, 14.0f},
+        {"gastrocnemius_lateralis", MuscleArchitecture::Bipennate, 0.520f, 1.300f, 0.280f, 0.260f, 0.000f, 0.100f, 0.280f, 0.250f, {0.0200f, 0.0200f, 0.0070f}, {0.0140f, 0.0100f, 0.0060f}, 14.0f},
+        {"soleus", MuscleArchitecture::Multipennate, 0.500f, 1.400f, 0.300f, 0.240f, 0.000f, 0.100f, 0.300f, 0.350f, {0.0300f, 0.0350f, 0.0080f}, {0.0160f, 0.0100f, 0.0060f}, 18.0f},
+        {"peroneus_longus", MuscleArchitecture::ParallelStrap, 0.400f, 1.100f, 0.280f, 0.220f, 0.000f, 0.100f, 0.400f, 0.000f, {0.0140f, 0.0180f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"peroneus_brevis", MuscleArchitecture::ParallelStrap, 0.440f, 1.080f, 0.300f, 0.260f, 0.000f, 0.100f, 0.340f, 0.000f, {0.0120f, 0.0140f, 0.0060f}, {0.0080f, 0.0060f, 0.0040f}, 0.0f},
+        {"extensor_digitorum_longus", MuscleArchitecture::Unipennate, 0.460f, 1.150f, 0.280f, 0.260f, 0.000f, 0.100f, 0.340f, 0.100f, {0.0160f, 0.0160f, 0.0060f}, {0.0120f, 0.0080f, 0.0050f}, 12.0f},
+        {"extensor_hallucis_longus", MuscleArchitecture::Fusiform, 0.440f, 1.100f, 0.300f, 0.240f, 0.000f, 0.100f, 0.360f, 0.000f, {0.0120f, 0.0140f, 0.0060f}, {0.0080f, 0.0060f, 0.0040f}, 0.0f},
+        {"flexor_digitorum_longus", MuscleArchitecture::Unipennate, 0.460f, 1.150f, 0.300f, 0.260f, 0.000f, 0.120f, 0.360f, 0.100f, {0.0140f, 0.0200f, 0.0060f}, {0.0120f, 0.0080f, 0.0050f}, 12.0f},
+        {"flexor_hallucis_longus", MuscleArchitecture::Unipennate, 0.480f, 1.200f, 0.320f, 0.260f, 0.000f, 0.120f, 0.380f, 0.100f, {0.0160f, 0.0220f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 12.0f},
+        {"thenar", MuscleArchitecture::Fusiform, 0.520f, 1.150f, 0.360f, 0.340f, 0.000f, 0.100f, 0.120f, 0.000f, {0.0140f, 0.0100f, 0.0080f}, {0.0100f, 0.0080f, 0.0060f}, 0.0f},
+        {"hypothenar", MuscleArchitecture::Fusiform, 0.520f, 1.120f, 0.380f, 0.340f, 0.000f, 0.100f, 0.140f, 0.000f, {0.0100f, 0.0120f, 0.0060f}, {0.0080f, 0.0080f, 0.0050f}, 0.0f},
+        {"dorsal_interossei", MuscleArchitecture::Bipennate, 0.500f, 1.080f, 0.340f, 0.320f, 0.000f, 0.120f, 0.160f, 0.000f, {0.0100f, 0.0100f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 14.0f},
+        {"lumbricals", MuscleArchitecture::Fusiform, 0.440f, 1.050f, 0.360f, 0.300f, 0.000f, 0.120f, 0.180f, 0.000f, {0.0080f, 0.0080f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"diaphragm", MuscleArchitecture::Convergent, 0.480f, 1.500f, 0.420f, 0.400f, 0.000f, 0.100f, 0.100f, 0.450f, {0.0300f, 0.0200f, 0.0100f}, {0.0400f, 0.0100f, 0.0060f}, 0.0f},
+        {"frontalis", MuscleArchitecture::ParallelStrap, 0.500f, 1.300f, 0.420f, 0.420f, 0.000f, 0.080f, 0.100f, 0.350f, {0.0250f, 0.0150f, 0.0060f}, {0.0200f, 0.0080f, 0.0060f}, 0.0f},
+        {"temporalis", MuscleArchitecture::Convergent, 0.460f, 1.350f, 0.360f, 0.260f, 0.000f, 0.080f, 0.100f, 0.300f, {0.0350f, 0.0300f, 0.0060f}, {0.0120f, 0.0080f, 0.0050f}, 0.0f},
+        {"orbicularis_oculi", MuscleArchitecture::Circular, 0.500f, 1.100f, 0.400f, 0.400f, 0.000f, 0.060f, 0.060f, 0.000f, {0.0200f, 0.0200f, 0.0050f}, {0.0140f, 0.0100f, 0.0050f}, 0.0f},
+        {"zygomaticus_major", MuscleArchitecture::ParallelStrap, 0.480f, 1.080f, 0.400f, 0.340f, 0.000f, 0.080f, 0.100f, 0.100f, {0.0100f, 0.0080f, 0.0050f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"zygomaticus_minor", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.420f, 0.340f, 0.000f, 0.080f, 0.100f, 0.100f, {0.0080f, 0.0060f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"risorius", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.440f, 0.360f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0120f, 0.0080f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"buccinator", MuscleArchitecture::Convergent, 0.480f, 1.250f, 0.360f, 0.320f, 0.000f, 0.100f, 0.120f, 0.300f, {0.0220f, 0.0140f, 0.0060f}, {0.0100f, 0.0080f, 0.0050f}, 0.0f},
+        {"masseter", MuscleArchitecture::Multipennate, 0.520f, 1.200f, 0.320f, 0.300f, 0.000f, 0.080f, 0.100f, 0.200f, {0.0150f, 0.0100f, 0.0060f}, {0.0180f, 0.0100f, 0.0060f}, 10.0f},
+        {"orbicularis_oris", MuscleArchitecture::Sphincter, 0.500f, 1.050f, 0.420f, 0.420f, 0.000f, 0.060f, 0.060f, 0.000f, {0.0100f, 0.0080f, 0.0040f}, {0.0080f, 0.0080f, 0.0040f}, 0.0f},
+        {"mentalis", MuscleArchitecture::ParallelStrap, 0.500f, 1.050f, 0.400f, 0.400f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0080f, 0.0060f, 0.0040f}, {0.0080f, 0.0060f, 0.0040f}, 0.0f},
+        {"depressor_anguli_oris", MuscleArchitecture::ParallelStrap, 0.480f, 1.050f, 0.420f, 0.360f, 0.000f, 0.080f, 0.100f, 0.000f, {0.0100f, 0.0080f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"nasalis", MuscleArchitecture::ParallelStrap, 0.480f, 1.080f, 0.400f, 0.400f, 0.000f, 0.080f, 0.080f, 0.000f, {0.0080f, 0.0060f, 0.0040f}, {0.0060f, 0.0060f, 0.0040f}, 0.0f},
+        {"platysma", MuscleArchitecture::ParallelStrap, 0.440f, 1.300f, 0.400f, 0.320f, 0.000f, 0.080f, 0.100f, 0.350f, {0.0250f, 0.0200f, 0.0050f}, {0.0140f, 0.0100f, 0.0040f}, 0.0f},
+    };
+    return specs;
+}
+
+const MuscleMorphologySpec* findMorphologySpec(const std::string& base) {
+    for (const MuscleMorphologySpec& spec : morphologySpecs()) {
+        if (base == spec.id) return &spec;
+    }
+    return nullptr;
+}
+
+// Uniform Catmull-Rom through the explicit anatomical waypoints (origin,
+// muscle-specific intermediate guides, insertion). Endpoints are exact; the
+// route never relies on a shared sinusoidal bow.
+std::vector<glm::vec3> catmullRomRoute(const std::vector<glm::vec3>& control,
+                                       int sampleCount) {
+    std::vector<glm::vec3> path;
+    if (control.size() < 2 || sampleCount < 2) {
+        return control;
+    }
+    const int n = static_cast<int>(control.size());
+    const auto at = [&](int i) -> const glm::vec3& {
+        return control[static_cast<size_t>(std::clamp(i, 0, n - 1))];
+    };
+    path.reserve(static_cast<size_t>(sampleCount));
+    for (int i = 0; i < sampleCount; ++i) {
+        const float u = static_cast<float>(i) /
+                        static_cast<float>(sampleCount - 1);
+        const float scaled = u * static_cast<float>(n - 1);
+        const int seg = std::min(static_cast<int>(scaled), n - 2);
+        const float f = scaled - static_cast<float>(seg);
+        const glm::vec3& p0 = at(seg - 1);
+        const glm::vec3& p1 = at(seg);
+        const glm::vec3& p2 = at(seg + 1);
+        const glm::vec3& p3 = at(seg + 2);
+        const float f2 = f * f;
+        const float f3 = f2 * f;
+        path.push_back(0.5f * (2.0f * p1 + (-p0 + p2) * f +
+                               (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * f2 +
+                               (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * f3));
+    }
+    path.front() = control.front();
+    path.back() = control.back();
+    return path;
+}
+
+// Muscle-specific rest cross-section profile generated from explicit peak,
+// width, end-taper, segmentation and belly-length parameters. Tendinous
+// intersections (rectus abdominis) and asymmetric peaks are represented
+// directly in the profile rather than by one capsule-shaped envelope.
+std::vector<float> makeMuscleProfile(const MuscleMorphologySpec& spec,
+                                     float bellyLengthScale) {
+    constexpr int kSamples = 9;
+    std::vector<float> profile;
+    profile.reserve(kSamples);
+    const float peak = std::clamp(spec.peak, 0.25f, 0.75f);
+    const float scale = std::clamp(bellyLengthScale, 0.75f, 1.30f);
+    for (int i = 0; i < kSamples; ++i) {
+        const float t = static_cast<float>(i) /
+                        static_cast<float>(kSamples - 1);
+        const float q = t <= peak ? t / peak : (1.0f - t) / (1.0f - peak);
+        const float bell = std::sin(glm::half_pi<float>() *
+                                    std::clamp(q, 0.0f, 1.0f));
+        const float endRadius = t <= peak ? spec.proximalRadius
+                                          : spec.distalRadius;
+        const float exponent = 1.0f / std::max(0.55f,
+            spec.width * (0.88f + 0.12f * scale));
+        float r = glm::mix(endRadius, 1.0f,
+                           std::pow(std::max(bell, 0.0f), exponent));
+        if (spec.segmentation > 0.0f) {
+            const float centers[3] = {0.25f, 0.50f, 0.75f};
+            for (float c : centers) {
+                const float d = (t - c) / 0.036f;
+                r *= 1.0f - spec.segmentation * 0.58f * std::exp(-d * d);
+            }
+        }
+        profile.push_back(std::max(r, 0.06f));
+    }
+    return profile;
+}
+
+std::vector<glm::vec3> makeAnatomicalPath(
+    const std::string& id, const glm::vec3& origin,
+    const glm::vec3& insertion, CharacterRegion region, float sideSign) {
     const std::string base = muscleBaseId(id);
-    const float s = sideSign;
-    const float k = CharacterSkeleton::statureScale();
-    const auto make = [&](int count, const auto& offsetFn) {
-        return buildAnatomicalPath(origin, insertion, count, offsetFn);
-    };
-    const auto bell = [](float t) {
-        return std::sin(glm::pi<float>() * t);
-    };
-    const auto spiral = [](float t) {
-        return std::sin(2.0f * glm::pi<float>() * t);
-    };
-
-    // ── Pectoral girdle ────────────────────────────────────────────────
-    if (base == "pectoralis_major") {
-        return make(9, [&](float t) {
-            const float a = bell(t);
-            // Sternal fan sweeps around the anterior chest wall and narrows
-            // posteriorly toward the humeral crest.
-            return bow * a
-                 + glm::vec3(s * k * 0.012f * a * (0.3f + 0.7f * t),
-                             k * 0.008f * a * (0.6f - 0.2f * t),
-                             k * 0.012f * a * (1.0f - 0.4f * t));
-        });
-    }
-    if (base == "pectoralis_major_clavicular") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Descending clavicular fan arches over the upper chest wall.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.4f + 0.6f * t),
-                             k * 0.009f * a * (1.0f - 0.5f * t),
-                             k * 0.010f * a * (0.8f - 0.2f * t));
-        });
-    }
-    if (base == "pectoralis_major_sternocostal") {
-        return make(9, [&](float t) {
-            const float a = bell(t);
-            // Broad sternocostal sheet converges laterally on the humerus.
-            return bow * a
-                 + glm::vec3(s * k * 0.013f * a * (0.35f + 0.65f * t),
-                             k * 0.007f * a * (0.55f - 0.2f * t),
-                             k * 0.012f * a * (1.0f - 0.35f * t));
-        });
-    }
-    if (base == "pectoralis_major_abdominal") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Lower abdominal head lifts obliquely from the costal margin.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.35f + 0.65f * t),
-                             k * 0.011f * a * (0.25f + 0.45f * t),
-                             k * 0.010f * a * (1.0f - 0.35f * t));
-        });
-    }
-    if (base == "pectoralis_minor") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep rib-to-coracoid fan lying posterior to pectoralis major.
-            return bow * a
-                 + glm::vec3(s * k * 0.007f * a * (0.4f + 0.6f * t),
-                             k * 0.007f * a * (0.4f + 0.3f * t),
-                             k * 0.007f * a * (1.0f - 0.4f * t));
-        });
-    }
-
-    // ── Deltoid ────────────────────────────────────────────────────────
-    if (base == "deltoid_anterior") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Anterior head wraps over the shoulder capsule and drops onto
-            // the deltoid tuberosity.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.5f + 0.5f * t),
-                             k * 0.010f * a * (1.0f - 0.5f * t),
-                             k * 0.009f * a * (0.65f + 0.35f * (1.0f - t)));
-        });
-    }
-    if (base == "deltoid_lateral") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Lateral cap bulges over the greater tubercle before tapering.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.7f + 0.3f * t),
-                             k * 0.010f * a * (1.0f - 0.45f * t),
-                             k * 0.002f * a * (0.25f - t));
-        });
-    }
-    if (base == "deltoid_posterior") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Posterior head sweeps around the back of the shoulder.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.5f + 0.5f * t),
-                             k * 0.010f * a * (1.0f - 0.5f * t),
-                             -k * 0.009f * a * (0.65f + 0.35f * (1.0f - t)));
-        });
-    }
-
-    // ── Upper arm ──────────────────────────────────────────────────────
-    if (base == "biceps_brachii") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Anterior arm belly with a gentle radial spiral distally.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a * (0.35f + 0.65f * t),
-                             k * 0.003f * a * (0.5f + 0.5f * (1.0f - t)),
-                             k * 0.010f * a * (1.0f - 0.25f * t));
-        });
-    }
-    if (base == "biceps_long_head") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            const float proximal = 1.0f - t;
-            // Long head wraps lateral to the humeral head, then runs anterior.
-            return bow * (a * 0.75f)
-                 + glm::vec3(s * k * 0.010f * a * (0.35f + 0.65f * proximal),
-                             k * 0.003f * a,
-                             -k * 0.012f * a * proximal * proximal
-                                 + k * 0.010f * a * t * t);
-        });
-    }
-    if (base == "biceps_short_head") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            const float proximal = 1.0f - t;
-            // Short head is more medial/direct and stays anterior to the shaft.
-            return bow * (a * 0.85f)
-                 + glm::vec3(s * k * 0.004f * a * proximal,
-                             k * 0.002f * a,
-                             k * 0.010f * a * (0.45f + 0.55f * t));
-        });
-    }
-    if (base == "brachialis") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep elbow flexor hugging the anterior distal humerus.
-            return bow * a
-                 + glm::vec3(s * k * 0.004f * a * (1.0f - 0.4f * t),
-                             k * 0.003f * a,
-                             k * 0.008f * a * (0.4f + 0.6f * t));
-        });
-    }
-    if (base == "coracobrachialis") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Short medial arm muscle from the coracoid to mid-humerus.
-            return bow * a
-                 + glm::vec3(-s * k * 0.008f * a * (0.6f + 0.4f * t),
-                             k * 0.003f * a,
-                             k * 0.005f * a);
-        });
-    }
-    if (base == "triceps_long_head") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Long head descends posteriorly with a proximal lateral wrap.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.6f + 0.4f * (1.0f - t)),
-                             k * 0.003f * a,
-                             -k * 0.009f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "triceps_lateral_head") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Lateral head bulges over the posterior-lateral humerus.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.5f + 0.5f * (1.0f - t)),
-                             k * 0.002f * a,
-                             -k * 0.006f * a * (1.0f - 0.4f * t));
-        });
-    }
-    if (base == "triceps_medial_head") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Medial head is deep and central along the posterior shaft.
-            return bow * a
-                 + glm::vec3(-s * k * 0.004f * a * (0.5f + 0.5f * t),
-                             k * 0.002f * a,
-                             -k * 0.004f * a);
-        });
-    }
-
-    // ── Rotator cuff and scapular muscles ──────────────────────────────
-    if (base == "infraspinatus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Arcs from the infraspinous fossa around the humeral head.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.25f + 0.75f * t),
-                             k * 0.007f * a * (1.0f - 0.35f * t),
-                             -k * 0.008f * a * (1.0f - 0.35f * t));
-        });
-    }
-    if (base == "supraspinatus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Passes over the supraspinous fossa and under the acromion.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.3f + 0.7f * t),
-                             k * 0.009f * a * (1.0f - 0.4f * t),
-                             -k * 0.006f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "subscapularis") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Anterior scapular surface sweeping to the lesser tubercle.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.3f + 0.7f * t),
-                             k * 0.006f * a,
-                             k * 0.008f * a * (0.6f + 0.4f * t));
-        });
-    }
-    if (base == "teres_minor") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Posterior scapular border arc toward the greater tubercle.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.3f + 0.7f * t),
-                             k * 0.004f * a * (1.0f - 0.3f * t),
-                             -k * 0.007f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "teres_major") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Sweeps from the inferior scapular angle around the posterior
-            // axilla toward the medial humerus.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.35f + 0.65f * t),
-                             k * 0.008f * a * (0.6f - 0.2f * t),
-                             -k * 0.008f * a * (1.0f - 0.7f * t));
-        });
-    }
-
-    // ── Back and posterior trunk ───────────────────────────────────────
-    if (base == "latissimus_dorsi") {
-        return make(9, [&](float t) {
-            const float a = bell(t);
-            // Broad thoracolumbar sweep around the ribcage up to the axilla.
-            return bow * a
-                 + glm::vec3(s * k * 0.016f * a * (1.0f - 0.25f * t),
-                             k * 0.010f * a * (0.8f - 0.35f * t),
-                             -k * 0.012f * a * (1.0f - t)
-                                 + k * 0.008f * a * t * t);
-        });
-    }
-    if (base == "rhomboids" || base == "rhomboid_major") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Flat posterior strap between spinous processes and medial scapula.
-            return bow * a
-                 + glm::vec3(s * k * 0.005f * a * (0.5f + 0.5f * t),
-                             k * 0.005f * a * (0.6f - 0.2f * t),
-                             -k * 0.006f * a * (1.0f - 0.25f * t));
-        });
-    }
-    if (base == "rhomboid_minor") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Superior rhomboid strap descends obliquely to the scapular spine.
-            return bow * a
-                 + glm::vec3(s * k * 0.004f * a * (0.4f + 0.6f * t),
-                             k * 0.006f * a * (0.7f - 0.2f * t),
-                             -k * 0.006f * a * (1.0f - 0.2f * t));
-        });
-    }
-    if (base == "trapezius") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Upper fibers arch over the neck and shoulder toward the spine.
-            return bow * a
-                 + glm::vec3(s * k * 0.014f * a * (0.5f + 0.5f * t),
-                             k * 0.008f * a * (1.0f - 0.3f * t),
-                             -k * 0.009f * a * (0.5f + 0.5f * t));
-        });
-    }
-    if (base == "serratus_anterior") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Muscular slips hug the lateral ribcage before reaching the
-            // medial border of the scapula.
-            return bow * a
-                 + glm::vec3(s * k * 0.012f * a * (0.6f + 0.4f * t),
-                             k * 0.005f * a * (0.6f - 0.2f * t),
-                             -k * 0.008f * a * (1.0f - 0.25f * t));
-        });
-    }
-    if (base == "erector_spinae") {
-        return make(9, [&](float t) {
-            const float a = bell(t);
-            // Lumbar lordosis transitions to thoracic kyphosis in the gutter.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a * (1.0f - 0.2f * t),
-                             k * 0.004f * a * (0.5f - t),
-                             k * 0.012f * spiral(t));
-        });
-    }
-    if (base == "multifidus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Deep segmental paraspinal curve close to the spinous processes.
-            return bow * a
-                 + glm::vec3(s * k * 0.003f * a,
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.008f * spiral(t));
-        });
-    }
-
-    // ── Abdominal wall ─────────────────────────────────────────────────
-    if (base == "rectus_abdominis") {
-        return make(9, [&](float t) {
-            const float a = bell(t);
-            // Vertical segmented strap with a slight anterior lumbar curve.
-            return bow * a
-                 + glm::vec3(s * k * 0.002f * a,
-                             k * 0.003f * a * (0.5f - t),
-                             k * (0.007f * a * (1.0f - 0.3f * t)
-                                  + 0.004f * spiral(t)));
-        });
-    }
-    if (base == "obliques_external") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Broad sheet wraps from the lower ribs around the flank.
-            return bow * a
-                 + glm::vec3(s * k * 0.012f * a * (0.5f + 0.5f * (1.0f - t)),
-                             k * 0.004f * a * (0.5f - t),
-                             k * 0.011f * a * (0.6f + 0.4f * t));
-        });
-    }
-    if (base == "obliques_internal") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Deep oblique fibers sweep upward and laterally around the waist.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.4f + 0.6f * t),
-                             k * 0.003f * a * (t - 0.5f),
-                             k * 0.008f * a * (0.5f + 0.5f * t));
-        });
-    }
-    if (base == "transversus_abdominis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Horizontal corset wraps laterally from pelvis toward the spine.
-            return bow * a
-                 + glm::vec3(s * k * 0.014f * a * (0.6f + 0.4f * (1.0f - t)),
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.010f * a * (0.5f + 0.5f * t));
-        });
-    }
-
-    // ── Pelvis and hip ─────────────────────────────────────────────────
-    if (base == "gluteus_maximus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Broad posterior fan curving around the buttock to the femur.
-            return bow * a
-                 + glm::vec3(s * k * 0.010f * a * (0.4f + 0.6f * (1.0f - t)),
-                             k * 0.004f * a * (0.5f - t),
-                             -k * 0.010f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "gluteus_medius") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Lateral abductor wraps over the ilium toward the trochanter.
-            return bow * a
-                 + glm::vec3(s * k * 0.009f * a * (0.6f + 0.4f * (1.0f - t)),
-                             k * 0.003f * a,
-                             -k * 0.006f * a);
-        });
-    }
-    if (base == "gluteus_minimus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep short abductor close to the lateral ilium.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a,
-                             k * 0.002f * a,
-                             -k * 0.004f * a);
-        });
-    }
-    if (base == "tensor_fasciae_latae") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Long lateral strap bows over the greater trochanter.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.6f + 0.4f * (1.0f - t)),
-                             k * 0.003f * a,
-                             k * 0.008f * a * (0.5f + 0.5f * (1.0f - t)));
-        });
-    }
-    if (base == "iliopsoas") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Deep hip flexor arcs anteriorly over the pelvic brim.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a * (0.3f + 0.7f * t),
-                             k * 0.004f * a * (0.6f - t),
-                             k * 0.010f * a * (0.6f + 0.4f * (1.0f - t)));
-        });
-    }
-    if (base == "pectineus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Short anterior-medial hip flexor/adductor.
-            return bow * a
-                 + glm::vec3(s * k * 0.004f * a * (1.0f - 0.4f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.005f * a * (1.0f - 0.25f * t));
-        });
-    }
-
-    // ── Quadriceps ─────────────────────────────────────────────────────
-    if (base == "rectus_femoris") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Anterior thigh belly arched over the femur toward the patella.
-            return bow * a
-                 + glm::vec3(s * k * 0.005f * a * (0.6f + 0.4f * t),
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.012f * a * (1.0f - 0.25f * t));
-        });
-    }
-    if (base == "vastus_lateralis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Lateral belly bows outward before converging on the patella.
-            return bow * a
-                 + glm::vec3(s * k * 0.012f * a * (0.65f + 0.35f * (1.0f - t)),
-                             k * 0.003f * a,
-                             k * 0.008f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "vastus_medialis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Distal-medial teardrop: fuller belly in the lower half.
-            const float distal = 0.35f + 0.65f * t;
-            return bow * a
-                 + glm::vec3(-s * k * 0.010f * a * distal,
-                             k * 0.003f * a * distal,
-                             k * 0.012f * a * distal);
-        });
-    }
-    if (base == "vastus_intermedius") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep central head hugging the anterior femoral shaft.
-            return bow * (a * 0.85f)
-                 + glm::vec3(0.0f,
-                             k * 0.002f * a,
-                             k * 0.007f * a);
-        });
-    }
-
-    // ── Hamstrings ─────────────────────────────────────────────────────
-    if (base == "biceps_femoris") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Long head sweeps posteriorly and laterally to the fibular head.
-            return bow * a
-                 + glm::vec3(s * k * 0.012f * a * (0.25f + 0.75f * t),
-                             k * 0.003f * a * (0.5f - t),
-                             -k * 0.010f * a * (1.0f - 0.25f * t));
-        });
-    }
-    if (base == "semitendinosus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Medial posterior thigh bowing gently toward the pes anserinus.
-            return bow * a
-                 + glm::vec3(-s * k * 0.007f * a * (0.4f + 0.6f * t),
-                             k * 0.003f * a * (0.5f - t),
-                             -k * 0.008f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "semimembranosus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Deep, broad medial hamstring close to the posterior femur.
-            return bow * a
-                 + glm::vec3(-s * k * 0.009f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.006f * a * (1.0f - 0.25f * t));
-        });
-    }
-
-    // ── Adductors / sartorius / gracilis ───────────────────────────────
-    if (base == "sartorius") {
-        return make(9, [&](float t) {
-            const float a = bell(t);
-            // Long diagonal spiral: lateral-anterior at the ASIS, sweeping
-            // medially across the thigh to the pes anserinus.
-            return glm::vec3(
-                s * k * (0.007f * a + 0.024f * spiral(t)),
-                k * 0.004f * a * (0.5f - t),
-                bow.z * a + k * 0.010f * a * (1.0f - 0.2f * t));
-        });
-    }
-    if (base == "gracilis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Slender medial strap descending toward the pes anserinus.
-            return bow * (a * 0.55f)
-                 + glm::vec3(-s * k * 0.004f * a * (0.3f + 0.7f * t),
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.012f * a * (1.0f - 0.2f * t));
-        });
-    }
-    if (base == "adductor_longus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Fan-shaped medial compartment muscle to the linea aspera.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a * (0.4f + 0.6f * t),
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.007f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "adductor_brevis") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Short deep adductor lying posterior to adductor longus.
-            return bow * a
-                 + glm::vec3(s * k * 0.004f * a,
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.004f * a);
-        });
-    }
-    if (base == "adductor_magnus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Broad deep adductor sweeping down the medial/posterior femur.
-            return bow * (a * 0.55f)
-                 + glm::vec3(-s * k * 0.007f * a * (0.4f + 0.6f * t),
-                             k * 0.004f * a * (0.5f - t),
-                             -k * 0.012f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-
-    // ── Lower leg ──────────────────────────────────────────────────────
-    if (base == "gastrocnemius_medialis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Medial head bulges posteriorly/medially then converges on
-            // the Achilles tendon.
-            return bow * a
-                 + glm::vec3(-s * k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)),
-                             k * 0.003f * a * (0.5f - t),
-                             -k * 0.009f * a * (0.75f + 0.25f * (1.0f - t)));
-        });
-    }
-    if (base == "gastrocnemius_lateralis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Lateral head mirrors the posterior bulge and converges on
-            // the Achilles tendon.
-            return bow * a
-                 + glm::vec3(s * k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)),
-                             k * 0.003f * a * (0.5f - t),
-                             -k * 0.009f * a * (0.75f + 0.25f * (1.0f - t)));
-        });
-    }
-    if (base == "soleus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep central plantar flexor: flatter path close to the bones.
-            return bow * (a * 0.75f)
-                 + glm::vec3(0.0f,
-                             k * 0.002f * a,
-                             -k * 0.004f * a);
-        });
-    }
-    if (base == "tibialis_anterior") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Anterior compartment curve crossing toward the first metatarsal.
-            return bow * a
-                 + glm::vec3(-s * k * 0.005f * a * t,
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.008f * a * (1.0f - 0.25f * t));
-        });
-    }
-    if (base == "tibialis_posterior") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep posterior curve passing behind the medial malleolus.
-            return bow * a
-                 + glm::vec3(-s * k * 0.005f * a * (0.3f + 0.7f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.006f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "peroneus_longus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Lateral fibular belly then a long oblique sweep toward the
-            // medial forefoot.
-            return bow * a
-                 + glm::vec3(s * k * (0.010f * a * (1.0f - t)
-                                      - 0.006f * a * t),
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.008f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "peroneus_brevis") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Shorter lateral curve to the base of the fifth metatarsal.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (1.0f - 0.35f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.006f * a * (0.8f - 0.2f * t));
-        });
-    }
-    if (base == "extensor_digitorum_longus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Anterior compartment belly arching over the ankle.
-            return bow * a
-                 + glm::vec3(s * k * 0.004f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.008f * a * (1.0f - 0.2f * t));
-        });
-    }
-    if (base == "extensor_hallucis_longus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Anterior belly sweeping medially toward the great toe.
-            return bow * a
-                 + glm::vec3(-s * k * 0.006f * a * t,
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.010f * a * (0.8f + 0.2f * (1.0f - t)));
-        });
-    }
-    if (base == "flexor_digitorum_longus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep posterior belly behind the tibia toward the plantar toes.
-            return bow * a
-                 + glm::vec3(0.0f,
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.006f * a * (1.0f - 0.3f * t));
-        });
-    }
-    if (base == "flexor_hallucis_longus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep fibular origin sweeping medially toward the great toe.
-            return bow * a
-                 + glm::vec3(-s * k * 0.005f * a * (0.3f + 0.7f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.007f * a * (1.0f - 0.35f * t));
-        });
-    }
-
-    // ── Forearm ────────────────────────────────────────────────────────
-    if (base == "forearm_flexor_carpi_radialis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Superficial anterior forearm flexor curving toward the wrist.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a * (0.35f + 0.65f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.009f * a * (0.75f + 0.25f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_flexor_carpi_ulnaris") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Medial superficial flexor: anterior belly with a medial bow.
-            return bow * (a * 0.4f)
-                 + glm::vec3(-s * k * 0.006f * a * (0.4f + 0.6f * (1.0f - t)),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.012f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_flexor_digitorum_superficialis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Intermediate anterior flexor with a gentle radial spiral.
-            return bow * a
-                 + glm::vec3(s * k * (0.004f * a + 0.004f * a * spiral(t)),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.009f * a * (0.8f + 0.2f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_flexor_digitorum_profundus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Deep anterior flexor sliding along the ulna toward the carpals.
-            return bow * a
-                 + glm::vec3(s * k * (0.003f * a - 0.004f * a * spiral(t)),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.009f * a * (0.8f + 0.2f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_flexor_pollicis_longus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Radial-sided anterior flexor spiraling toward the thumb.
-            return bow * a
-                 + glm::vec3(s * k * 0.006f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.008f * a * (0.8f + 0.2f * (1.0f - t)));
-        });
-    }
-    if (base == "palmaris_longus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Slender superficial midline flexor.
-            return bow * a
-                 + glm::vec3(s * k * 0.004f * a,
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "pronator_teres") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Oblique anterior forearm muscle from medial elbow to radius.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.5f + 0.5f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             k * 0.008f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "pronator_quadratus") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep transverse pronator hugging the distal radius and ulna.
-            return bow * a
-                 + glm::vec3(s * k * 0.002f * a * (0.5f - t),
-                             k * 0.001f * a * (0.5f - t),
-                             k * 0.004f * a);
-        });
-    }
-    if (base == "brachioradialis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Radial-sided anterior/lateral belly bowing over the forearm.
-            return bow * a
-                 + glm::vec3(s * k * 0.008f * a * (0.5f + 0.5f * t),
-                             k * 0.003f * a * (0.5f - t),
-                             k * 0.007f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_extensor_carpi_radialis") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Posterior forearm extensor arching toward the radial wrist.
-            return bow * a
-                 + glm::vec3(s * k * 0.005f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.007f * a * (0.75f + 0.25f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_extensor_digitorum") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Posterior extensor belly with a gentle ulnar spiral.
-            return bow * a
-                 + glm::vec3(s * k * (0.004f * a - 0.004f * a * spiral(t)),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.008f * a * (0.8f + 0.2f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_extensor_carpi_ulnaris") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Medial posterior extensor curving toward the fifth metacarpal.
-            return bow * a
-                 + glm::vec3(-s * k * 0.005f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.007f * a * (0.75f + 0.25f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_extensor_carpi_radialis_longus") {
-        return make(8, [&](float t) {
-            const float a = bell(t);
-            // Long radial extensor: posterior belly despite the anterior
-            // insertion drift of the metacarpal attachment.
-            return bow * (a * 0.3f)
-                 + glm::vec3(s * k * 0.005f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.014f * a * (0.75f + 0.25f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_extensor_carpi_radialis_brevis") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Shorter radial extensor with a posterior-lateral belly.
-            return bow * (a * 0.3f)
-                 + glm::vec3(s * k * 0.004f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.012f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "forearm_extensor_digiti_minimi") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Medial posterior extensor running to the little finger.
-            return bow * (a * 0.3f)
-                 + glm::vec3(-s * k * 0.005f * a * (0.4f + 0.6f * t),
-                             k * 0.002f * a * (0.5f - t),
-                             -k * 0.013f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-    if (base == "supinator") {
-        return make(7, [&](float t) {
-            const float a = bell(t);
-            // Deep proximal wrap around the radius with a mild posterior bow.
-            return bow * (a * 0.4f)
-                 + glm::vec3(s * k * 0.008f * a * (0.4f + 0.6f * t),
-                             k * 0.003f * a * (0.4f + 0.3f * (1.0f - t)),
-                             -k * 0.009f * a * (0.7f + 0.3f * (1.0f - t)));
-        });
-    }
-
-    // ── Diaphragm ──────────────────────────────────────────────────────
-    if (base == "diaphragm") {
-        return make(7, [&](float t) {
-            // Dome rises from the lumbar origin toward the sternal attachment.
-            return bow * bell(t);
-        });
-    }
-
-    // Intrinsic hand and facial muscles keep the compact smooth arc.
-    return makePath(origin, insertion, bow);
+    const MuscleRouteSpec* route = findAnatomicalRoute(base);
+    if (!route || route->guides.empty()) {
+        // Every catalogue muscle has an explicit route table entry; keep a
+        // conservative direct chord as a defensive fallback if a future entry
+        // is added without waypoints (validation tests reject it).
+        return {origin, glm::mix(origin, insertion, 0.5f), insertion};
+    }
+    std::vector<glm::vec3> control;
+    control.reserve(route->guides.size() + 2);
+    control.push_back(origin);
+    for (const glm::vec3& guide : route->guides) {
+        const glm::vec3 design = sideSign < 0.0f ? mirrorPoint(guide) : guide;
+        control.push_back(CharacterSkeleton::calibratedRegionPoint(region,
+                                                                   design));
+    }
+    control.push_back(insertion);
+    const int samples = std::clamp<int>(
+        static_cast<int>(control.size()) * 2 - 1, 7, 11);
+    return catmullRomRoute(control, samples);
 }
 
 float estimateVolume(const std::vector<glm::vec3>& path, float radius,
@@ -1061,21 +577,61 @@ void addOne(std::vector<MuscleDefinition>& out, const std::string& id,
         CharacterSkeleton::calibratedRestPoint(insertionBone, insertionWorld);
     def.originLocal = toBoneLocal(restWorld, originBone, calibratedOrigin);
     def.insertionLocal = toBoneLocal(restWorld, insertionBone, calibratedInsertion);
-    const glm::vec3 scaledBow = bow * CharacterSkeleton::statureScale();
+    (void)bow;
     const float sideSign = pathSideSign(id);
+    const std::string base = muscleBaseId(id);
+    const MuscleRouteSpec* route = findAnatomicalRoute(base);
+    const MuscleMorphologySpec* morph = findMorphologySpec(base);
     def.restPath = makeAnatomicalPath(id, calibratedOrigin, calibratedInsertion,
-                                      scaledBow, sideSign);
-    def.bellyProfile = profileFor(profile);
-    const glm::vec3 fiber = calibratedInsertion - calibratedOrigin;
-    def.fiberDirection = glm::length(fiber) > 1.0e-5f
-        ? glm::normalize(fiber) : glm::vec3(0.0f, 1.0f, 0.0f);
+                                      region, sideSign);
+    if (!route || !morph) {
+        // Defensive fallback (validation rejects an incomplete catalogue).
+        def.architecture = architectureForProfile(profile);
+        def.bellyProfile = profileFor(profile);
+        def.fiberDirection = glm::normalize(
+            calibratedInsertion - calibratedOrigin + glm::vec3(1.0e-6f));
+        def.originAttachmentExtent = glm::vec3(0.006f);
+        def.insertionAttachmentExtent = glm::vec3(0.006f);
+        def.proximalTendonFraction = 0.10f;
+        def.distalTendonFraction = 0.12f;
+        def.aponeurosisFraction = 0.0f;
+        def.fiberAngleDeg = pennationDeg;
+    } else {
+        def.architecture = morph->architecture;
+        def.bellyProfile = makeMuscleProfile(*morph, 1.0f);
+        def.originAttachmentExtent = morph->originExtent;
+        def.insertionAttachmentExtent = morph->insertionExtent;
+        def.proximalTendonFraction = morph->proximalTendon;
+        def.distalTendonFraction = morph->distalTendon;
+        def.aponeurosisFraction = morph->aponeurosis;
+        def.fiberAngleDeg = morph->pennationDeg;
+        const size_t mid = def.restPath.size() / 2;
+        glm::vec3 tangent = def.restPath[std::min(mid + 1,
+                                                   def.restPath.size() - 1)] -
+                            def.restPath[mid > 0 ? mid - 1 : 0];
+        if (glm::length(tangent) < 1.0e-5f)
+            tangent = calibratedInsertion - calibratedOrigin;
+        tangent = glm::length(tangent) > 1.0e-5f
+            ? glm::normalize(tangent) : glm::vec3(0.0f, 1.0f, 0.0f);
+        def.fiberDirection = tangent;
+        if (def.fiberAngleDeg > 0.5f) {
+            glm::vec3 lateral = glm::cross(tangent, glm::vec3(0.0f, 0.0f, 1.0f));
+            if (glm::length(lateral) < 1.0e-4f)
+                lateral = glm::cross(tangent, glm::vec3(0.0f, 1.0f, 0.0f));
+            if (glm::length(lateral) > 1.0e-4f) {
+                lateral = glm::normalize(lateral) * sideSign;
+                const float angle = glm::radians(def.fiberAngleDeg);
+                def.fiberDirection = glm::normalize(
+                    std::cos(angle) * tangent + std::sin(angle) * lateral);
+            }
+        }
+    }
     def.baseRadius = radius * CharacterSkeleton::statureScale();
     def.volumeM3 = estimateVolume(def.restPath, radius, def.bellyProfile);
     def.contractionRange = contraction;
     def.stretchRange = contraction > 0.27f ? 0.18f : 0.12f;
-    def.relaxBulge = 0.12f;
+    def.relaxBulge = 0.10f + 0.05f * def.aponeurosisFraction;
     def.restingActivation = 0.06f;
-    def.fiberAngleDeg = pennationDeg;
     out.push_back(std::move(def));
 }
 
@@ -1119,11 +675,11 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
     out.reserve(140);
 
     // ── Torso / pectoral girdle ─────────────────────────────────────────
-    addBilateral(out, "pectoralis_major", "Pectoralis Major",
+    addBilateral(out, "pectoralis_major", "Pectoralis Major (Distal Fan)",
                  CharacterRegion::Thorax, restWorld,
                  CharacterBoneId::Sternum, {0.025f, 1.46f, 0.105f},
                  CharacterBoneId::LeftHumerus, {0.188f, 1.435f, 0.028f},
-                 0.044f, ProfileKind::Convergent, 0, {0.0f, 0.025f, 0.018f});
+                 0.022f, ProfileKind::Convergent, 1, {0.0f, 0.025f, 0.018f});
     addBilateral(out, "pectoralis_minor", "Pectoralis Minor",
                  CharacterRegion::Thorax, restWorld,
                  CharacterBoneId::LeftRibsUpper, {0.075f, 1.385f, 0.07f},
@@ -1144,25 +700,50 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::LeftScapula, {0.16f, 1.48f, -0.065f},
                  CharacterBoneId::LeftHumerus, {0.222f, 1.355f, -0.005f},
                  0.027f, ProfileKind::Convergent, 0, {-0.01f, 0.0f, -0.015f});
-    addBilateral(out, "trapezius", "Trapezius", CharacterRegion::Thorax,
-                 restWorld, CharacterBoneId::Skull, {0.028f, 1.62f, -0.035f},
+    addBilateral(out, "trapezius", "Trapezius Descending (Upper)",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::Skull, {0.028f, 1.62f, -0.035f},
                  CharacterBoneId::LeftScapula, {0.165f, 1.48f, -0.062f},
-                 0.034f, ProfileKind::Convergent, 0, {0.02f, 0.03f, 0.03f});
+                 0.030f, ProfileKind::Convergent, 0, {0.02f, 0.03f, 0.03f});
+    addBilateral(out, "trapezius_transversus",
+                 "Trapezius Transverse (Middle)", CharacterRegion::Thorax,
+                 restWorld, CharacterBoneId::Thoracic1,
+                 {0.016f, 1.52f, -0.072f}, CharacterBoneId::LeftScapula,
+                 {0.16f, 1.482f, -0.066f}, 0.027f, ProfileKind::Convergent, 0,
+                 {0.02f, 0.02f, 0.02f});
+    addBilateral(out, "trapezius_ascendens",
+                 "Trapezius Ascending (Lower)", CharacterRegion::Thorax,
+                 restWorld, CharacterBoneId::Thoracic3,
+                 {0.022f, 1.36f, -0.086f}, CharacterBoneId::LeftScapula,
+                 {0.132f, 1.452f, -0.072f}, 0.025f, ProfileKind::Convergent, 0,
+                 {0.02f, 0.02f, 0.02f});
     addBilateral(out, "latissimus_dorsi", "Latissimus Dorsi",
                  CharacterRegion::Thorax, restWorld,
                  CharacterBoneId::Lumbar3, {0.055f, 1.19f, -0.082f},
                  CharacterBoneId::LeftHumerus, {0.205f, 1.43f, 0.005f},
                  0.042f, ProfileKind::Convergent, 0, {0.03f, 0.02f, -0.02f});
-    addBilateral(out, "rhomboids", "Rhomboids", CharacterRegion::Thorax,
-                 restWorld, CharacterBoneId::Thoracic2,
-                 {0.015f, 1.42f, -0.085f}, CharacterBoneId::LeftScapula,
-                 {0.115f, 1.45f, -0.09f}, 0.018f, ProfileKind::Strap, 2,
-                 {0.0f, 0.0f, -0.012f});
+    addBilateral(out, "rhomboids", "Rhomboids (Deep Aponeurosis)",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::Thoracic2, {0.015f, 1.42f, -0.085f},
+                 CharacterBoneId::LeftScapula, {0.115f, 1.45f, -0.09f},
+                 0.010f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.012f});
     addBilateral(out, "serratus_anterior", "Serratus Anterior",
                  CharacterRegion::Thorax, restWorld,
                  CharacterBoneId::LeftRibsUpper, {0.115f, 1.385f, 0.035f},
                  CharacterBoneId::LeftScapula, {0.135f, 1.445f, -0.06f},
                  0.014f, ProfileKind::Strap, 1, {0.025f, 0.015f, 0.02f});
+    addBilateral(out, "intercostales_externi", "External Intercostals",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftRibsUpper, {0.125f, 1.36f, -0.02f},
+                 CharacterBoneId::Sternum, {0.045f, 1.29f, 0.10f},
+                 0.014f, ProfileKind::Strap, 1, {0.02f, 0.0f, 0.02f},
+                 0.14f);
+    addBilateral(out, "intercostales_interni", "Internal Intercostals",
+                 CharacterRegion::Thorax, restWorld,
+                 CharacterBoneId::LeftRibsLower, {0.118f, 1.325f, -0.02f},
+                 CharacterBoneId::Sternum, {0.042f, 1.275f, 0.095f},
+                 0.012f, ProfileKind::Strap, 2, {0.015f, 0.0f, 0.018f},
+                 0.14f);
     addBilateral(out, "erector_spinae", "Erector Spinae",
                  CharacterRegion::Thorax, restWorld,
                  CharacterBoneId::Sacrum, {0.035f, 0.94f, -0.06f},
@@ -1203,13 +784,43 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::Pelvis, {0.092f, 0.99f, -0.02f},
                  CharacterBoneId::LeftFemur, {0.107f, 0.93f, 0.0f},
                  0.022f, ProfileKind::Convergent, 2, {0.01f, 0.0f, -0.01f});
+    addBilateral(out, "piriformis", "Piriformis",
+                 CharacterRegion::Pelvis, restWorld,
+                 CharacterBoneId::Sacrum, {0.045f, 0.945f, -0.070f},
+                 CharacterBoneId::LeftFemur, {0.128f, 0.925f, -0.012f},
+                 0.012f, ProfileKind::Convergent, 2, {0.0f, 0.0f, -0.01f},
+                 0.22f);
+    addBilateral(out, "obturator_internus", "Obturator Internus",
+                 CharacterRegion::Pelvis, restWorld,
+                 CharacterBoneId::Pelvis, {0.045f, 0.89f, -0.02f},
+                 CharacterBoneId::LeftFemur, {0.126f, 0.925f, -0.015f},
+                 0.011f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.01f},
+                 0.20f);
+    addBilateral(out, "obturator_externus", "Obturator Externus",
+                 CharacterRegion::Pelvis, restWorld,
+                 CharacterBoneId::Pelvis, {0.032f, 0.90f, 0.015f},
+                 CharacterBoneId::LeftFemur, {0.102f, 0.915f, -0.010f},
+                 0.010f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.01f},
+                 0.20f);
+    addBilateral(out, "gemelli", "Gemelli",
+                 CharacterRegion::Pelvis, restWorld,
+                 CharacterBoneId::Pelvis, {0.045f, 0.91f, -0.050f},
+                 CharacterBoneId::LeftFemur, {0.122f, 0.925f, -0.018f},
+                 0.007f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.006f},
+                 0.18f);
+    addBilateral(out, "quadratus_femoris", "Quadratus Femoris",
+                 CharacterRegion::Pelvis, restWorld,
+                 CharacterBoneId::Pelvis, {0.048f, 0.90f, -0.055f},
+                 CharacterBoneId::LeftFemur, {0.112f, 0.91f, -0.025f},
+                 0.013f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.01f},
+                 0.20f);
 
     // ── Upper arm / forearm ─────────────────────────────────────────────
-    addBilateral(out, "biceps_brachii", "Biceps Brachii",
+    addBilateral(out, "biceps_brachii", "Biceps Brachii (Distal Belly)",
                  CharacterRegion::LeftUpperArm, restWorld,
-                 CharacterBoneId::LeftScapula, {0.17f, 1.49f, 0.032f},
+                 CharacterBoneId::LeftHumerus, {0.213f, 1.30f, 0.028f},
                  CharacterBoneId::LeftRadius, {0.222f, 1.195f, 0.018f},
-                 0.032f, ProfileKind::Fusiform, 0, {0.015f, 0.0f, 0.02f});
+                 0.020f, ProfileKind::Fusiform, 0, {0.015f, 0.0f, 0.02f});
     addBilateral(out, "brachialis", "Brachialis",
                  CharacterRegion::LeftUpperArm, restWorld,
                  CharacterBoneId::LeftHumerus, {0.212f, 1.32f, 0.006f},
@@ -1230,6 +841,12 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::LeftHumerus, {0.20f, 1.30f, -0.022f},
                  CharacterBoneId::LeftUlna, {0.20f, 1.195f, -0.026f},
                  0.018f, ProfileKind::Fusiform, 2, {0.0f, 0.0f, -0.012f});
+    addBilateral(out, "anconeus", "Anconeus",
+                 CharacterRegion::LeftUpperArm, restWorld,
+                 CharacterBoneId::LeftHumerus, {0.224f, 1.215f, -0.018f},
+                 CharacterBoneId::LeftUlna, {0.202f, 1.190f, -0.030f},
+                 0.008f, ProfileKind::Fusiform, 2, {0.0f, 0.0f, -0.008f},
+                 0.18f);
     addBilateral(out, "forearm_flexor_carpi_radialis",
                  "Forearm Flexor Carpi Radialis",
                  CharacterRegion::LeftForearm, restWorld,
@@ -1249,11 +866,11 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::LeftCarpals, {0.205f, 0.95f, 0.004f},
                  0.019f, ProfileKind::Strap, 1, {0.01f, 0.0f, 0.02f});
     addBilateral(out, "forearm_extensor_carpi_radialis",
-                 "Forearm Extensor Carpi Radialis",
+                 "Forearm Extensor Carpi Radialis Deep Slip",
                  CharacterRegion::LeftForearm, restWorld,
                  CharacterBoneId::LeftHumerus, {0.228f, 1.19f, -0.006f},
                  CharacterBoneId::LeftMetacarpal3, {0.212f, 0.94f, 0.004f},
-                 0.014f, ProfileKind::Strap, 0, {0.012f, 0.0f, -0.015f});
+                 0.007f, ProfileKind::Strap, 2, {0.012f, 0.0f, -0.015f});
     addBilateral(out, "forearm_extensor_digitorum",
                  "Forearm Extensor Digitorum",
                  CharacterRegion::LeftForearm, restWorld,
@@ -1440,6 +1057,12 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::Sacrum, {0.026f, 0.938f, -0.056f},
                  CharacterBoneId::Thoracic2, {0.020f, 1.380f, -0.064f},
                  0.013f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.010f});
+    addBilateral(out, "quadratus_lumborum", "Quadratus Lumborum",
+                 CharacterRegion::Abdomen, restWorld,
+                 CharacterBoneId::Pelvis, {0.060f, 0.955f, -0.035f},
+                 CharacterBoneId::LeftRibsLower, {0.040f, 1.19f, -0.06f},
+                 0.020f, ProfileKind::Strap, 2, {0.0f, 0.0f, -0.01f},
+                 0.22f);
     addBilateral(out, "pectoralis_major_clavicular",
                  "Pectoralis Major Clavicular Head",
                  CharacterRegion::Thorax, restWorld,
@@ -1500,6 +1123,19 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
                  CharacterBoneId::LeftHumerus, {0.225f, 1.222f, -0.018f},
                  CharacterBoneId::LeftMetacarpal5, {0.178f, 0.942f, 0.0f},
                  0.0075f, ProfileKind::Strap, 1, {0.008f, 0.0f, 0.016f});
+    addBilateral(out, "forearm_extensor_pollicis_longus",
+                 "Forearm Extensor Pollicis Longus",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftUlna, {0.203f, 1.150f, -0.018f},
+                 CharacterBoneId::LeftThumbDistal, {0.253f, 0.877f, 0.026f},
+                 0.0085f, ProfileKind::Strap, 1, {0.006f, 0.0f, -0.012f});
+    addBilateral(out, "forearm_extensor_pollicis_brevis",
+                 "Forearm Extensor Pollicis Brevis",
+                 CharacterRegion::LeftForearm, restWorld,
+                 CharacterBoneId::LeftRadius, {0.222f, 1.160f, -0.016f},
+                 CharacterBoneId::LeftThumbProximal,
+                 {0.246f, 0.905f, 0.022f}, 0.0080f, ProfileKind::Strap, 1,
+                 {0.005f, 0.0f, -0.010f});
     addBilateral(out, "supinator", "Supinator",
                  CharacterRegion::LeftForearm, restWorld,
                  CharacterBoneId::LeftHumerus, {0.200f, 1.202f, 0.000f},
@@ -1579,80 +1215,86 @@ std::vector<MuscleDefinition> MuscleCatalogue::createDefaultHuman() {
     const float faceContraction = 0.24f;
     addBilateral(out, "frontalis", "Frontalis",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.02f, 1.775f, 0.075f},
-                 CharacterBoneId::Skull, {0.03f, 1.745f, 0.095f},
+                 CharacterBoneId::Skull, {0.0234f, 1.830f, 0.0745f},
+                 CharacterBoneId::Skull, {0.0340f, 1.762f, 0.0936f},
                  0.009f, ProfileKind::Strap, 0, {0.0f, 0.0f, 0.008f},
                  faceContraction);
     addBilateral(out, "temporalis", "Temporalis",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.075f, 1.75f, 0.02f},
-                 CharacterBoneId::Mandible, {0.055f, 1.675f, 0.045f},
+                 CharacterBoneId::Skull, {0.0723f, 1.808f, 0.0106f},
+                 CharacterBoneId::Mandible, {0.0553f, 1.734f, 0.0425f},
                  0.018f, ProfileKind::Convergent, 1, {0.015f, 0.0f, 0.0f},
                  faceContraction);
     addBilateral(out, "orbicularis_oculi", "Orbicularis Oculi",
                  CharacterRegion::LeftEye, restWorld,
-                 CharacterBoneId::Skull, {0.045f, 1.745f, 0.088f},
-                 CharacterBoneId::Skull, {0.019f, 1.735f, 0.095f},
+                 CharacterBoneId::Skull, {0.0170f, 1.753f, 0.0979f},
+                 CharacterBoneId::Skull, {0.0170f, 1.7255f, 0.1000f},
                  0.006f, ProfileKind::Sphincter, 0, {0.0f, 0.012f, 0.006f},
                  faceContraction);
     addBilateral(out, "zygomaticus_major", "Zygomaticus Major",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.05f, 1.715f, 0.07f},
-                 CharacterBoneId::Skull, {0.026f, 1.675f, 0.098f},
+                 CharacterBoneId::Skull, {0.0532f, 1.753f, 0.0585f},
+                 CharacterBoneId::Skull, {0.0255f, 1.669f, 0.0979f},
                  0.0065f, ProfileKind::Strap, 0, {0.008f, 0.0f, 0.012f},
                  faceContraction);
     addBilateral(out, "zygomaticus_minor", "Zygomaticus Minor",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.04f, 1.72f, 0.08f},
-                 CharacterBoneId::Skull, {0.021f, 1.682f, 0.105f},
+                 CharacterBoneId::Skull, {0.0447f, 1.760f, 0.0723f},
+                 CharacterBoneId::Skull, {0.0213f, 1.685f, 0.1020f},
                  0.0055f, ProfileKind::Strap, 0, {0.006f, 0.0f, 0.01f},
                  faceContraction);
     addBilateral(out, "risorius", "Risorius",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.055f, 1.69f, 0.06f},
-                 CharacterBoneId::Mandible, {0.03f, 1.675f, 0.095f},
+                 CharacterBoneId::Skull, {0.0585f, 1.723f, 0.0479f},
+                 CharacterBoneId::Mandible, {0.0298f, 1.669f, 0.0979f},
                  0.0055f, ProfileKind::Strap, 0, {0.006f, 0.0f, 0.012f},
                  faceContraction);
     addBilateral(out, "buccinator", "Buccinator",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.045f, 1.685f, 0.05f},
-                 CharacterBoneId::Mandible, {0.025f, 1.674f, 0.09f},
+                 CharacterBoneId::Skull, {0.0447f, 1.702f, 0.0532f},
+                 CharacterBoneId::Mandible, {0.0277f, 1.670f, 0.0979f},
                  0.010f, ProfileKind::Convergent, 2, {0.008f, 0.0f, 0.02f},
                  faceContraction);
     addBilateral(out, "masseter", "Masseter",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Skull, {0.06f, 1.72f, 0.045f},
-                 CharacterBoneId::Mandible, {0.045f, 1.655f, 0.025f},
+                 CharacterBoneId::Skull, {0.0638f, 1.757f, 0.0426f},
+                 CharacterBoneId::Mandible, {0.0489f, 1.683f, 0.0213f},
                  0.015f, ProfileKind::Pennate, 0, {0.008f, 0.0f, 0.012f},
                  faceContraction, 8.0f);
     addBilateral(out, "orbicularis_oris", "Orbicularis Oris",
                  CharacterRegion::Mouth, restWorld,
-                 CharacterBoneId::Mandible, {0.024f, 1.678f, 0.098f},
-                 CharacterBoneId::Mandible, {0.0f, 1.672f, 0.101f},
+                 CharacterBoneId::Mandible, {0.0266f, 1.670f, 0.0979f},
+                 CharacterBoneId::Mandible, {0.0f, 1.677f, 0.1053f},
                  0.006f, ProfileKind::Sphincter, 0, {0.0f, 0.008f, 0.006f},
                  faceContraction);
     addBilateral(out, "mentalis", "Mentalis",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Mandible, {0.012f, 1.64f, 0.085f},
-                 CharacterBoneId::Mandible, {0.012f, 1.655f, 0.095f},
+                 CharacterBoneId::Mandible, {0.0117f, 1.657f, 0.0872f},
+                 CharacterBoneId::Mandible, {0.0128f, 1.677f, 0.0979f},
                  0.006f, ProfileKind::Strap, 0, {0.0f, 0.0f, 0.008f},
                  faceContraction);
     addBilateral(out, "depressor_anguli_oris", "Depressor Anguli Oris",
                  CharacterRegion::Face, restWorld,
-                 CharacterBoneId::Mandible, {0.04f, 1.64f, 0.06f},
-                 CharacterBoneId::Mandible, {0.028f, 1.675f, 0.095f},
+                 CharacterBoneId::Mandible, {0.0383f, 1.649f, 0.0830f},
+                 CharacterBoneId::Mandible, {0.0298f, 1.669f, 0.0979f},
                  0.006f, ProfileKind::Strap, 0, {0.006f, 0.0f, 0.01f},
                  faceContraction);
     addBilateral(out, "nasalis", "Nasalis",
                  CharacterRegion::Nose, restWorld,
-                 CharacterBoneId::Skull, {0.012f, 1.705f, 0.085f},
-                 CharacterBoneId::Skull, {0.012f, 1.695f, 0.105f},
+                 CharacterBoneId::Skull, {0.0106f, 1.711f, 0.0979f},
+                 CharacterBoneId::Skull, {0.0149f, 1.736f, 0.1021f},
                  0.005f, ProfileKind::Strap, 0, {0.004f, 0.0f, 0.008f},
                  faceContraction);
+    addBilateral(out, "sternocleidomastoid", "Sternocleidomastoid",
+                 CharacterRegion::Neck, restWorld,
+                 CharacterBoneId::Sternum, {0.030f, 1.44f, 0.075f},
+                 CharacterBoneId::Skull, {0.060f, 1.70f, 0.010f},
+                 0.014f, ProfileKind::Strap, 0, {0.0f, 0.0f, 0.01f},
+                 0.20f);
     addBilateral(out, "platysma", "Platysma",
                  CharacterRegion::Neck, restWorld,
-                 CharacterBoneId::LeftClavicle, {0.05f, 1.52f, 0.06f},
-                 CharacterBoneId::Mandible, {0.03f, 1.66f, 0.07f},
+                 CharacterBoneId::LeftClavicle, {0.0532f, 1.543f, 0.0691f},
+                 CharacterBoneId::Mandible, {0.0340f, 1.702f, 0.0766f},
                  0.008f, ProfileKind::Strap, 0, {0.01f, 0.0f, 0.015f},
                  faceContraction);
 

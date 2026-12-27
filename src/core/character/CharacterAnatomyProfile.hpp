@@ -39,6 +39,11 @@ public:
     std::map<std::string, float> muscleContractionOverrides;
     float muscleTone = 0.50f;
     float restingMuscleActivation = 0.06f;
+    // Global musculature architecture controls (all drive generated geometry
+    // or skin deformation directly).
+    float muscleBellyLengthScale = 1.00f;  // 0.75..1.30 profile belly length
+    float musclePennationScale = 1.00f;    // 0.50..1.50 pennation geometry
+    float muscleSkinInfluence = 1.00f;     // 0.00..1.50 skin contour response
     float breathingRateHz = 0.25f;
     float breathingAmplitude = 0.60f;
     float heartbeatRateHz = 1.20f;

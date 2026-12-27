@@ -260,6 +260,18 @@ std::vector<FasciaDefinition> FasciaCatalogue::createDefaultHuman() {
                  CharacterBoneId::LeftTibia, {0.09f, 0.29f, -0.048f},
                  CharacterBoneId::LeftTarsals, {0.09f, 0.055f, -0.058f},
                  {0.0f, 0.0f, -0.02f}, 0.0022f, 0.020f, 0.55f, true);
+    addBilateral(out, "bicipital_aponeurosis", "Bicipital Aponeurosis",
+                 AnatomicalLayer::FasciaDeep, CharacterRegion::LeftForearm,
+                 restWorld, CharacterBoneId::LeftHumerus,
+                 {0.214f, 1.205f, 0.026f}, CharacterBoneId::LeftUlna,
+                 {0.184f, 1.12f, 0.034f}, {0.010f, 0.0f, 0.028f},
+                 0.0013f, 0.028f, 1.15f, false);
+    addBilateral(out, "gluteal_aponeurosis", "Gluteal Aponeurosis",
+                 AnatomicalLayer::FasciaDeep, CharacterRegion::Pelvis,
+                 restWorld, CharacterBoneId::Pelvis,
+                 {0.105f, 0.955f, -0.045f}, CharacterBoneId::LeftFemur,
+                 {0.138f, 0.86f, -0.012f}, {0.030f, 0.0f, -0.025f},
+                 0.0018f, 0.042f, 1.10f, false);
 
     // ── Joint capsules ────────────────────────────────────────────────
     addBilateral(out, "shoulder_capsule", "Shoulder Joint Capsule",

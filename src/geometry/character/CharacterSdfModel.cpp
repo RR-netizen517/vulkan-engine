@@ -218,11 +218,19 @@ float evaluateSweptSegmentsRaw(const RawSegment* segments, uint32_t count,
         const float uz = z / capZ;
         const float k0 = std::sqrt(cross * cross + uz * uz);
         // Conservative 1-Lipschitz swept metric: clamp the distance scale to
-        // the smallest semi-axis (cross-section or flattened cap) so the
-        // field never overestimates distance for sphere tracing or culling
-        // while preserving the superellipse/rounded-cap zero surface.
+        // the smallest semi-axis (cross-section or flattened cap) and apply
+        // bounded taper-aware rational compression so the field never
+        // overestimates distance for sphere tracing or culling while
+        // preserving the superellipse/rounded-cap zero surface.
         const float radial = std::min(cap, capZ);
-        const float d = (k0 - 1.0f) * radial;
+        const float dRaw = (k0 - 1.0f) * radial;
+        const float taperSlope =
+            std::max(std::abs(s.bWidth - s.aWidth),
+                     std::abs(s.bThickness - s.aThickness)) *
+            glm::inversesqrt(l2);
+        const float taperK = taperSlope / std::max(radial, 1.0e-6f);
+        const float d = dRaw /
+            (1.0f + std::min(std::max(taperK * dRaw, 0.0f), 0.25f));
         best = best >= 1.0e29f ? d : std::min(best, d);
     }
     return best;

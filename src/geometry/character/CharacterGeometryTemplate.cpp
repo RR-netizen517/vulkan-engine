@@ -120,8 +120,18 @@ float evaluateSweptTube(const CharacterPrimitive& p, const glm::vec3& q) {
                                                      1.5f), 5.0e-6f);
         const float uz = z / capZ;
         const float k0 = std::sqrt(cross * cross + uz * uz);
+        // Taper-aware conservative bounded rational compression: keeps the
+        // zero surface unchanged, never exceeds the raw metric near the
+        // surface, and avoids far-field compression from unbounded taperK.
         const float radial = std::min(cap, capZ);
-        const float distance = (k0 - 1.0f) * radial;
+        const float distanceRaw = (k0 - 1.0f) * radial;
+        const float taperSlope =
+            std::max(std::abs(sweep[i + 1].radii.x - sweep[i].radii.x),
+                     std::abs(sweep[i + 1].radii.y - sweep[i].radii.y)) /
+            std::sqrt(l2);
+        const float taperK = taperSlope / std::max(radial, 1.0e-6f);
+        const float distance = distanceRaw /
+            (1.0f + std::min(std::max(taperK * distanceRaw, 0.0f), 0.25f));
         best = std::min(best, distance);
     }
     return best;

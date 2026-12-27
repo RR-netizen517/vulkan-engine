@@ -266,6 +266,12 @@ void CharacterAnatomyProfile::sanitize() {
     muscleTone = clampFinite(muscleTone, 0.0f, 1.0f, 0.5f);
     restingMuscleActivation =
         clampFinite(restingMuscleActivation, 0.0f, 1.0f, 0.06f);
+    muscleBellyLengthScale =
+        clampFinite(muscleBellyLengthScale, 0.75f, 1.30f, 1.0f);
+    musclePennationScale =
+        clampFinite(musclePennationScale, 0.50f, 1.50f, 1.0f);
+    muscleSkinInfluence =
+        clampFinite(muscleSkinInfluence, 0.0f, 1.50f, 1.0f);
     breathingRateHz = clampFinite(breathingRateHz, 0.02f, 2.0f, 0.25f);
     breathingAmplitude = clampFinite(breathingAmplitude, 0.0f, 2.0f, 0.6f);
     heartbeatRateHz = clampFinite(heartbeatRateHz, 0.2f, 4.0f, 1.2f);
@@ -331,6 +337,9 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
     }
     if (!eq(copy.muscleTone, muscleTone) ||
         !eq(copy.restingMuscleActivation, restingMuscleActivation) ||
+        !eq(copy.muscleBellyLengthScale, muscleBellyLengthScale) ||
+        !eq(copy.musclePennationScale, musclePennationScale) ||
+        !eq(copy.muscleSkinInfluence, muscleSkinInfluence) ||
         !eq(copy.breathingRateHz, breathingRateHz) ||
         !eq(copy.breathingAmplitude, breathingAmplitude) ||
         !eq(copy.heartbeatRateHz, heartbeatRateHz) ||
@@ -587,6 +596,9 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     writeMap("muscleContractionOverrides", muscleContractionOverrides);
     setN(out, "muscleTone", muscleTone);
     setN(out, "restingMuscleActivation", restingMuscleActivation);
+    setN(out, "muscleBellyLengthScale", muscleBellyLengthScale);
+    setN(out, "musclePennationScale", musclePennationScale);
+    setN(out, "muscleSkinInfluence", muscleSkinInfluence);
     setN(out, "breathingRateHz", breathingRateHz);
     setN(out, "breathingAmplitude", breathingAmplitude);
     setN(out, "heartbeatRateHz", heartbeatRateHz);
@@ -820,6 +832,9 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
     readMap("muscleContractionOverrides", loaded.muscleContractionOverrides);
     readN(node, "muscleTone", loaded.muscleTone);
     readN(node, "restingMuscleActivation", loaded.restingMuscleActivation);
+    readN(node, "muscleBellyLengthScale", loaded.muscleBellyLengthScale);
+    readN(node, "musclePennationScale", loaded.musclePennationScale);
+    readN(node, "muscleSkinInfluence", loaded.muscleSkinInfluence);
     readN(node, "breathingRateHz", loaded.breathingRateHz);
     readN(node, "breathingAmplitude", loaded.breathingAmplitude);
     readN(node, "heartbeatRateHz", loaded.heartbeatRateHz);

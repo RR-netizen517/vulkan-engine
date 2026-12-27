@@ -32,5 +32,27 @@ bool MuscleDefinition::valid() const {
     if (originBone == CharacterBoneId::Count ||
         insertionBone == CharacterBoneId::Count)
         return false;
+    if (static_cast<uint32_t>(architecture) >=
+        static_cast<uint32_t>(MuscleArchitecture::Count))
+        return false;
+    const auto finiteNonNeg = [](const glm::vec3& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) &&
+               std::isfinite(v.z) && v.x >= 0.0f && v.y >= 0.0f &&
+               v.z >= 0.0f;
+    };
+    if (!finiteNonNeg(originAttachmentExtent) ||
+        !finiteNonNeg(insertionAttachmentExtent))
+        return false;
+    if (!std::isfinite(proximalTendonFraction) ||
+        !std::isfinite(distalTendonFraction) ||
+        proximalTendonFraction < 0.0f || distalTendonFraction < 0.0f ||
+        proximalTendonFraction + distalTendonFraction > 0.72f)
+        return false;
+    if (!std::isfinite(aponeurosisFraction) || aponeurosisFraction < 0.0f ||
+        aponeurosisFraction > 1.0f)
+        return false;
+    if (!std::isfinite(fiberAngleDeg) || fiberAngleDeg < 0.0f ||
+        fiberAngleDeg > 85.0f)
+        return false;
     return true;
 }

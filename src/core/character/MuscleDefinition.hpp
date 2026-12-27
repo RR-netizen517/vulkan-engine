@@ -8,13 +8,17 @@
 #include "src/core/character/AnatomicalLayer.hpp"
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/CharacterRegion.hpp"
+#include "src/core/character/MuscleArchitecture.hpp"
 
 // One anatomical skeletal muscle. Origins/insertions are stored in the local
-// frame of their owning bones; restPath is a multi-point trajectory in the
-// skeleton rest space (metres, root at origin) and bellyProfile gives the
-// relative cross-section along that trajectory (fusiform/strap/convergent/
-// pennate shapes, never one uniform ellipsoid). Contraction and stretch are
-// kinematic approximation parameters, not simulated force output.
+// frame of their owning bones; restPath is a multi-point anatomical trajectory
+// in the skeleton rest space (metres, root at origin) routed through explicit
+// muscle-specific intermediate waypoints and bellyProfile gives the relative
+// cross-section along that trajectory. Attachment extents describe broad
+// origins/insertions (bone, fascia or aponeurotic footprints) in rest space;
+// tendon fractions separate the stiff myotendinous transitions from the
+// contractile belly. Contraction and stretch are kinematic approximation
+// parameters, not simulated force output.
 struct MuscleDefinition {
     std::string id;
     std::string displayName;
@@ -35,6 +39,17 @@ struct MuscleDefinition {
     float relaxBulge = 0.12f;        // radial bulge when relaxed
     float restingActivation = 0.06f;
     float fiberAngleDeg = 0.0f;      // 0 parallel, >0 pennation angle
+    MuscleArchitecture architecture = MuscleArchitecture::Fusiform;
+    // Rest-space half-extents of the attachment footprints (metres): a broad
+    // origin such as the sternum/costal margin or iliac crest is a region,
+    // not a single point. Zero/default is a compact tendinous attachment.
+    glm::vec3 originAttachmentExtent{0.004f, 0.004f, 0.004f};
+    glm::vec3 insertionAttachmentExtent{0.004f, 0.004f, 0.004f};
+    // Fraction of arc length occupied by proximal/distal tendon transitions
+    // and the relative central aponeurosis coverage for flat pennate sheets.
+    float proximalTendonFraction = 0.08f;
+    float distalTendonFraction = 0.10f;
+    float aponeurosisFraction = 0.0f;
 
     bool valid() const;
 };
