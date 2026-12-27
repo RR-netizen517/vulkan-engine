@@ -717,7 +717,7 @@ glyphs, shadow maps, topology or GPU state.
 - `scripts/test_water_environment.sh` (348 checks), `test_river_surface.sh`
   (152 checks), `test_tree_botanical.sh` (895 checks),
   `test_tree_botanical_library.sh` (732 checks),
-  `test_human_anatomy.sh` (1559 checks),
+  `test_human_anatomy.sh` (1588 checks),
   `test_human_anatomy_validation.sh` (387 checks),
   `test_human_character.sh` (1702 checks) and
   `test_madeira_cinematic.sh` (124 checks) cover the remaining document-scene

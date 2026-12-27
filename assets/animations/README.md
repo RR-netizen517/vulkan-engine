@@ -44,8 +44,8 @@ Banner-overlay exports use new `*_banner.mp4` filenames so existing clean
 `madeira-cinematic`, `stadium_human_walk` / `stadium-human-walk` / `stadium_walk` /
 `stadium-walk` / `football_stadium_human_walk` / `football-stadium-human-walk`) keep `VULKAN_ANIMATION_OUTPUT` as the render output directory
 (default `output/animations`) and save their `.vkanim` projects to this directory by
-default. The separate `human_anatomy_validation` autotest writes clean inspection
-stills (`frame_000.png`..`frame_010.png`), `manifest.json` and
+default. The separate `human_anatomy_validation` autotest writes 36 clean inspection
+stills (one per catalogue view), `manifest.json` and
 `human_anatomy_validation.vkanim` into `VULKAN_ANIMATION_OUTPUT` (it does not add a
 tracked project to this directory). `scripts/render_cinematics.sh` supports targets `brick_text`,
 `procedural_biomes`, `matrix_sphere`, `main`, `human_walk`,

@@ -1,7 +1,8 @@
 # Human anatomy walking animation and validation views
 
 This specification covers the integration of the multilayer human anatomy
-system (`docs/human_anatomy_multilayer.tex`) into the walking demo and the
+system (`docs/human_anatomy_multilayer.tex`) and its procedural skin material v2
+(`docs/human_procedural_skin_material.tex`) into the walking demo and the
 anatomy inspection workflow: the extended four-second Animation Studio project,
 the dedicated validation scene and its metadata, the validation stills project,
 and the headless/interactive hooks.
@@ -24,20 +25,37 @@ character-specific precision/shadow budgets and skips combined character
 self-bounce in diffuse GI), and packs
 the same words used by the CPU parity tests. The 192 B body header stores
 counts in `shape`, word offsets in `cutMin` and group BVH/skin-sidecar offset
-in `cutMax` (`cutMax.z` = trailing 140-word `CharacterSkinGpuSidecar` start:
-8-word header with global skin parameters, 36x2 effective region skin
-parameters including a CPU `wrinkleField()` deformation driver, and 20x3
-posed nail digit frames); `wall0/wall1/home/carveCenter` hold benign far-away
-brick parameters so the frozen water-only dynamic module safely misses
-character bodies. The trace material for a combined-field hit packs
+in `cutMax` (`cutMax.z` = trailing 212-word / 3,392 B v2
+`CharacterSkinGpuSidecar` start: 8-word header with version 2, region/nail
+counts, original global skin parameters, new global pore-frequency,
+pore-intensity, micro-normal, fine-detail, macro-colour, follicle and freckle
+controls and compact skin inspection mode id; 36x4 effective region skin
+parameters — roughness/pore/wrinkle/SSS, oiliness/melanin/thicknessMm
+(including the regional `thickness` scale)/CPU `wrinkleField()` deformation
+driver, pore-frequency/pore-intensity/micro-normal/fine-detail, and
+macro-colour/follicle/freckle — and 20x3 posed nail digit frames at offset
+152); `wall0/wall1/home/carveCenter` hold benign far-away brick parameters so
+the frozen water-only dynamic module safely misses character bodies. The trace
+material for a combined-field hit packs
 `style | (region << 8) | (surfaceSubId << 14) | 0x100000` so solid shading
 retrieves the winning primitive's anatomical region and direct nail frame
-without an extra SDF query. Skin shading consumes the sidecar for melanin base
-toning, roughness/oiliness, pore scale/distribution (with palm/sole warped
-ridge separation), SSS/thickness response and deformation wrinkle masks via
-three coherent analytic-gradient 3D noise fields; eyelids, eyelashes, curved
-nail plates/folds/cuticles and localized superficial-muscle skin contours are
-built as analytic SDF primitives with no triangle meshes.
+without an extra SDF query. Skin shading accepts sidecar versions 1.5--2.5 and
+consumes it for a three-stop melanin palette, coherent macro colour variation,
+filtered medium/low-noise freckle clusters and restrained regional perfusion,
+jittered cellular Worley F1 pores/follicles (domain-warped and rotated) plus
+body-local coherent analytic-gradient noise scales 27, 330 and
+4300*2^((fineDetailScale-0.5)*1.4) cycles/m with distance fades and
+region-independent seeding, melanin/oiliness-aware roughness/specular,
+wrapped diffuse plus thin-region backlit transmission SSS with restrained
+saturation and an ambient term, smooth face T-zone weights, explicit anatomical
+crease families driven by the CPU `wrinkleField()` driver (forehead
+horizontal, periorbital, perioral, neck rings, flexure/abdominal folds; neutral
+skin stays smooth with zero driver), palm/sole side from the outward
+body-space SDF normal with warped dermatoglyphic ridges, and seven unlit skin
+inspection outputs selected by `characterVisualizationSkinInspectionMode()`;
+eyelids, eyelashes, curved nail plates/folds/cuticles and localized
+superficial-muscle skin contours are built as analytic SDF primitives with no
+triangle meshes.
 
 `CharacterAnatomyProfile.morphology` (`CharacterMorphologyProfile`) adds
 geometry-level controls (`surfaceBlendScale`, `surfaceContinuity`,
@@ -47,6 +65,26 @@ validated, and included in the profile content hash; neutral defaults
 reproduce baseline proportions. The Studio widget exposes them in the
 **Surface & Morphology** section, and **Character Diagnostics** reports
 combined-field word/BVH counts and measured CPU mirror candidate/query costs.
+
+`SkinParameters` keeps its original ten global controls and adds normalized
+[0,1] defaults `poreFrequency` 0.50, `poreIntensity` 0.55,
+`microNormalStrength` 0.55, `fineDetailScale` 0.50, `macroColourVariation`
+0.45, `follicleIntensity` 0.40 and `freckleIntensity` 0.25 with effective
+`region*()` getters. `SkinRegionModifiers` appends `thickness`, `poreFrequency`,
+`poreIntensity`, `microNormal`, `fineDetail`, `macroColour`, `follicle` and
+`freckle` with anatomically motivated defaults (mouth/toe follicle defaults
+0.20) and sanitizes every modifier to 0.2--2.5 (non-finite → 1.0).
+`totalThicknessMm()` includes the regional `thickness` scale. All fields
+serialize under `skin` / `skin.regions`, older documents receive the defaults
+for missing fields, and every field participates in `contentHash()`.
+`SkinParameters::wrinkleField()` now uses explicit anatomical crease families
+with local masks, coherent value-noise warp/patch modulation and `tension`
+scaling, returns zero without physical drivers, and keeps `wrinkleDepthAt()`
+semantics (metres into the skin). `CharacterVisualizationMode` appends
+`SkinAlbedo`, `SkinPores`, `SkinNormals`, `SkinRoughness`, `SkinPigmentation`,
+`SkinSss` and `SkinRegions` with keys `skin-albedo` … `skin-regions`, layer
+mask `SkinEpidermis|SkinDermis`, and shader inspection ids 1..7 via
+`characterVisualizationSkinInspectionMode()` (0 = normal).
 
 ## Walking animation (`HumanWalkAnimation`)
 
@@ -253,21 +291,29 @@ VULKAN_GRAPHICS_QUALITY=maximum VULKAN_HIDE_UI=1 VULKAN_NO_VIDEO=1 \
   ./app
 ```
 
-`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 49-frame validation sweep
-project (one process) covering skin parameter low/high pairs, nose pore pairs,
-blink sequence, lash density, toe curl, SDF normals, tissue modes, muscle
-modes, poses and key-light directions; each frame logs
+`VULKAN_HUMAN_ANATOMY_SWEEP=1` renders a batched 70-frame validation sweep
+project (one process): the original 49 frames first (skin parameter low/high
+pairs, nose pore pairs, blink sequence, lash density, toe curl, SDF normals,
+tissue modes, muscle modes, poses and key-light directions), then 14 new
+skin-detail low/high pairs (`pore_frequency`, `pore_intensity`,
+`micro_normal`, `fine_detail`, `macro_colour`, `follicle`, `freckle` at
+`closeup-skin-cheek`) and 7 skin inspection frames (`skin_albedo`,
+`skin_pores`, `skin_normals_material`, `skin_roughness`, `skin_pigmentation`,
+`skin_sss` at `closeup-skin-cheek`; `skin_regions` at `front`); each frame logs
 `[HumanCharacter] validation sweep frame=<i> name=<name> view=<view>` and the
 output frames follow the table order in `src/app/MyApp.cpp`. Interactive
 validation hooks: `VULKAN_HUMAN_ANATOMY_SCENE=1` selects the
 validation scene; `VULKAN_HUMAN_ANATOMY_VIEW=<key>` sets the live camera;
 `VULKAN_HUMAN_ANATOMY_POSE=<pose-key>` applies a core pose preset once;
-`VULKAN_HUMAN_ANATOMY_MODE=<mode-key>` selects a visualization mode;
+`VULKAN_HUMAN_ANATOMY_MODE=<mode-key>` selects a visualization mode
+(including the appended `skin-albedo`, `skin-pores`, `skin-normals`,
+`skin-roughness`, `skin-pigmentation`, `skin-sss` and `skin-regions` inspection
+modes);
 `VULKAN_HUMAN_ANATOMY_BLINK_LEFT=<0..1>` / `VULKAN_HUMAN_ANATOMY_BLINK_RIGHT=<0..1>`
 / `VULKAN_HUMAN_ANATOMY_SQUINT=<0..1>` drive blink/expression captures,
 `VULKAN_HUMAN_ANATOMY_TOE_CURL=<value>` deforms both feet for nail/foot
 articulation captures,
-`VULKAN_HUMAN_ANATOMY_MELANIN/ROUGHNESS/PORE/SSS/OILINESS/WRINKLE=<value>`
+`VULKAN_HUMAN_ANATOMY_MELANIN/ROUGHNESS/PORE/SSS/OILINESS/WRINKLE/PORE_FREQUENCY/PORE_INTENSITY/MICRO_NORMAL/FINE_DETAIL/MACRO_COLOUR/FOLLICLE/FRECKLE=<value>`
 override the authored skin profile through `commitAnatomyEdit()` (updating the
 GPU sidecar), `VULKAN_HUMAN_ANATOMY_UPPER_LASH/LOWER_LASH=<0..1>` adjust lash
 density, and `VULKAN_HUMAN_ANATOMY_KEY_DIR=x,y,z` overrides the primary
@@ -277,16 +323,18 @@ directional key light for illumination-direction skin evidence;
 
 ## Combined-field performance and visual validation
 
-Default profile after the anatomy/microanatomy upgrade (measured in
-`logs/human-facial-skin-detail-upgrade/audit/perf_probe_final.log`): 1,282
-layered primitives in 1.39 ms CPU build (model build 0.33 ms, pack 0.079 ms,
-sidecar 0.086 ms); Complete mask 458 primitives / 23 domains / 18 surface
-groups, 10,454 combined-field words + 140 sidecar words = 169,504 B, 1,465
-baked segments; CPU mirror query 28.0 us (134.6 evaluated primitives, 209.9
-nodes). Maximum-mode validation captures are stored under
+Default profile with the skin-material v2 layout: 1,282 layered primitives;
+geometry/CPU timings below were measured before sidecar v2 in
+`logs/human-facial-skin-detail-upgrade/audit/perf_probe_final.log` and remain
+historical measurements (1.39 ms CPU build: model build 0.33 ms, pack 0.079 ms,
+sidecar append 0.086 ms pre-v2); Complete mask 458 primitives / 23 domains /
+18 surface groups, 10,454 combined-field words + 212 v2 sidecar words =
+10,666 vec4 = 170,656 B, 1,465 baked segments; CPU mirror query 28.0 us (134.6
+evaluated primitives, 209.9 nodes, pre-v2). Maximum-mode validation captures
+from the pre-v2 pass are stored under
 `logs/human-facial-skin-detail-upgrade/after/`: the 36-view Complete suite
 (`views/`, 144.6 s warm-cache offline render, mean readback 3.98 s/frame,
-max 7.91 s on `closeup-eyelash`, clean log), the 49-frame batched sweep
+max 7.91 s on `closeup-eyelash`, clean log), the pre-v2 49-frame batched sweep
 (`sweeps_batch/`, 177.4 s, clean log: skin parameter pairs, nose pores,
 blink, lash density, toe curl, SDF normals, ten tissue modes, four muscle
 modes, eight poses and four key-light directions) and staged named PNGs
@@ -295,7 +343,9 @@ under `after/sweeps/<name>/frame_000000.png` with
 `VULKAN_HUMAN_ANATOMY_KEY_DIR` override and sweep key-light frames are
 applied after `WeatherSystem::update()` so weather sun writes cannot erase
 them. Earlier baseline/completed anatomy captures remain under
-`logs/human-anatomy-quality-upgrade/`.
+`logs/human-anatomy-quality-upgrade/`. The current 70-frame sweep and seven
+skin inspection modes are defined above; no new v2 GPU timing claim is made
+here.
 
 ## CPU tests
 
@@ -305,13 +355,18 @@ them. Earlier baseline/completed anatomy captures remain under
   mapping of every `Character.*` track, dynamic channel ranges, banner paths,
   deterministic round-trip and in-place loop.
 - `scripts/test_human_anatomy.sh` (`tests/human_anatomy_test.cpp`):
-  multilayer anatomy core tests including extended 4 s gait plus 80 new
-  microanatomy checks (1559 total, 0 failures): eyelid margin globe contact/
-  continuity/blink/partial/squint/independent closure, procedural eyelash
-  generation/taper/root/eye clearance/blink and controls, nail plate
-  curvature/folds/cuticle/frames/articulation/digit proportions, skin sidecar
-  CPU parity/regional differences/wrinkle drivers/serialization/shader
-  contract, and muscle multi-control trajectories/localized skin activation.
+  multilayer anatomy core tests including extended 4 s gait plus facial
+  microanatomy and procedural skin v2 checks (1588 total, 0 failures): eyelid
+  margin globe contact/continuity/blink/partial/squint/independent closure,
+  procedural eyelash generation/taper/root/eye clearance/blink and controls,
+  nail plate curvature/folds/cuticle/frames/articulation/digit proportions,
+  v2 skin sidecar CPU parity (212-word 8/144/60 layout, global/regional
+  texture and thickness controls, inspection mode id, wrinkle drivers),
+  range/sanitization/default-migration/serialization/content-hash checks,
+  tension-scaled localized crease fields, seven skin inspection modes'
+  keys/masks/ids/JSON round-trip, shader source contract (Worley pores,
+  anatomical crease families, inspection modes, accepted version 1.5--2.5),
+  and muscle multi-control trajectories/localized skin activation.
 - `scripts/test_human_anatomy_validation.sh`
   (`tests/human_anatomy_validation_test.cpp`): validation scene and metadata
   validation against the 36-view catalogue (17 legacy keys preserved in order),
