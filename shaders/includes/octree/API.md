@@ -181,7 +181,7 @@ Only compiled into `OctreeRaymarchVirtualTrace.frag` via `OCTREE_VIRTUAL_SDF_OCT
 - `float solidShadowTrace(vec3 p, vec3 n, vec3 l, uint rayClass, float visibilityWeight, out int shadowHint)` — terrain sun visibility, bounded by `ubo.shadowMaxDistance`/far plane; mandatory visibility test before marching (returns unshadowed 0.0 on rejection).
 - `float solidShadowTraceRange(vec3 p, vec3 n, vec3 l, float maxT, uint rayClass, float visibilityWeight, out int shadowHint, float softness = 1.0)` — finite-length variant used by point lights and Moonlight, with mandatory visibility test, zero steps on rejection and per-light softness passed to `rmShadowMarchRoot`. Under `OCTREE_SDF_COMPRESSION` it saves `shadowPrevRoot`, sets `rmCompressedRoot` to each root before `rmShadowMarchRoot()`, and restores the previous root on every return path.
 - Globals `rmLayerRemainingT` (remaining primary transmittance of the solid layer being shaded) and `rmShadeOpacity` (sampled material opacity published by `shadeSolidSurface`) size shadow/GI visibility weights.
-- `float rmSdfAO(uint rootNode, uint hitNode, vec3 p, vec3 n, int material, float radius)` — SDF ambient occlusion of the displaced surface.
+- `float rmResolveNormalAndAO(uint rootNode, uint hitNode, vec3 p, vec3 rd, int material, bool resolveNormal, float eps, vec3 fallbackNormal, float aoRadius, inout vec3 normal)` — final-field central-difference normal (optional) and SDF ambient occlusion of the displaced surface through one static `rmFinalFieldSample()` call site; returns the occlusion (1 = open).
 - `RmHitShading rmResolveHitShading(uint rootNode, uint node, int material, vec3 hitPos, vec3 rd, vec3 acceptedNormal)` — reconstruct base point/material blend/normal for a hit. The undisplaced solid path uses the ring-blended per-cell base normal (`h.blend.normal`) when the ring is active, falling back to the hit cell's trilinear gradient; displaced and CSG paths use the accepted field-gradient normal (`normal(grad(base - disp))` / `rmCsgNormal`).
 - `void rmWriteFragGlobals(vec3 hitPos, RmHitShading h)` — fill the shared fragment globals consumed by `shadeSolidSurface()`.
 - `RmWaterSurface rmWaterSurface(WaterParamsNamed wp, vec3 p, vec3 N, float detail, vec2 dPosdx, vec2 dPosdy)` — wave normal/height plus normalized crest/slope, breaking/foam/flowFoam/disp for an SDF water hit (legacy 6-arg entry; spectral/shoreline/flow/rain field).
@@ -214,7 +214,7 @@ Each raymarch operation lives in its own header so entry points compile only the
 - `RaymarchPrimary.glsl` — `rmMarchRoot`, `rmTraversePrimaryFrom`, `rmTraversePrimary`, `rmPrimaryStepBudget`, `rmPrimaryRayEscapesUpward`.
 - `RaymarchHitRing.glsl` — hit-ring blending/normal reconstruction operations (`rmBlendAtHit`, `rmBlendCellValid`, `rmBary`, `rmDefaultBlend`).
 - `RaymarchDebugHelpers.glsl` — `rmLayerDebugColor`, `rmLodHeat`, `rmLevelColor`, `rmHash01`, `rmCellLocal/Edge/Depth`.
-- `RaymarchAO.glsl` — `rmSdfAO`.
+- `RaymarchAO.glsl` — `rmResolveNormalAndAO`.
 - `RaymarchHitResolve.glsl` — `rmResolveHitShading`, `rmWriteFragGlobals`, `rmDebugSolidNormal`.
 - `RaymarchCompactTrace.glsl` — `rmIndirectDistance`, `rmIndirectGeometryAware`, `rmIndirectGeoField`, `rmIndirectNormalInit`/`rmIndirectTapOffset`/`rmIndirectGeoNormal` (adaptive six-tap central-difference final-field normal), `rmMarchIndirectRay`.
 - `RaymarchGI.glsl` — `RmGiState`, `rmGiInit`, `rmGiSampleRay`, `rmGiAccumulate`, `rmGiFinish`, `rmIndirectAlbedo` (compiled out under `OCTREE_NO_DIFFUSE_GI`).

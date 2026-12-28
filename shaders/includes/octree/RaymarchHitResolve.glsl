@@ -152,11 +152,12 @@ RmHitShading rmResolveHitShading(uint rootNode, uint node, int material,
     const float finalNormalEps = clamp(
         rmPixelWorldSize(length(hitPos - ubo.viewPosition)) * 0.5,
         rmNodeSize(node) * 2.0e-4, rmNodeSize(node) * 0.05);
-    if (csg || rmFieldDisplacementActive(material)) {
-        vec3 fallback = (dot(acceptedNormal, acceptedNormal) > 1e-12)
+    const bool finalFieldNormal = csg || rmFieldDisplacementActive(material);
+    vec3 normalFallback = vec3(0.0);
+    if (finalFieldNormal) {
+        normalFallback = (dot(acceptedNormal, acceptedNormal) > 1e-12)
             ? normalize(acceptedNormal) : baseNormal;
-        h.normal = rmFinalFieldCentralNormal(node, hitPos, material,
-                                             finalNormalEps, fallback);
+        h.normal = normalFallback;
     } else {
         // Undisplaced solid: use the ring-blended per-cell normals when the
         // ring is active, exactly like raster vertex-normal interpolation.
@@ -169,7 +170,6 @@ RmHitShading rmResolveHitShading(uint rootNode, uint node, int material,
         h.normal = (dot(h.blend.normal, h.blend.normal) > 1e-12)
             ? normalize(h.blend.normal) : fallbackNormal;
     }
-    if (dot(h.normal, rd) > 0.0) h.normal = -h.normal; // front surface only
     h.blendCell = blendCell;
     // Snow coverage is resolved in the shared shading body from the same
     // screen-space geometric normal the raster path uses. The per-cell hit
@@ -213,7 +213,6 @@ RmHitShading rmResolveHitShading(uint rootNode, uint node, int material,
     {
         h.shadowBias = csg ? max(d.patternRepeat, 1.0e-4) * 0.10 * 0.025 : 0.0;
     }
-    h.ao = 1.0;
     float aoRadius = 0.0;
     if (d.enabled || geoBound > 0.0) {
         float wavelength = rmDisplacementWavelengthForNode(node, material);
@@ -226,8 +225,10 @@ RmHitShading rmResolveHitShading(uint rootNode, uint node, int material,
     if (aoRadius > 0.0) {
         aoRadius = clamp(aoRadius, rmNodeSize(node) * 5.0e-4,
                          rmNodeSize(node) * 0.5);
-        h.ao = rmSdfAO(rootNode, node, hitPos, h.normal, material, aoRadius);
     }
+    h.ao = rmResolveNormalAndAO(rootNode, node, hitPos, rd, material,
+                                finalFieldNormal, finalNormalEps,
+                                normalFallback, aoRadius, h.normal);
     return h;
 }
 
