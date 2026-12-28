@@ -92,8 +92,8 @@ struct RmDisplacement {
     // (MaterialManager::toGPU; packed in patternOptionsParams.w /
     // patternTargetShapeParams.w) so the hot ray-march shaders do not carry
     // the secondary-pattern bound branches.
-    float secondaryCsgLip;      // raw rmSecondarySdf field bound
-    float patternDisplacementLip; // rmPatternDisplacement offset bound
+    float secondaryCsgLip;      // raw rmPatternField csg bound
+    float patternDisplacementLip; // rmPatternField offset bound
     int pattern;       // 0 = texture, 1 = triangular scales, 2 = hexagons
     bool voronoiCells; // pattern 4 CSG: live animated 3D cells
     int operation;     // 0 = displace, 1 = union, 2 = intersection, 3 = subtract
@@ -1071,18 +1071,6 @@ RmPatternFrame rmPatternFrame(RmDisplacement d, vec3 p) {
     return f;
 }
 
-// Solid pattern field in local cell space. `sd` is negative inside the solid
-// and has a local-cell-unit scale, so multiplying by the world repeat gives a
-// conservative world field for CSG. Platonic solids keep their existing
-// 0.055-local relief edge; the stellated icosahedron uses a narrower edge so
-// its spike tips stay sharp.
-float rmSolidPatternShape(RmDisplacement d, vec3 p, out float sd) {
-    RmPatternFrame f = rmPatternFrame(d, p);
-    sd = rmSolidLocalSdf(d.pattern, f.local);
-    float edge = d.pattern == RM_PATTERN_STAR_ICOSAHEDRON ? 0.02 : 0.055;
-    return smoothstep(edge, 0.0, sd);
-}
-
 // World-space edge used by the displacement mask. It matches the standalone
 // path at the blend endpoints so 0/1 reproduce the source/target geometry.
 float rmShapeMaskEdge(RmShape s, float repeat) {
@@ -1155,30 +1143,17 @@ float rmPrimitiveLocalSdf(int type, RmPatternFrame f, float radius,
 // Signed local field for any blend participant. For Platonic/stellated
 // shapes, f(local/k)*k scales the unit-relative field to the requested
 // world-space circumradius while preserving its Lipschitz constant.
-float rmShapeLocalSdf(RmShape s, RmPatternFrame f, float variation) {
+// `cellLocal` skips the footprint rescale (standalone Platonic patterns).
+float rmShapeLocalSdf(RmShape s, RmPatternFrame f, float variation,
+                      bool cellLocal) {
     if (rmIsPrimitivePattern(s.type)) {
         return rmPrimitiveLocalSdf(s.type, f, s.radius, s.height, s.topRadius,
                                    variation, s.openShell);
     }
     float desired = clamp(s.size / f.repeat, 1.0e-4, 0.49);
     float reference = max(rmSolidReferenceRadius(s.type), 1.0e-5);
-    float k = max(desired / reference, 1.0e-5);
+    float k = cellLocal ? 1.0 : max(desired / reference, 1.0e-5);
     return rmSolidLocalSdf(s.type, f.local / k) * k;
-}
-
-float rmShapeWorldSdf(RmShape s, RmPatternFrame f, float variation) {
-    return rmShapeLocalSdf(s, f, variation) * f.repeat;
-}
-
-float rmPrimitivePatternShape(RmDisplacement d, vec3 p) {
-    RmPatternFrame f = rmPatternFrame(d, p);
-    const bool openShell = d.pattern == RM_PATTERN_CYLINDER && !d.patternCaps;
-    float sd = rmPrimitiveLocalSdf(d.pattern, f, d.patternRadius,
-                                   d.patternHeight, d.patternTopRadius,
-                                   d.patternVariation, openShell) * f.repeat;
-    // A small world-space edge keeps the relief continuous at octree scale and
-    // avoids a hard step when the primitive is smaller than the raymarch band.
-    return 1.0 - smoothstep(0.0, max(0.35, f.repeat * 0.02), sd);
 }
 
 // Blend parameter after the optional spatial ramp and easing curve. The ramp
@@ -1196,47 +1171,6 @@ float rmBlendAmount(RmDisplacement d, vec3 p, RmPatternFrame f) {
     }
     float eased = smoothstep(0.0, 1.0, t);
     return mix(t, eased, d.patternBlendEasing);
-}
-
-// Blended mask and world-space field. Both source and target are conservative
-// 1-Lipschitz world fields; their linear mix is therefore safe for the
-// half-distance CSG step and gives a continuous geometric transformation.
-float rmBlendPatternShape(RmDisplacement d, vec3 p, out float sd) {
-    RmPatternFrame f = rmPatternFrame(d, p);
-    RmShape source = rmSourceShape(d);
-    RmShape target = rmTargetShape(d);
-    float t = rmBlendAmount(d, p, f);
-    // Exact endpoint branches: evaluate only the displayed shape at 0/1 and
-    // reproduce the original source/target zero set without a mix rounding
-    // term. Intermediate values need both fields.
-    if (t <= 0.0) {
-        sd = rmShapeWorldSdf(source, f, d.patternVariation);
-        float edge = rmShapeMaskEdge(source, f.repeat);
-        return 1.0 - smoothstep(0.0, max(0.35, edge), sd);
-    }
-    if (t >= 1.0) {
-        sd = rmShapeWorldSdf(target, f, d.patternVariation);
-        float edge = rmShapeMaskEdge(target, f.repeat);
-        return 1.0 - smoothstep(0.0, max(0.35, edge), sd);
-    }
-    float sdSource = rmShapeWorldSdf(source, f, d.patternVariation);
-    float sdTarget = rmShapeWorldSdf(target, f, d.patternVariation);
-    sd = mix(sdSource, sdTarget, t);
-    float edge = mix(rmShapeMaskEdge(source, f.repeat),
-                     rmShapeMaskEdge(target, f.repeat), t);
-    return 1.0 - smoothstep(0.0, max(0.35, edge), sd);
-}
-
-float rmBlendPatternDisplacement(RmDisplacement d, vec3 p) {
-    float sd;
-    float shape = rmBlendPatternShape(d, p, sd);
-    return shape * d.patternDisplacement * d.strength * d.patternIntensity;
-}
-
-float rmSolidPatternDisplacement(RmDisplacement d, vec3 p) {
-    float sd;
-    float shape = rmSolidPatternShape(d, p, sd);
-    return shape * d.patternDisplacement * d.strength * d.patternIntensity;
 }
 
 float rmVoronoi2D(vec2 uv) {
@@ -1332,11 +1266,6 @@ float rmNoisePatternShape(RmDisplacement d, vec3 p) {
     return rmVoronoi2D(uv);
 }
 
-float rmNoisePatternDisplacement(RmDisplacement d, vec3 p) {
-    float shape = rmNoisePatternShape(d, p);
-    return shape * d.patternDisplacement * d.strength * d.patternIntensity;
-}
-
 float rmScalePatternHeight(vec2 uv, int type) {
     float row = floor(uv.y);
     uv.x += 0.5 * mod(row, 2.0);
@@ -1373,36 +1302,6 @@ float rmScalePatternShape(RmDisplacement d, vec3 p) {
     float shape = rmScalePatternHeight(uv, d.pattern);
     float pulse = 0.90 + 0.10 * sin(ubo.brushPhase * 2.0 + uv.y * 6.28318530718);
     return shape * pulse;
-}
-
-// Shape mask [0,1] for any secondary pattern. Solid patterns use their local
-// signed field through the shared frame; blends mix the two world-space
-// fields before the relief mask is formed.
-float rmPatternShape(RmDisplacement d, vec3 p) {
-    if (rmBlendActive(d)) {
-        float sd;
-        return rmBlendPatternShape(d, p, sd);
-    }
-    if (rmIsPrimitivePattern(d.pattern)) return rmPrimitivePatternShape(d, p);
-    if (rmIsSolidPattern(d.pattern)) {
-        float sd;
-        return rmSolidPatternShape(d, p, sd);
-    }
-    if (d.pattern >= RM_PATTERN_PERLIN) return rmNoisePatternShape(d, p);
-    return rmScalePatternShape(d, p);
-}
-
-float rmPatternDisplacement(RmDisplacement d, vec3 p) {
-    if (rmBlendActive(d)) return rmBlendPatternDisplacement(d, p);
-    const float scale = d.patternDisplacement * d.strength * d.patternIntensity;
-    if (rmIsPrimitivePattern(d.pattern))
-        return rmPrimitivePatternShape(d, p) * scale;
-    if (rmIsSolidPattern(d.pattern)) return rmSolidPatternDisplacement(d, p);
-    // Remaining categories are noise/scale; call them directly instead of
-    // rmPatternShape() so the inliner does not duplicate the blend/primitive/
-    // solid branches a second time inside the final arm.
-    if (d.pattern >= RM_PATTERN_PERLIN) return rmNoisePatternShape(d, p) * scale;
-    return rmScalePatternShape(d, p) * scale;
 }
 
 // ── Animated 3D Voronoi cells (pattern 4, CSG modes) ─────────────────────
@@ -1462,49 +1361,86 @@ float rmGeometricVoronoiSdf(RmDisplacement d, vec3 p) {
     return gap - wallDistance;
 }
 
-// Signed world-space secondary SDF used by the Union/Intersection/Subtraction
-// modes. Negative = inside the secondary shape. Primitive fields are exact
-// world distances; Platonic/stellated fields are conservative plane fields
-// multiplied by the repeat. The blended field is a linear mix of two
-// 1-Lipschitz fields, so it remains suitable for the half-distance CSG step.
-float rmSecondarySdf(RmDisplacement d, vec3 p) {
-    if (d.voronoiCells) return rmGeometricVoronoiSdf(d, p);
-    float scale = max(abs(d.patternDisplacement), 1.0e-4) *
-                  max(d.strength, 0.0) * max(d.patternIntensity, 0.0);
-    if (rmBlendActive(d) || rmIsPrimitivePattern(d.pattern) ||
-        rmIsSolidPattern(d.pattern)) {
-        RmPatternFrame f = rmPatternFrame(d, p);
-        if (rmBlendActive(d)) {
-            RmShape source = rmSourceShape(d);
-            RmShape target = rmTargetShape(d);
-            float t = rmBlendAmount(d, p, f);
-            float sourceSd = 0.0;
-            float targetSd = 0.0;
-            if (t < 1.0) sourceSd = rmShapeWorldSdf(source, f, d.patternVariation);
-            if (t > 0.0) targetSd = rmShapeWorldSdf(target, f, d.patternVariation);
-            if (t <= 0.0) return sourceSd;
-            if (t >= 1.0) return targetSd;
-            return mix(sourceSd, targetSd, t);
-        }
-        if (rmIsPrimitivePattern(d.pattern)) {
-            // Radius/height are world units, so the local field is already a
-            // distance once multiplied by the repeat. CSG always uses the
-            // closed solid; the open-shell variant is a displacement relief
-            // only.
-            return rmPrimitiveLocalSdf(d.pattern, f, d.patternRadius,
-                                       d.patternHeight, d.patternTopRadius,
-                                       d.patternVariation, false) * f.repeat;
-        }
-        float sd = rmSolidLocalSdf(d.pattern, f.local);
-        // Preserve the existing Platonic CSG magnitude (the zero set is
-        // unchanged either way). The new stellated pattern has no legacy
-        // scaling, so use the conservative world-space field for it.
-        if (d.pattern == RM_PATTERN_STAR_ICOSAHEDRON) return sd * f.repeat;
-        return sd * scale * 2.0;
+// Any secondary pattern evaluated either as the signed world-space SDF used by
+// the Union/Intersection/Subtraction modes (`csg`, negative = inside the
+// secondary shape) or as the unclamped scalar displacement offset.
+//
+// The noise and scale evaluators have one static call site here and the shape
+// evaluator two (blend source and target). The NIR inliner clones a callee per
+// site, and this function sits inside every copy of the canonical field
+// evaluator. Callers pass a literal `csg`, so each copy folds to one mode;
+// one shared call for both modes costs the traces SGPR spills.
+//
+// CSG: primitive fields are exact world distances; Platonic/stellated fields
+// are conservative plane fields multiplied by the repeat. The blended field is
+// a linear mix of two 1-Lipschitz fields, so it remains suitable for the
+// half-distance CSG step.
+float rmPatternField(RmDisplacement d, vec3 p, bool csg) {
+    if (csg && d.voronoiCells) return rmGeometricVoronoiSdf(d, p);
+    const float csgScale = max(abs(d.patternDisplacement), 1.0e-4) *
+                           max(d.strength, 0.0) * max(d.patternIntensity, 0.0);
+    const float dispScale = d.patternDisplacement * d.strength *
+                            d.patternIntensity;
+    const bool blend = rmBlendActive(d);
+    const bool primitive = rmIsPrimitivePattern(d.pattern);
+    if (!blend && !primitive && !rmIsSolidPattern(d.pattern)) {
+        const float shape = (d.pattern >= RM_PATTERN_PERLIN)
+            ? rmNoisePatternShape(d, p) : rmScalePatternShape(d, p);
+        return csg ? (0.5 - shape) * csgScale : shape * dispScale;
     }
-    float shape = (d.pattern >= RM_PATTERN_PERLIN) ? rmNoisePatternShape(d, p)
-                                                   : rmScalePatternShape(d, p);
-    return (0.5 - shape) * scale;
+
+    const RmPatternFrame f = rmPatternFrame(d, p);
+    const float t = blend ? rmBlendAmount(d, p, f) : 0.0;
+    // A standalone Platonic/stellated pattern keeps its cell-relative field.
+    const bool cellLocal = !blend && !primitive;
+    // Evaluate only the displayed shape at the blend endpoints, so 0/1
+    // reproduce the source/target zero set without a mix rounding term.
+    float sd = 0.0;
+    float edge = 0.0;
+    if (t < 1.0) {
+        RmShape source = rmSourceShape(d);
+        // A standalone CSG primitive is always the closed solid; the
+        // open-shell variant is a displacement relief only.
+        if (csg && !blend) source.openShell = false;
+        sd = rmShapeLocalSdf(source, f, d.patternVariation, cellLocal);
+        if (!cellLocal) sd *= f.repeat;
+        edge = rmShapeMaskEdge(source, f.repeat);
+    }
+    if (t > 0.0) {
+        const RmShape target = rmTargetShape(d);
+        const float targetSd =
+            rmShapeLocalSdf(target, f, d.patternVariation, false) * f.repeat;
+        const float targetEdge = rmShapeMaskEdge(target, f.repeat);
+        sd = t < 1.0 ? mix(sd, targetSd, t) : targetSd;
+        edge = t < 1.0 ? mix(edge, targetEdge, t) : targetEdge;
+    }
+
+    if (cellLocal) {
+        if (csg) {
+            // Preserve the existing Platonic CSG magnitude (the zero set is
+            // unchanged either way). The new stellated pattern has no legacy
+            // scaling, so use the conservative world-space field for it.
+            return d.pattern == RM_PATTERN_STAR_ICOSAHEDRON
+                ? sd * f.repeat : sd * csgScale * 2.0;
+        }
+        // Platonic solids keep their 0.055-local relief edge; the stellated
+        // icosahedron uses a narrower one so its spike tips stay sharp.
+        const float cellEdge =
+            d.pattern == RM_PATTERN_STAR_ICOSAHEDRON ? 0.02 : 0.055;
+        return smoothstep(cellEdge, 0.0, sd) * d.patternDisplacement * d.strength *
+               d.patternIntensity;
+    }
+
+    if (csg) return sd;
+    if (primitive && !blend) {
+        // A small world-space edge keeps the relief continuous at octree scale
+        // and avoids a hard step when the primitive is smaller than the
+        // raymarch band.
+        return (1.0 - smoothstep(0.0, max(0.35, f.repeat * 0.02), sd)) *
+               dispScale;
+    }
+    return (1.0 - smoothstep(0.0, max(0.35, edge), sd)) *
+           d.patternDisplacement * d.strength * d.patternIntensity;
 }
 
 // Signed world-space displacement at `p`. `n` is the base SDF normal used to
@@ -1517,7 +1453,7 @@ float rmDisplacementValueLegacy(RmDisplacement d, MaterialMappingNamed m, int ma
                                 int texType, vec2 uvScale, vec3 p, vec3 n,
                                 float lod) {
     if (!d.legacy && d.pattern > 0) {
-        float disp = rmPatternDisplacement(d, p);
+        float disp = rmPatternField(d, p, false);
         return clamp(disp, -d.bounds, d.bounds);
     }
 

@@ -42,9 +42,9 @@ struct MaterialPatternNamed {
     float displacementPatternTargetHeight;
     float displacementPatternTargetTopRadius;
     // Precomputed conservative Lipschitz bounds (MaterialManager::toGPU):
-    // secondaryCsgLip = bound of the raw secondary SDF (rmSecondarySdf);
+    // secondaryCsgLip = bound of the raw secondary SDF (rmPatternField csg);
     // patternDisplacementLip = bound of the scalar pattern displacement
-    // (rmPatternDisplacement) including strength/intensity.
+    // (rmPatternField) including strength/intensity.
     float secondaryCsgLip;
     float patternDisplacementLip;
 };

@@ -229,7 +229,7 @@ float rmBaseFieldExLipMaterial(uint id, vec3 p, int material, bool waterRoot,
             csgField = true;
             maxDisp = d.maxAbs;
             float Lsec = max(d.secondaryCsgLip, 1.0);
-            float secondary = rmSecondarySdf(d, p);
+            float secondary = rmPatternField(d, p, true);
             if (!rmIsFinite(secondary)) {
                 csgField = false;
                 lip = LB;
