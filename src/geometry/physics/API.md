@@ -11,14 +11,14 @@ Vulkan-free SDF rigid-body physics and brick-wall destruction simulation. Includ
 - `static uint32_t hashCell(int col, int row, uint32_t seed)`, `static float unitHash(uint32_t h)`.
 
 ### `SdfLocalGeometry` (`SdfLocalGeometry.hpp`)
-- `enum class SdfLocalShapeType : uint32_t { Sphere = 0, Box = 1, BrickWall = 2, BrickWallFragment = 3 }`.
-- Fields: `id`, `type`, `localMin`/`localMax`, `radius`, `halfExtents`, `wall`, `homeCenter` (wall-local COM origin), `planes` (local half-spaces `dot(n,p) <= w`), `cutEnabled/cutMin/cutMax` (static wall aperture), `carveEnabled/carveCenterWall/carveRadius` (cylindrical wall-normal impact tunnel), `surfaceSamples`.
+- `enum class SdfLocalShapeType : uint32_t { Sphere = 0, Box = 1, BrickWall = 2, BrickWallFragment = 3, Cylinder = 4, Capsule = 5, RoundedBox = 6 }`.
+- Fields: `id`, `type`, `localMin`/`localMax`, `radius`, `halfExtents`, `halfHeight`, `cornerRadius`, `wall`, `homeCenter` (wall-local COM origin), `planes` (local half-spaces `dot(n,p) <= w`), `cutEnabled/cutMin/cutMax` (static wall aperture), `carveEnabled/carveCenterWall/carveRadius` (cylindrical wall-normal impact tunnel), `surfaceSamples`.
 - `float evaluateLocal(const glm::vec3&) const`, `glm::vec3 gradientLocal(const glm::vec3&, float eps = 0.0025f) const`; `uint32_t materialAtLocal(const glm::vec3&) const` (0 none, 1 brick, 2 mortar, 3 sphere, 4 stone/box); `float brickVariationAtLocal(const glm::vec3&) const`; `void recomputeLocalBounds()`.
 
 ### `SdfGeometryLibrary` (`SdfGeometryLibrary.hpp`)
 - `struct MassProperties { float volume; float mass; glm::vec3 centerOfMass; glm::mat3 inertia; glm::mat3 inverseInertia; }`.
 - `const SdfLocalGeometry& get(uint32_t) const`, `bool contains(uint32_t) const`, `size_t size() const`, `SdfLocalGeometry* mutableGeometry(uint32_t)`, `const std::vector<SdfLocalGeometry>& geometries() const`.
-- `uint32_t addGeometry(SdfLocalGeometry)`, `addSphere(float radius)`, `addBox(const glm::vec3& halfExtents)`, `addBrickWall(const SdfWallDestructionSettings::Wall&, bool cut = false, cutMin = {}, cutMax = {})`, `addBrickWallFragment(wall, homeCenter, localPlanes, localMin, localMax, bool carveEnabled = false, carveCenterWall = {}, float carveRadius = 0.0f)`.
+- `uint32_t addGeometry(SdfLocalGeometry)`, `addSphere(float radius)`, `addBox(const glm::vec3& halfExtents)`, `addCylinder(float radius, float halfHeight)`, `addCapsule(float radius, float halfHeight)`, `addRoundedBox(const glm::vec3& halfExtents, float cornerRadius)`, `addBrickWall(const SdfWallDestructionSettings::Wall&, bool cut = false, cutMin = {}, cutMax = {})`, `addBrickWallFragment(wall, homeCenter, localPlanes, localMin, localMax, bool carveEnabled = false, carveCenterWall = {}, float carveRadius = 0.0f)`.
 - `void rebuildSurfaceSamples(uint32_t id, int requestedSamples = 36)`, `rebuildAllSurfaceSamples(int = 36)`.
 - `float evaluateLocal(uint32_t, const glm::vec3&) const`, `evaluateWorld(uint32_t, position, orientation, worldPoint) const`, `glm::vec3 gradientWorld(uint32_t, position, orientation, worldPoint) const`.
 - `MassProperties computeMassProperties(uint32_t geometryId, float density, int resolution = 20) const` — analytic sphere/box or deterministic grid integration (`d <= 0` voxels, `resolution` along the longest local bound axis) for walls/fragments.

@@ -1,6 +1,6 @@
 # `src/geometry/physics/`
 
-Vulkan-free, deterministic C++23 SDF rigid-body physics service and two wall destruction simulations: the original Voronoi brick-wall fracture (Animation A) and the individual-brick masonry collapse (Animation B). All geometry is analytic SDF (sphere, box, running-bond brick wall, Voronoi brick-wall fragments); no triangle meshes, convex hulls or vertex/index buffers are created for rigid bodies or fragments. The module lives in tier 1 so the app, Animation Studio, tests and render snapshot bridge can share it without including Vulkan.
+Vulkan-free, deterministic C++23 SDF rigid-body physics service and two wall destruction simulations: the original Voronoi brick-wall fracture (Animation A) and the individual-brick masonry collapse (Animation B). All geometry is analytic SDF (sphere, box, cylinder, capsule, rounded box, running-bond brick wall, Voronoi brick-wall fragments); no triangle meshes, convex hulls or vertex/index buffers are created for rigid bodies or fragments. The module lives in tier 1 so the app, Animation Studio, tests and render snapshot bridge can share it without including Vulkan.
 
 **API reference:** [API.md](API.md)
 
@@ -9,8 +9,8 @@ Vulkan-free, deterministic C++23 SDF rigid-body physics service and two wall des
 | File | Purpose |
 |---|---|
 | `SdfBrickWallSdf.hpp/.cpp` | Analytic procedural running-bond brick wall SDF shared by CPU physics and the GLSL twin `shaders/includes/octree/RaymarchDynamicSdf.glsl`. Evaluates jittered rounded bricks, mortar recess/slab, deterministic corner chips, per-brick variation and brick/mortar classification. |
-| `SdfLocalGeometry.hpp/.cpp` | Immutable local SDF definition (`Sphere`, `Box`, `BrickWall`, `BrickWallFragment`) with wall-local home offset, retained Voronoi/box half-space plane list, static-wall cut box, cylindrical impact-tunnel carve, surface sample cloud and material helpers. |
-| `SdfGeometryLibrary.hpp/.cpp` | Owns immutable geometries by ID; world/local SDF evaluation and gradients, conservative bounds, surface-sample rebuilds, analytical sphere/box mass/inertia and numerical SDF volume/mass/COM/inertia integration for walls and fragments. |
+| `SdfLocalGeometry.hpp/.cpp` | Immutable local SDF definition (`Sphere`, `Box`, `BrickWall`, `BrickWallFragment`, plus interaction/contact shapes `Cylinder`, `Capsule`, `RoundedBox` with `radius`, `halfHeight`, `cornerRadius`) with wall-local home offset, retained Voronoi/box half-space plane list, static-wall cut box, cylindrical impact-tunnel carve, surface sample cloud and material helpers. |
+| `SdfGeometryLibrary.hpp/.cpp` | Owns immutable geometries by ID; `addSphere/addBox/addCylinder/addCapsule/addRoundedBox`, world/local SDF evaluation and gradients, conservative bounds, surface-sample rebuilds, analytical sphere/box mass/inertia and numerical SDF volume/mass/COM/inertia integration for walls and fragments. |
 | `SdfRigidBody.hpp/.cpp` | Rigid-body record: transform, quaternion orientation, linear/angular velocity, mass/inverse mass, local/world inertia, density, friction/restitution, world AABB, static/kinematic/dynamic flags, sleeping state, collision filter group/mask and impulse/force/integration helpers. |
 | `SdfBroadPhase.hpp/.cpp` | Deterministic uniform spatial grid over body world AABBs; static and dynamic entries share the grid, queries return sorted unique IDs and `computePairs()` returns sorted unique non-static-static candidate pairs. |
 | `SdfContactPoint.hpp`, `SdfContactManifold.hpp` | Warm-start contact point (world point/normal/penetration/accumulated normal and tangent impulses) and per-pair manifold with combined friction/restitution and active flag. |

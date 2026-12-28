@@ -7,6 +7,7 @@
 #include "src/core/character/BodyProportions.hpp"
 #include "src/core/character/BodyTypePreset.hpp"
 #include "src/core/character/CharacterBiomechanicsProfile.hpp"
+#include "src/core/character/CharacterInteractionProfile.hpp"
 #include "src/core/character/CharacterMorphologyProfile.hpp"
 #include "src/core/character/CharacterMovementProfile.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
@@ -59,6 +60,8 @@ public:
     CharacterVisualizationMode visualizationMode =
         CharacterVisualizationMode::Complete;
     uint32_t visibleLayerMask = kAllAnatomicalLayersMask;
+
+    CharacterInteractionProfile interaction;
 
     CharacterAnatomyProfile();
 

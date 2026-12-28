@@ -65,6 +65,33 @@ uint32_t SdfGeometryLibrary::addBox(const glm::vec3& halfExtents) {
     return addGeometry(std::move(g));
 }
 
+uint32_t SdfGeometryLibrary::addCylinder(float radius, float halfHeight) {
+    SdfLocalGeometry g;
+    g.type = SdfLocalShapeType::Cylinder;
+    g.radius = std::max(0.001f, radius);
+    g.halfHeight = std::max(0.001f, halfHeight);
+    return addGeometry(std::move(g));
+}
+
+uint32_t SdfGeometryLibrary::addCapsule(float radius, float halfHeight) {
+    SdfLocalGeometry g;
+    g.type = SdfLocalShapeType::Capsule;
+    g.radius = std::max(0.001f, radius);
+    g.halfHeight = std::max(0.0f, halfHeight);
+    return addGeometry(std::move(g));
+}
+
+uint32_t SdfGeometryLibrary::addRoundedBox(const glm::vec3& halfExtents,
+                                           float cornerRadius) {
+    SdfLocalGeometry g;
+    g.type = SdfLocalShapeType::RoundedBox;
+    g.halfExtents = glm::max(halfExtents, glm::vec3(1e-4f));
+    const float maxCorner = std::min(g.halfExtents.x,
+                            std::min(g.halfExtents.y, g.halfExtents.z)) * 0.95f;
+    g.cornerRadius = std::clamp(cornerRadius, 0.0f, maxCorner);
+    return addGeometry(std::move(g));
+}
+
 uint32_t SdfGeometryLibrary::addBrickWall(const SdfWallDestructionSettings::Wall& wall,
                                           bool cut, const glm::vec3& cutMin,
                                           const glm::vec3& cutMax) {
@@ -124,6 +151,51 @@ void SdfGeometryLibrary::rebuildSurfaceSamples(uint32_t geometryId, int requeste
                 p[axis] = s * h[axis];
                 g->surfaceSamples.push_back(p);
             }
+        }
+        return;
+    }
+
+    if (g->type == SdfLocalShapeType::Cylinder) {
+        for (const glm::vec3& d : dirs) {
+            const glm::vec2 radial(d.x, d.z);
+            const float len = glm::length(radial);
+            glm::vec2 rdir = len > 1e-6f ? radial / len : glm::vec2(1.0f, 0.0f);
+            if (std::abs(d.y) > 0.72f) {
+                g->surfaceSamples.push_back(
+                    glm::vec3(rdir.x * g->radius * 0.98f,
+                              (d.y > 0.0f ? 1.0f : -1.0f) * g->halfHeight,
+                              rdir.y * g->radius * 0.98f));
+            } else {
+                g->surfaceSamples.push_back(
+                    glm::vec3(rdir.x * g->radius, d.y * g->halfHeight,
+                              rdir.y * g->radius));
+            }
+        }
+        return;
+    }
+    if (g->type == SdfLocalShapeType::Capsule) {
+        for (const glm::vec3& d : dirs) {
+            const float y = std::clamp(d.y * (g->halfHeight + g->radius),
+                                       -g->halfHeight, g->halfHeight);
+            glm::vec3 radial(d.x, 0.0f, d.z);
+            const float len = glm::length(radial);
+            if (len < 0.35f) radial = glm::vec3(1.0f, 0.0f, 0.0f);
+            else radial /= len;
+            const glm::vec3 p = glm::vec3(radial.x, 0.0f, radial.z) * g->radius;
+            g->surfaceSamples.push_back(glm::vec3(p.x, y + p.y, p.z));
+        }
+        return;
+    }
+    if (g->type == SdfLocalShapeType::RoundedBox) {
+        const glm::vec3 h = glm::max(g->halfExtents - glm::vec3(g->cornerRadius),
+                                     glm::vec3(0.0f));
+        for (const glm::vec3& d : dirs) {
+            const glm::vec3 q = glm::clamp(d * 2.0f, glm::vec3(-1.0f),
+                                           glm::vec3(1.0f));
+            glm::vec3 p(q.x * h.x, q.y * h.y, q.z * h.z);
+            const glm::vec3 out = glm::normalize(glm::vec3(d));
+            p += out * g->cornerRadius;
+            g->surfaceSamples.push_back(p);
         }
         return;
     }

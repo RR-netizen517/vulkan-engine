@@ -252,9 +252,17 @@ CharacterSkeleton::CharacterSkeleton() {
     JointConstraint elbowJoint = makeJoint(
         JointType::Hinge, true, glm::vec3(-150.0f, 0.0f, 0.0f),
         glm::vec3(0.0f, 0.0f, 0.0f), 0.90f, 0.15f);
+    // Condyloid wrist: +/-60 deg flexion/extension X, +/-35 deg radial/ulnar
+    // deviation Z. The Y twist range carries forearm pronation/supination
+    // (coupled to radius/ulna by BiomechanicalPoseSolver); the 1.75 m skeleton
+    // has no separate radioulnar pivot bone between elbow and wrist, so the
+    // wrist local-Y twist represents the full +/-170 deg forearm rotation.
+    // Condyloid wrist: anatomical flexion/extension ~80 deg, radial/ulnar
+    // deviation 35 deg; the wide local-Y range is forearm pronation/
+    // supination (coupled to radius/ulna by the biomechanical solver).
     JointConstraint wristJoint = makeJoint(
-        JointType::Condyloid, true, glm::vec3(-60.0f, -45.0f, -35.0f),
-        glm::vec3(60.0f, 45.0f, 35.0f), 0.75f, 0.15f);
+        JointType::Condyloid, true, glm::vec3(-60.0f, -170.0f, -35.0f),
+        glm::vec3(60.0f, 170.0f, 35.0f), 0.75f, 0.15f);
     JointConstraint hipJoint = makeJoint(
         JointType::BallAndSocket, true, glm::vec3(-110.0f, -45.0f, -35.0f),
         glm::vec3(45.0f, 45.0f, 35.0f), 1.15f, 0.20f);

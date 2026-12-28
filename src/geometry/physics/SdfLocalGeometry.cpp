@@ -12,6 +12,29 @@ float sdBox(const glm::vec3& p, const glm::vec3& half) {
     return glm::length(qmax) + std::min(std::max(q.x, std::max(q.y, q.z)), 0.0f);
 }
 
+float sdRoundedBox(const glm::vec3& p, const glm::vec3& half, float corner) {
+    const float maxCorner = std::max(0.0f, std::min(half.x,
+                                        std::min(half.y, half.z)) * 0.95f);
+    const float r = std::clamp(corner, 0.0f, maxCorner);
+    const glm::vec3 inner = glm::max(half - glm::vec3(r), glm::vec3(0.0f));
+    const glm::vec3 q = glm::abs(p) - inner;
+    const glm::vec3 qmax = glm::max(q, glm::vec3(0.0f));
+    return glm::length(qmax) + std::min(std::max(q.x, std::max(q.y, q.z)), 0.0f) - r;
+}
+
+float sdCylinder(const glm::vec3& p, float radius, float halfHeight) {
+    const glm::vec2 d(std::sqrt(p.x * p.x + p.z * p.z) - radius,
+                      std::abs(p.y) - halfHeight);
+    return std::min(std::max(d.x, d.y), 0.0f) +
+           glm::length(glm::max(d, glm::vec2(0.0f)));
+}
+
+float sdCapsule(const glm::vec3& p, float radius, float halfHeight) {
+    const float y = std::clamp(p.y, -halfHeight, halfHeight);
+    const glm::vec3 d(p.x, p.y - y, p.z);
+    return glm::length(d) - radius;
+}
+
 SdfBrickWallSdf makeWall(const SdfWallDestructionSettings::Wall& wall) {
     return SdfBrickWallSdf(wall);
 }
@@ -29,6 +52,12 @@ float SdfLocalGeometry::evaluateLocal(const glm::vec3& local) const {
             return glm::length(local) - radius;
         case SdfLocalShapeType::Box:
             return sdBox(local, halfExtents);
+        case SdfLocalShapeType::Cylinder:
+            return sdCylinder(local, radius, halfHeight);
+        case SdfLocalShapeType::Capsule:
+            return sdCapsule(local, radius, halfHeight);
+        case SdfLocalShapeType::RoundedBox:
+            return sdRoundedBox(local, halfExtents, cornerRadius);
         case SdfLocalShapeType::BrickWall: {
             const SdfBrickWallSdf wallSdf = makeWall(wall);
             float d = wallSdf.distance(local);
@@ -81,6 +110,9 @@ uint32_t SdfLocalGeometry::materialAtLocal(const glm::vec3& local) const {
         case SdfLocalShapeType::Sphere:
             return 3u;
         case SdfLocalShapeType::Box:
+        case SdfLocalShapeType::Cylinder:
+        case SdfLocalShapeType::Capsule:
+        case SdfLocalShapeType::RoundedBox:
             return 4u;
         case SdfLocalShapeType::BrickWall:
         case SdfLocalShapeType::BrickWallFragment: {
@@ -109,6 +141,18 @@ void SdfLocalGeometry::recomputeLocalBounds() {
             localMax = glm::vec3(radius);
             break;
         case SdfLocalShapeType::Box:
+            localMin = -halfExtents;
+            localMax = halfExtents;
+            break;
+        case SdfLocalShapeType::Cylinder:
+            localMin = glm::vec3(-radius, -halfHeight, -radius);
+            localMax = glm::vec3(radius, halfHeight, radius);
+            break;
+        case SdfLocalShapeType::Capsule:
+            localMin = glm::vec3(-radius, -halfHeight - radius, -radius);
+            localMax = glm::vec3(radius, halfHeight + radius, radius);
+            break;
+        case SdfLocalShapeType::RoundedBox:
             localMin = -halfExtents;
             localMax = halfExtents;
             break;

@@ -14,6 +14,11 @@ enum class SdfLocalShapeType : uint32_t {
     Box = 1,
     BrickWall = 2,
     BrickWallFragment = 3,
+    // Analytic interaction/contact shapes (axis local Y for cylinder/capsule;
+    // rounded box uses halfExtents plus cornerRadius).
+    Cylinder = 4,
+    Capsule = 5,
+    RoundedBox = 6,
 };
 
 // Immutable local SDF definition shared by reference through a geometry ID.
@@ -29,6 +34,8 @@ public:
     glm::vec3 localMin = glm::vec3(-1.0f);
     glm::vec3 localMax = glm::vec3(1.0f);
     float radius = 1.0f;
+    float halfHeight = 1.0f;
+    float cornerRadius = 0.0f;
     glm::vec3 halfExtents = glm::vec3(1.0f);
 
     SdfWallDestructionSettings::Wall wall{};

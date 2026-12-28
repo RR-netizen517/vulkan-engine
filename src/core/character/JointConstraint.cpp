@@ -29,8 +29,45 @@ void JointConstraint::sanitize() {
 
 glm::quat JointConstraint::clampRotation(const glm::quat& localRotation) const {
     if (!constrained) return glm::normalize(localRotation);
+    const glm::quat q = glm::normalize(localRotation);
+    const float yawSpan = limitMaxDeg.y - limitMinDeg.y;
+    const float xSpan = limitMaxDeg.x - limitMinDeg.x;
+    const float zSpan = limitMaxDeg.z - limitMinDeg.z;
+    // A wide Y twist range with narrow X/Z ranges (the wrist, carrying
+    // forearm pronation/supination) cannot be decomposed with a gimbal-prone
+    // single Euler triple near 180 deg. Use swing-twist around Y and clamp the
+    // remaining swing flexion/deviation instead.
+    if (yawSpan > 120.0f && xSpan < 140.0f && zSpan < 140.0f) {
+        glm::quat twist(q.w, 0.0f, q.y, 0.0f);
+        if (glm::dot(twist, twist) < 1.0e-12f)
+            twist = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        twist = glm::normalize(twist);
+        float yaw = 2.0f * std::atan2(twist.y, twist.w);
+        yaw = std::atan2(std::sin(yaw), std::cos(yaw));
+        float yawDeg = glm::degrees(yaw);
+        const float clampYaw =
+            std::clamp(yawDeg, limitMinDeg.y, limitMaxDeg.y);
+        const glm::quat swing = glm::normalize(glm::conjugate(twist) * q);
+        const glm::vec3 e = glm::eulerAngles(swing);
+        const float pitchDeg = glm::degrees(e.x);
+        const float rollDeg = glm::degrees(e.z);
+        const float clampPitch =
+            std::clamp(pitchDeg, limitMinDeg.x, limitMaxDeg.x);
+        const float clampRoll =
+            std::clamp(rollDeg, limitMinDeg.z, limitMaxDeg.z);
+        if (yawDeg == clampYaw && pitchDeg == clampPitch &&
+            rollDeg == clampRoll)
+            return q;
+        const glm::quat qYaw = glm::angleAxis(
+            glm::radians(clampYaw), glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::quat qPitch = glm::angleAxis(
+            glm::radians(clampPitch), glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::quat qRoll = glm::angleAxis(
+            glm::radians(clampRoll), glm::vec3(0.0f, 0.0f, 1.0f));
+        return glm::normalize(qYaw * qPitch * qRoll);
+    }
     // Decompose as yaw (Y) * pitch (X) * roll (Z) and clamp each Euler angle.
-    const glm::vec3 euler = glm::eulerAngles(glm::normalize(localRotation));
+    const glm::vec3 euler = glm::eulerAngles(q);
     const float pitchDeg = glm::degrees(euler.x);
     const float yawDeg = glm::degrees(euler.y);
     const float rollDeg = glm::degrees(euler.z);
@@ -42,7 +79,7 @@ glm::quat JointConstraint::clampRotation(const glm::quat& localRotation) const {
     // finger/toe articulation).
     if (pitchDeg == clampPitch && yawDeg == clampYaw &&
         rollDeg == clampRoll) {
-        return glm::normalize(localRotation);
+        return q;
     }
     const glm::quat qYaw =
         glm::angleAxis(glm::radians(clampYaw), glm::vec3(0.0f, 1.0f, 0.0f));

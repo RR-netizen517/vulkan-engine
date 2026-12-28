@@ -31,6 +31,9 @@ public:
     uint32_t addGeometry(SdfLocalGeometry geometry);
     uint32_t addSphere(float radius);
     uint32_t addBox(const glm::vec3& halfExtents);
+    uint32_t addCylinder(float radius, float halfHeight);
+    uint32_t addCapsule(float radius, float halfHeight);
+    uint32_t addRoundedBox(const glm::vec3& halfExtents, float cornerRadius);
     uint32_t addBrickWall(const SdfWallDestructionSettings::Wall& wall,
                           bool cut = false, const glm::vec3& cutMin = glm::vec3(0.0f),
                           const glm::vec3& cutMax = glm::vec3(0.0f));

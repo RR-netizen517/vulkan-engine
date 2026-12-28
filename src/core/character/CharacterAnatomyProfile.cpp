@@ -227,6 +227,7 @@ CharacterAnatomyProfile CharacterAnatomyProfile::defaultHuman() {
     profile.posture = PostureParameters{};
     profile.biomechanics = CharacterBiomechanicsProfile{};
     profile.movement = CharacterMovementProfile{};
+    profile.interaction = CharacterInteractionProfile{};
     return profile;
 }
 
@@ -254,6 +255,7 @@ void CharacterAnatomyProfile::sanitize() {
     morphology.sanitize();
     biomechanics.sanitize();
     movement.sanitize();
+    interaction.sanitize();
     auto clampFinite = [](float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     };
@@ -339,6 +341,10 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
     }
     if (!movement.valid()) {
         if (error) *error = "movement parameters out of range";
+        return false;
+    }
+    if (!interaction.valid()) {
+        if (error) *error = "interaction parameters out of range";
         return false;
     }
     if (copy.muscleVolumeOverrides != muscleVolumeOverrides ||
@@ -634,6 +640,19 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(move, "groundAlignment", movement.groundAlignment);
     documentJsonSetMember(out, "movement", std::move(move));
 
+    geojson::Value interactionJson = object();
+    setN(interactionJson, "reachScale", interaction.reachScale);
+    setN(interactionJson, "torsoAssist", interaction.torsoAssist);
+    setN(interactionJson, "gripStrength", interaction.gripStrength);
+    setN(interactionJson, "interactionStrength",
+         interaction.interactionStrength);
+    setN(interactionJson, "objectMassScale", interaction.objectMassScale);
+    setN(interactionJson, "contactMargin", interaction.contactMargin);
+    setN(interactionJson, "surfaceFriction", interaction.surfaceFriction);
+    setN(interactionJson, "releaseSmoothing",
+         interaction.releaseSmoothing);
+    documentJsonSetMember(out, "interaction", std::move(interactionJson));
+
     geojson::Value po = object();
     setN(po, "forwardHeadDeg", posture.forwardHeadDeg);
     setN(po, "roundedShouldersDeg", posture.roundedShouldersDeg);
@@ -914,6 +933,19 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*move, "footClearance", m.footClearance);
         readN(*move, "footContactMargin", m.footContactMargin);
         readN(*move, "groundAlignment", m.groundAlignment);
+    }
+    if (const geojson::Value* inter =
+            documentJsonMember(node, "interaction");
+        inter && inter->isObject()) {
+        auto& in = loaded.interaction;
+        readN(*inter, "reachScale", in.reachScale);
+        readN(*inter, "torsoAssist", in.torsoAssist);
+        readN(*inter, "gripStrength", in.gripStrength);
+        readN(*inter, "interactionStrength", in.interactionStrength);
+        readN(*inter, "objectMassScale", in.objectMassScale);
+        readN(*inter, "contactMargin", in.contactMargin);
+        readN(*inter, "surfaceFriction", in.surfaceFriction);
+        readN(*inter, "releaseSmoothing", in.releaseSmoothing);
     }
     if (const geojson::Value* po = documentJsonMember(node, "posture");
         po && po->isObject()) {
