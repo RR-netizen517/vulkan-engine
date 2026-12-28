@@ -652,7 +652,7 @@ glyphs, shadow maps, topology or GPU state.
 - `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (408
   checks, 0 failures): built-in library discovery (34 documents, including
   `volumetric-sunlight`, `surface-water-weather`, `water-environments`,
-  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `madeira-river-cinematic`,
+  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `human-environment-interaction-validation`, `madeira-river-cinematic`,
   `matrix-sphere`, `wall-destruction`, `real-brick-wall-destruction` and the
   `.vkgeo` georeferences), schema/flag/
   camera/light/layer/terrain checks, deterministic canonical round-trip and
@@ -725,3 +725,13 @@ glyphs, shadow maps, topology or GPU state.
 - `bin/server --scene assets/scenes/<type>.vkscene --export-glb ...` is a
   CPU-only smoke path for builder/layer resolution; the builder logs and
   exported mesh counts are saved under `logs/vkscene/`.
+
+
+`human-environment-interaction-validation.vkscene` uses `sceneType
+human-environment-interaction-validation` with the `human-character` scene kind:
+static table/pedestal, chair, lean wall, stop wall and plinths are top-level
+box objects with fine octree tiles (`tileSize=0.05`, `simplifier=0.02`), and
+nine movable props are declared under `sceneConfiguration.interaction.objects`
+(role, mass, friction, graspable, handle metadata, articulation and
+`renderAsDynamicBody`). The human character profile and `anatomyValidation`
+metadata mirror the human-character validation scene.

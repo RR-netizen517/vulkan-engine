@@ -69,6 +69,27 @@ struct CharacterDiagnostics {
     float locomotionLeftIkResidual = 0.0f;
     float locomotionRightIkResidual = 0.0f;
 
+    // Human-environment interaction runtime diagnostics.
+    uint32_t interactionAction = 0;
+    uint32_t interactionHeldObjectId = 0;
+    uint32_t interactionTargetObjectId = 0;
+    uint32_t interactionContactCount = 0;
+    uint32_t interactionIntentionalContactCount = 0;
+    uint32_t interactionFingerContactCount = 0;
+    uint32_t interactionEnvironmentalContactCount = 0;
+    uint32_t interactionObjectCount = 0;
+    uint32_t interactionEnvironmentObjectCount = 0;
+    bool interactionGraspStable = false;
+    bool interactionFallbackUsed = false;
+    bool interactionTargetConflict = false;
+    float interactionLoadKg = 0.0f;
+    float interactionBalanceMargin = 0.0f;
+    float interactionMaxFingerPenetration = 0.0f;
+    float interactionMaxHandPenetration = 0.0f;
+    float interactionMaxObjectPenetration = 0.0f;
+    float interactionGripForceN = 0.0f;
+    float interactionGripStability = 0.0f;
+
     // Combined-field composition and spatial acceleration diagnostics
     // (measured on the CPU mirror of the exact GPU BVH/evaluator).
     uint32_t surfaceGroupCount = 0;
