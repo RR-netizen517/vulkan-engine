@@ -95,6 +95,8 @@ int main(int argc, char** argv) {
     uneven.unevenWavelength = 0.8f;
     const CharacterInteractionEnvironment unevenEnv =
         baseEnv.translated(glm::vec3(-9.0f, 0.0f, 0.0f));
+    const CharacterInteractionEnvironment postureEnv =
+        baseEnv.translated(glm::vec3(3.0f, 0.0f, 0.0f));
 
     auto carryTimeline = [mediumId](double t) {
         CharacterInteractionIntent in;
@@ -401,7 +403,7 @@ int main(int argc, char** argv) {
                                              s.maxInvalidPenetration);
                     contactQueries += s.contactCount;
                 });
-    runScenario(baseEnv, flat, postureTimeline, 2.1,
+    runScenario(postureEnv, flat, postureTimeline, 2.1,
                 [&](const CharacterInteractionSample& s,
                     const SkeletonPose&, double) {
                     if (s.hasWallContact) ++leanFrames;
