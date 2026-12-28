@@ -54,6 +54,7 @@ const char* kSections[] = {
     "Pose and Expression Presets",
     "Biomechanics & Movement",
     "Locomotion",
+    "Human Interaction",
     "Anatomy Explorer",
     "Validation Cameras",
     "Character Diagnostics",
@@ -182,9 +183,10 @@ void HumanCharacterStudioWidget::render() {
         case 14: renderPresetsEditor(); break;
         case 15: renderBiomechanicsEditor(); break;
         case 16: renderLocomotionEditor(); break;
-        case 17: renderAnatomyExplorer(); break;
-        case 18: renderValidationCameras(); break;
-        case 19: renderDiagnostics(); break;
+        case 17: renderInteractionEditor(); break;
+        case 18: renderAnatomyExplorer(); break;
+        case 19: renderValidationCameras(); break;
+        case 20: renderDiagnostics(); break;
         default: renderDiagnostics(); break;
     }
 }
@@ -1615,9 +1617,9 @@ void HumanCharacterStudioWidget::renderLocomotionEditor() {
 
     ImGui::Separator();
     ImGui::TextDisabled("Runtime and contact diagnostics");
-    const CharacterLocomotionRuntime& rt = controller_->locomotionRuntime();
+    const CharacterInteractionRuntime& rt = controller_->interactionRuntime();
     const CharacterLocomotionSample& s = controller_->locomotionSample();
-    const CharacterLocomotionState& st = rt.state();
+    const CharacterLocomotionState& st = controller_->locomotionState();
     ImGui::Text("Enabled: %s  Paused: %s  Mode: %s",
                 controller_->locomotionEnabled() ? "yes" : "no",
                 rt.paused() ? "yes" : "no",
@@ -1671,6 +1673,308 @@ void HumanCharacterStudioWidget::renderLocomotionEditor() {
                         "balance offset (%.3f, %.3f)",
                         st.velocity.x, st.velocity.y, st.yawVelocity,
                         st.balanceOffset.x, st.balanceOffset.y);
+}
+
+void HumanCharacterStudioWidget::renderInteractionEditor() {
+    CharacterAnatomyProfile& profile = controller_->editProfile();
+    CharacterInteractionProfile& ip = profile.interaction;
+    ImGui::TextDisabled("Deterministic contacts, procedural reach, grasp "
+                        "families, manipulation and whole-body coordination");
+    bool profileChanged = false;
+    if (ImGui::CollapsingHeader("Interaction profile",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        profileChanged |= ImGui::SliderFloat(
+            "Reach scale", &ip.reachScale, 0.60f, 1.25f, "%.2f");
+        profileChanged |= ImGui::SliderFloat(
+            "Torso assist", &ip.torsoAssist, 0.0f, 1.50f, "%.2f");
+        profileChanged |= ImGui::SliderFloat(
+            "Grip strength", &ip.gripStrength, 0.30f, 2.00f, "%.2f");
+        profileChanged |= ImGui::SliderFloat(
+            "Interaction strength", &ip.interactionStrength, 0.20f, 2.00f,
+            "%.2f");
+        profileChanged |= ImGui::SliderFloat(
+            "Object mass scale", &ip.objectMassScale, 0.10f, 5.00f, "%.2f");
+        profileChanged |= ImGui::SliderFloat(
+            "Contact margin (m)", &ip.contactMargin, 0.0f, 0.025f, "%.4f");
+        profileChanged |= ImGui::SliderFloat(
+            "Surface friction", &ip.surfaceFriction, 0.0f, 1.0f, "%.2f");
+        profileChanged |= ImGui::SliderFloat(
+            "Release smoothing", &ip.releaseSmoothing, 0.50f, 2.00f, "%.2f");
+        if (ImGui::Button("Reset Interaction Profile")) {
+            ip = CharacterInteractionProfile{};
+            profileChanged = true;
+        }
+    }
+    if (profileChanged) {
+        ip.sanitize();
+        controller_->commitMovementEdit();
+    }
+
+    ImGui::Separator();
+    bool enabled = controller_->locomotionEnabled();
+    if (ImGui::Checkbox("Enable Interaction Runtime", &enabled))
+        controller_->setLocomotionEnabled(enabled);
+    ImGui::SameLine();
+    bool paused = controller_->locomotionPaused();
+    if (ImGui::Checkbox("Pause##interaction", &paused))
+        controller_->setLocomotionPaused(paused);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!enabled);
+    if (ImGui::Button("Reset Interaction")) {
+        interactionSeekTime_ = 0.0f;
+        controller_->resetLocomotion();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Seek##interaction"))
+        controller_->seekLocomotion(interactionSeekTime_);
+    ImGui::DragFloat("Seek time (s)##interaction", &interactionSeekTime_,
+                     0.01f, 0.0f, 60.0f, "%.2f");
+    ImGui::EndDisabled();
+
+    ImGui::Separator();
+    CharacterInteractionIntent intent = controller_->interactionIntent();
+    bool intentChanged = false;
+    const auto& env = controller_->interactionEnvironment();
+    if (env.objectCount() > 0) {
+        selectedInteractionObject_ = std::clamp(
+            selectedInteractionObject_, 0,
+            static_cast<int>(env.objectCount()) - 1);
+        const auto& selObj =
+            env.objects()[static_cast<size_t>(selectedInteractionObject_)];
+        if (ImGui::BeginCombo(
+                "Target object",
+                selObj.name.empty() ? "(unnamed)"
+                                    : selObj.name.c_str())) {
+            for (size_t i = 0; i < env.objects().size(); ++i) {
+                const auto& o = env.objects()[i];
+                const std::string label =
+                    (o.name.empty() ? std::string("(unnamed)") : o.name) +
+                    " (" + characterInteractionObjectRoleDisplayName(o.role) +
+                    ", id " + std::to_string(o.id) + ")";
+                if (ImGui::Selectable(label.c_str(),
+                                      static_cast<int>(i) ==
+                                          selectedInteractionObject_)) {
+                    selectedInteractionObject_ = static_cast<int>(i);
+                    intent.targetObjectId = o.id;
+                    intentChanged = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Use Selected As Target")) {
+            intent.targetObjectId = selObj.id;
+            intentChanged = true;
+        }
+        if (env.objectCount() > 0) {
+            if (ImGui::Button("Use Selected As Environment")) {
+                intent.environmentalObjectId = selObj.id;
+                intent.environmentalContact = true;
+                intentChanged = true;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::Text("id %u  %s", intent.targetObjectId,
+                    characterInteractionObjectRoleDisplayName(selObj.role));
+    } else {
+        intentChanged |= ImGui::InputScalar(
+            "Target object id", ImGuiDataType_U32, &intent.targetObjectId);
+    }
+
+    int action = static_cast<int>(intent.action);
+    if (ImGui::BeginCombo(
+            "Action",
+            characterInteractionActionDisplayName(intent.action))) {
+        for (int i = 0; i < static_cast<int>(CharacterInteractionAction::Count);
+             ++i) {
+            const auto a = static_cast<CharacterInteractionAction>(i);
+            if (ImGui::Selectable(characterInteractionActionDisplayName(a),
+                                  i == action)) {
+                action = i;
+                intentChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (intentChanged) intent.action = static_cast<CharacterInteractionAction>(action);
+    int grasp = static_cast<int>(intent.graspFamily);
+    if (ImGui::BeginCombo(
+            "Grasp family",
+            characterGraspFamilyDisplayName(intent.graspFamily))) {
+        for (int i = 0; i < static_cast<int>(CharacterGraspFamily::Count); ++i) {
+            const auto g = static_cast<CharacterGraspFamily>(i);
+            if (ImGui::Selectable(characterGraspFamilyDisplayName(g),
+                                  i == grasp)) {
+                grasp = i;
+                intentChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (intentChanged) intent.graspFamily = static_cast<CharacterGraspFamily>(grasp);
+    intentChanged |= ImGui::Checkbox("Use left hand", &intent.useLeftHand);
+    ImGui::SameLine();
+    intentChanged |= ImGui::Checkbox("Use right hand", &intent.useRightHand);
+    intentChanged |= ImGui::Checkbox("Two-handed", &intent.twoHanded);
+    intentChanged |= ImGui::Checkbox("Contact active", &intent.contactActive);
+    ImGui::SameLine();
+    intentChanged |= ImGui::Checkbox("Grasp active", &intent.graspActive);
+    intentChanged |= ImGui::Checkbox("Release requested",
+                                     &intent.releaseRequested);
+    intentChanged |= ImGui::Checkbox("Environmental contact",
+                                     &intent.environmentalContact);
+    intentChanged |= ImGui::SliderFloat("Strength multiplier",
+                                        &intent.interactionStrength, 0.2f,
+                                        2.0f, "%.2f");
+    intentChanged |= ImGui::SliderFloat("Mass scale override",
+                                        &intent.objectMassScale, 0.1f, 5.0f,
+                                        "%.2f");
+    intentChanged |= ImGui::Checkbox("Direct reach target",
+                                     &intent.hasReachTarget);
+    if (intent.hasReachTarget)
+        intentChanged |= ImGui::DragFloat3("Reach target (world)##interaction",
+                                           &intent.reachTargetWorld.x, 0.01f,
+                                           -5.0f, 5.0f);
+    if (ImGui::Button("Reach")) {
+        intent.action = CharacterInteractionAction::Reach;
+        intent.useRightHand = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Grasp")) {
+        intent.action = CharacterInteractionAction::Grasp;
+        intent.contactActive = true;
+        intent.graspActive = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Lift")) {
+        intent.action = CharacterInteractionAction::Lift;
+        intent.graspActive = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Carry")) {
+        intent.action = CharacterInteractionAction::Carry;
+        intent.graspActive = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Release")) {
+        intent.action = CharacterInteractionAction::Release;
+        intent.releaseRequested = true;
+        intentChanged = true;
+    }
+    if (ImGui::Button("Transfer")) {
+        intent.action = CharacterInteractionAction::Transfer;
+        intent.useLeftHand = true;
+        intent.useRightHand = true;
+        intent.graspActive = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Push")) {
+        intent.action = CharacterInteractionAction::Push;
+        intent.contactActive = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Pull")) {
+        intent.action = CharacterInteractionAction::Pull;
+        intent.contactActive = true;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Lean")) {
+        intent.action = CharacterInteractionAction::Lean;
+        intent.environmentalContact = true;
+        intent.contactActive = true;
+        intentChanged = true;
+    }
+    if (ImGui::Button("Sit")) {
+        intent.action = CharacterInteractionAction::Sit;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Stand")) {
+        intent.action = CharacterInteractionAction::Stand;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Kneel")) {
+        intent.action = CharacterInteractionAction::Kneel;
+        intentChanged = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Inspect")) {
+        intent.action = CharacterInteractionAction::Inspect;
+        intent.graspActive = true;
+        intentChanged = true;
+    }
+    if (intentChanged) {
+        intent.sanitize();
+        controller_->setInteractionIntent(intent);
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Runtime, contacts and balance diagnostics");
+    const CharacterInteractionRuntime& rt = controller_->interactionRuntime();
+    const CharacterInteractionSample& s = controller_->interactionSample();
+    ImGui::Text("Enabled: %s  Paused: %s  Sim %.3f s  Steps %llu  Alpha %.2f",
+                controller_->locomotionEnabled() ? "yes" : "no",
+                rt.paused() ? "yes" : "no", rt.simulationTime(),
+                static_cast<unsigned long long>(rt.stepCount()),
+                rt.interpolationAlpha());
+    ImGui::Text("Action %s  Target %u  Held %u (hands mask %u)  Attached %s",
+                characterInteractionActionDisplayName(s.action),
+                s.targetObjectId, s.heldObjectId,
+                static_cast<unsigned>(s.heldByHands),
+                s.attached ? "yes" : "no");
+    ImGui::Text("Contacts %u (intentional %u, finger %u, env %u, ground %u)",
+                s.contactCount, s.intentionalContactCount,
+                s.fingerContactCount, s.environmentalContactCount,
+                s.groundContactCount);
+    ImGui::Text("Grasp stable %s  family R %s  L %s  grip %.1f N  stability %.2f",
+                s.graspStable ? "yes" : "no",
+                characterGraspFamilyDisplayName(s.handGrasp[1]),
+                characterGraspFamilyDisplayName(s.handGrasp[0]),
+                s.gripForceN, s.gripStability);
+    ImGui::Text("Hand R phase %s reach %.2f contact %.2f grasp %.2f err %.4f m",
+                characterContactPhaseDisplayName(s.handPhase[1]),
+                s.handReachBlend[1], s.handContactBlend[1],
+                s.handGraspBlend[1], s.handReachError[1]);
+    ImGui::Text("Hand L phase %s reach %.2f contact %.2f grasp %.2f err %.4f m",
+                characterContactPhaseDisplayName(s.handPhase[0]),
+                s.handReachBlend[0], s.handContactBlend[0],
+                s.handGraspBlend[0], s.handReachError[0]);
+    ImGui::Text("Finger closure R %.2f %.2f %.2f %.2f %.2f  thumb %.2f",
+                s.fingerClosure[1][0], s.fingerClosure[1][1],
+                s.fingerClosure[1][2], s.fingerClosure[1][3],
+                s.fingerClosure[1][4], s.thumbOpposition[1]);
+    ImGui::Text("Load %.2f kg  target %.2f kg  effort %.2f  effective strength %.2f",
+                s.loadKg, s.targetMassKg, s.interactionEffort,
+                s.effectiveInteractionStrength);
+    ImGui::Text("Penetration finger %.4f hand %.4f object %.4f m  invalid %.4f m",
+                s.maxFingerPenetration, s.maxHandPenetration,
+                s.maxObjectEnvironmentPenetration,
+                s.maxInvalidPenetration);
+    ImGui::Text("Lift %.2f carry %.2f place %.2f transfer %.2f push %.2f pull %.2f drag %.2f",
+                s.liftBlend, s.carryBlend, s.placeBlend, s.transferBlend,
+                s.pushBlend, s.pullBlend, s.dragBlend);
+    ImGui::Text("Lean %.2f sit %.2f kneel %.2f brace %.2f  Seat contact %s  Wall contact %s",
+                s.leanBlend, s.sitBlend, s.kneelBlend, s.braceBlend,
+                s.hasSeatContact ? "yes" : "no",
+                s.hasWallContact ? "yes" : "no");
+    ImGui::Text("Balance margin %.3f m  support area %.3f m2  trunk comp %.1f/%.1f deg  pelvis drop %.3f m",
+                s.balanceMargin, s.supportArea, s.trunkCompensationDeg,
+                s.trunkRollCompensationDeg, s.pelvisDrop);
+    ImGui::Text("Fallback %s  conflict %s  blocked %s  on support %s  env active %s",
+                s.fallbackUsed ? "yes" : "no",
+                s.targetConflict ? "yes" : "no",
+                s.objectBlocked ? "yes" : "no",
+                s.objectOnSupport ? "yes" : "no",
+                s.environmentContactActive ? "yes" : "no");
+    ImGui::Text("Objects in sample: %u  environment objects: %u",
+                s.objectCount, env.objectCount());
 }
 
 void HumanCharacterStudioWidget::renderAnatomyExplorer() {

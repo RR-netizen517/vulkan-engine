@@ -46,6 +46,13 @@ g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party \
     src/core/character/*.cpp \
     src/geometry/character/*.cpp \
     src/world/characters/*.cpp \
+    src/geometry/physics/SdfLocalGeometry.cpp \
+    src/geometry/physics/SdfGeometryLibrary.cpp \
+    src/geometry/physics/SdfCollisionDetector.cpp \
+    src/geometry/physics/SdfRigidBody.cpp \
+    src/geometry/physics/SdfBroadPhase.cpp \
+    src/geometry/physics/SdfContactSolver.cpp \
+    src/geometry/physics/SdfBrickWallSdf.cpp \
     src/core/io/DocumentJson.cpp \
     src/core/io/GeoJsonValue.cpp \
     src/core/io/JsonWriter.cpp \

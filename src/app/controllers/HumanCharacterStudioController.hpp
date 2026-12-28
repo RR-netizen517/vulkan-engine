@@ -31,8 +31,11 @@
 #include "src/world/characters/CharacterDiagnostics.hpp"
 #include "src/world/characters/CharacterGroundSurface.hpp"
 #include "src/world/characters/CharacterInstance.hpp"
+#include "src/world/characters/CharacterInteractionEnvironment.hpp"
+#include "src/world/characters/CharacterInteractionIntent.hpp"
+#include "src/world/characters/CharacterInteractionRuntime.hpp"
+#include "src/world/characters/CharacterInteractionSample.hpp"
 #include "src/world/characters/CharacterLocomotionIntent.hpp"
-#include "src/world/characters/CharacterLocomotionRuntime.hpp"
 #include "src/world/characters/CharacterLocomotionSample.hpp"
 
 class SceneDocument;
@@ -84,18 +87,32 @@ public:
     }
     const CharacterDiagnostics& diagnostics() const { return diagnostics_; }
 
-    // Procedural full-body locomotion, balance, IK, posture and gesture
-    // runtime (deterministic fixed-step, optional opt-in movement source).
-    CharacterLocomotionRuntime& locomotionRuntime() {
-        return locomotionRuntime_;
+    // Unified deterministic fixed-step locomotion + human-environment
+    // interaction runtime (opt-in movement source driven by the locomotion
+    // and interaction intent controls).
+    CharacterInteractionRuntime& interactionRuntime() {
+        return interactionRuntime_;
     }
-    const CharacterLocomotionRuntime& locomotionRuntime() const {
-        return locomotionRuntime_;
+    const CharacterInteractionRuntime& interactionRuntime() const {
+        return interactionRuntime_;
     }
     const CharacterLocomotionIntent& locomotionIntent() const {
         return locomotionIntent_;
     }
     void setLocomotionIntent(const CharacterLocomotionIntent& intent);
+    const CharacterInteractionIntent& interactionIntent() const {
+        return interactionIntent_;
+    }
+    void setInteractionIntent(const CharacterInteractionIntent& intent);
+    const CharacterInteractionEnvironment& interactionEnvironment() const {
+        return interactionEnvironment_;
+    }
+    const CharacterInteractionSample& interactionSample() const {
+        return interactionSample_;
+    }
+    const CharacterLocomotionState& locomotionState() const {
+        return interactionRuntime_.locomotionController().state();
+    }
     const CharacterGroundSurface& locomotionGround() const {
         return locomotionGround_;
     }
@@ -105,7 +122,7 @@ public:
     bool resetLocomotion();
     void setLocomotionPaused(bool paused);
     bool locomotionPaused() const {
-        return locomotionRuntime_.paused();
+        return interactionRuntime_.paused();
     }
     bool seekLocomotion(double animationTimeSeconds);
     void applyLocomotionBalanceImpulse(const glm::vec2& impulse);
@@ -221,10 +238,15 @@ private:
     CharacterIntersectionReport intersectionReport_;
     uint32_t lastPoseCorrectionCount_ = 0;
 
-    CharacterLocomotionRuntime locomotionRuntime_;
+    CharacterInteractionRuntime interactionRuntime_;
+    CharacterInteractionIntent interactionIntent_;
+    CharacterInteractionEnvironment interactionEnvironment_;
+    CharacterInteractionSample interactionSample_{};
     CharacterLocomotionIntent locomotionIntent_;
     CharacterGroundSurface locomotionGround_;
     CharacterLocomotionSample locomotionSample_{};
+    std::unordered_map<uint32_t, CharacterInteractionObjectState>
+        interactionObjectOverrides_;
     bool locomotionEnabled_ = false;
 
     MuscleActivationState activation_;

@@ -611,3 +611,28 @@ written under the task folder; see
   `scripts/test_animation_studio.sh --cpu`: built-in scene library (now
   including the validation scene and Tree Lab validation scene) and Animation
   Studio CPU contracts.
+
+### Human-environment interaction validation (`human_environment_interaction_validation`)
+
+- Scene: `assets/scenes/human-environment-interaction-validation.vkscene` (`sceneType`
+  `human-environment-interaction-validation`, `sceneKind` `human-character`): static
+  table, chair, wall, stop wall and plinths with fine octree tiles plus nine
+  dynamic props in `sceneConfiguration.interaction.objects`.
+- Project: `HumanEnvironmentInteractionValidationProject` — 12 demonstrations ×
+  four views (three-quarter/side/front/rear) = 48 deterministic 30 FPS sequences
+  baked from the 120 Hz `CharacterInteractionRuntime`; tracks cover root, all 132
+  non-root bones, 24 muscles, pelvis/breathing, camera/environment, playback
+  metadata and dynamic object transforms.
+- Autotest: `VULKAN_ANIMATION_AUTOTEST=human_environment_interaction_validation`
+  (aliases `human-environment-interaction-validation`,
+  `human_environment_interaction`, `human_interaction`), optional
+  `VULKAN_HUMAN_INTERACTION_SEQUENCE=<key|index>`, `VULKAN_HUMAN_INTERACTION_STILLS=1`
+  (representative single PNG per sequence), `VULKAN_ANIMATION_WIDTH/HEIGHT/TIME`
+  (`VULKAN_ANIMATION_PREVIEW_FRAME`). Scene selection:
+  `VULKAN_HUMAN_INTERACTION_SCENE=1`,
+  `VULKAN_GENERATE_SCENE=human-environment-interaction-validation`. Live Studio
+  overrides use `VULKAN_HUMAN_INTERACTION_*` (see
+  `docs/specs/human-environment-interaction.md`).
+- Tests/benchmark: `scripts/test_human_interaction.sh` (251+26 checks),
+  `scripts/bench_human_interaction.sh`; report
+  `docs/human_environment_interaction_upgrade.tex`.

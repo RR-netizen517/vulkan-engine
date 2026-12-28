@@ -1,5 +1,7 @@
 #include "src/app/controllers/HumanCharacterStudioController.hpp"
 
+#include <limits>
+
 #include "src/geometry/character/CharacterSdfModel.hpp"
 #include "src/geometry/character/CharacterIntersectionDetector.hpp"
 #include "src/core/character/BiomechanicalPoseSolver.hpp"
@@ -267,10 +269,14 @@ void HumanCharacterStudioController::clear() {
     diagnostics_ = CharacterDiagnostics{};
     intersectionReport_.clear();
     lastPoseCorrectionCount_ = 0u;
-    locomotionRuntime_ = CharacterLocomotionRuntime{};
+    interactionRuntime_ = CharacterInteractionRuntime{};
+    interactionIntent_ = CharacterInteractionIntent{};
+    interactionEnvironment_.clear();
+    interactionSample_ = CharacterInteractionSample{};
     locomotionIntent_ = CharacterLocomotionIntent{};
     locomotionGround_ = CharacterGroundSurface{};
     locomotionSample_ = CharacterLocomotionSample{};
+    interactionObjectOverrides_.clear();
     locomotionEnabled_ = false;
 }
 
@@ -313,6 +319,23 @@ bool HumanCharacterStudioController::configure(const SceneDocument* document) {
 
     editProfile_ = character_.anatomyProfile();
     editProfile_.sanitize();
+    // Load furniture, walls/benches and dynamic interaction props from the
+    // scene document (static document objects + sceneConfiguration.interaction
+    // metadata). Ground/terrain remains the analytic CharacterGroundSurface.
+    if (document) {
+        std::string interactionError;
+        if (!interactionEnvironment_.loadSceneObjects(document->objects,
+                                                      &interactionError)) {
+            std::cerr << "[HumanCharacter] interaction scene objects: "
+                      << interactionError << std::endl;
+            interactionEnvironment_.clear();
+        }
+        if (!interactionEnvironment_.loadInteractionConfiguration(
+                &document->sceneConfiguration, &interactionError)) {
+            std::cerr << "[HumanCharacter] interaction configuration: "
+                      << interactionError << std::endl;
+        }
+    }
     muscles_ = MuscleCatalogue::createDefaultHuman();
     tendons_ = TendonCatalogue::createDefaultHuman();
     fascia_ = FasciaCatalogue::createDefaultHuman();
@@ -401,8 +424,9 @@ bool HumanCharacterStudioController::commitMovementEdit() {
                   << error << std::endl;
         return false;
     }
-    locomotionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
-                                          locomotionGround_);
+    interactionRuntime_.synchronizeContext(character_.skeleton(),
+                                           editProfile_, locomotionGround_,
+                                           interactionEnvironment_);
     return true;
 }
 
@@ -447,16 +471,20 @@ void HumanCharacterStudioController::refreshAfterEdit() {
 
 bool HumanCharacterStudioController::initializeLocomotion() {
     if (!configured_) return false;
-    locomotionRuntime_.configure(1.0 / 120.0);
+    interactionRuntime_.configure(1.0 / 120.0);
     locomotionIntent_.sanitize();
     locomotionGround_.sanitize();
-    if (!locomotionRuntime_.reset(character_.skeleton(), editProfile_,
-                                  locomotionGround_, locomotionIntent_))
+    interactionIntent_.locomotion = locomotionIntent_;
+    interactionIntent_.sanitize();
+    if (!interactionRuntime_.reset(character_.skeleton(), editProfile_,
+                                   locomotionGround_, interactionEnvironment_,
+                                   interactionIntent_))
         return false;
     SkeletonPose pose;
-    CharacterLocomotionSample sample;
-    if (!locomotionRuntime_.currentPose(pose, sample)) return false;
-    locomotionSample_ = sample;
+    CharacterInteractionSample sample;
+    if (!interactionRuntime_.currentPose(pose, sample)) return false;
+    interactionSample_ = sample;
+    locomotionSample_ = sample.locomotion;
     return true;
 }
 
@@ -500,11 +528,12 @@ void HumanCharacterStudioController::applyLocomotionActivation(
 
 void HumanCharacterStudioController::applyLocomotionSampleToPose() {
     SkeletonPose pose;
-    CharacterLocomotionSample sample;
-    if (!locomotionRuntime_.samplePose(pose, sample)) return;
+    CharacterInteractionSample sample;
+    if (!interactionRuntime_.samplePose(pose, sample)) return;
     character_.pose() = pose;
-    locomotionSample_ = sample;
-    applyLocomotionActivation(sample);
+    interactionSample_ = sample;
+    locomotionSample_ = sample.locomotion;
+    applyLocomotionActivation(sample.locomotion);
     poseDirty_ = true;
     bodiesDirty_ = true;
 }
@@ -514,7 +543,19 @@ void HumanCharacterStudioController::setLocomotionIntent(
     CharacterLocomotionIntent safe = intent;
     safe.sanitize();
     locomotionIntent_ = safe;
-    if (configured_) locomotionRuntime_.setInput(locomotionIntent_);
+    interactionIntent_.locomotion = locomotionIntent_;
+    interactionIntent_.sanitize();
+    if (configured_) interactionRuntime_.setInput(interactionIntent_);
+}
+
+void HumanCharacterStudioController::setInteractionIntent(
+    const CharacterInteractionIntent& intent) {
+    CharacterInteractionIntent safe = intent;
+    safe.sanitize();
+    interactionIntent_ = safe;
+    locomotionIntent_ = interactionIntent_.locomotion;
+    locomotionIntent_.sanitize();
+    if (configured_) interactionRuntime_.setInput(interactionIntent_);
 }
 
 void HumanCharacterStudioController::setLocomotionGround(
@@ -535,7 +576,7 @@ bool HumanCharacterStudioController::setLocomotionEnabled(bool enabled) {
     if (enabled) {
         return resetLocomotion();
     }
-    locomotionRuntime_.setPaused(false);
+    interactionRuntime_.setPaused(false);
     return true;
 }
 
@@ -549,17 +590,19 @@ bool HumanCharacterStudioController::resetLocomotion() {
 
 void HumanCharacterStudioController::setLocomotionPaused(bool paused) {
     if (!configured_) return;
-    locomotionRuntime_.setPaused(paused);
+    interactionRuntime_.setPaused(paused);
 }
 
 bool HumanCharacterStudioController::seekLocomotion(
     double animationTimeSeconds) {
     if (!configured_ || !locomotionEnabled_) return false;
-    const CharacterLocomotionIntent held = locomotionIntent_;
-    const CharacterLocomotionRuntime::InputProvider provider =
+    const CharacterInteractionIntent held = interactionIntent_;
+    const CharacterInteractionRuntime::InputProvider provider =
         [held](double) { return held; };
-    if (!locomotionRuntime_.seekTo(animationTimeSeconds, character_.skeleton(),
-                                   editProfile_, locomotionGround_, provider))
+    if (!interactionRuntime_.seekTo(animationTimeSeconds,
+                                    character_.skeleton(), editProfile_,
+                                    locomotionGround_, interactionEnvironment_,
+                                    provider))
         return false;
     applyLocomotionSampleToPose();
     refreshAfterEdit();
@@ -569,9 +612,10 @@ bool HumanCharacterStudioController::seekLocomotion(
 void HumanCharacterStudioController::applyLocomotionBalanceImpulse(
     const glm::vec2& impulse) {
     if (!configured_) return;
-    locomotionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
-                                          locomotionGround_);
-    locomotionRuntime_.applyBalanceImpulse(impulse);
+    interactionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
+                                           locomotionGround_,
+                                           interactionEnvironment_);
+    interactionRuntime_.applyBalanceImpulse(impulse);
     if (locomotionEnabled_) {
         applyLocomotionSampleToPose();
         refreshAfterEdit();
@@ -580,9 +624,10 @@ void HumanCharacterStudioController::applyLocomotionBalanceImpulse(
 
 void HumanCharacterStudioController::clearLocomotionBalancePerturbation() {
     if (!configured_) return;
-    locomotionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
-                                          locomotionGround_);
-    locomotionRuntime_.clearBalancePerturbation();
+    interactionRuntime_.synchronizeContext(character_.skeleton(), editProfile_,
+                                           locomotionGround_,
+                                           interactionEnvironment_);
+    interactionRuntime_.clearBalancePerturbation();
     if (locomotionEnabled_) {
         applyLocomotionSampleToPose();
         refreshAfterEdit();
@@ -614,9 +659,12 @@ void HumanCharacterStudioController::applyAnimationValues(
     bool locEnabledSet = false;
     bool locEnabled = locomotionEnabled_;
     bool locPausedSet = false;
-    bool locPaused = locomotionRuntime_.paused();
+    bool locPaused = interactionRuntime_.paused();
     bool locIntentSet = false;
     CharacterLocomotionIntent locIntent = locomotionIntent_;
+    CharacterInteractionIntent interIntent = interactionIntent_;
+    bool interIntentChanged = false;
+    bool interactionOverridesChanged = false;
     for (const auto& [id, value] : values) {
         if (id.rfind("Character.", 0) != 0) continue;
         const std::string suffix = id.substr(10);
@@ -832,6 +880,133 @@ void HumanCharacterStudioController::applyAnimationValues(
             } else {
                 ++diagnostics_.ignoredPropertyCount;
             }
+        } else if (suffix.rfind("Interaction.Object.", 0) == 0) {
+            const std::string rest = suffix.substr(19);
+            const size_t dot = rest.find('.');
+            if (dot != std::string::npos && dot > 0) {
+                const uint32_t objectId = static_cast<uint32_t>(
+                    std::strtoul(rest.substr(0, dot).c_str(), nullptr, 10));
+                const std::string field = rest.substr(dot + 1);
+                if (objectId != 0u &&
+                    (field == "Position" || field == "Rotation")) {
+                    auto it =
+                        interactionObjectOverrides_.find(objectId);
+                    if (it == interactionObjectOverrides_.end()) {
+                        CharacterInteractionObjectState st;
+                        st.id = objectId;
+                        st.dynamic = true;
+                        if (const CharacterInteractionObject* def =
+                                interactionEnvironment_.object(objectId)) {
+                            st.position = def->position;
+                            st.orientation = def->orientation;
+                        } else if (const CharacterInteractionObjectState* prev =
+                                       [&]()
+                                           -> const CharacterInteractionObjectState* {
+                                       for (uint32_t i = 0;
+                                            i < interactionSample_.objectCount;
+                                            ++i)
+                                           if (interactionSample_.objects[i].id ==
+                                               objectId)
+                                               return &interactionSample_.objects[i];
+                                       return nullptr;
+                                   }()) {
+                            st.position = prev->position;
+                            st.orientation = prev->orientation;
+                        }
+                        it = interactionObjectOverrides_
+                                 .emplace(objectId, st)
+                                 .first;
+                    }
+                    if (field == "Position") {
+                        const glm::vec3 p = value.vec3();
+                        if (std::isfinite(p.x) && std::isfinite(p.y) &&
+                            std::isfinite(p.z)) {
+                            it->second.position = p;
+                            interactionOverridesChanged = true;
+                        }
+                    } else {
+                        const glm::quat q =
+                            glm::normalize(value.quat());
+                        if (std::isfinite(q.w) && std::isfinite(q.x) &&
+                            std::isfinite(q.y) && std::isfinite(q.z)) {
+                            it->second.orientation = q;
+                            interactionOverridesChanged = true;
+                        }
+                    }
+                } else {
+                    ++diagnostics_.ignoredPropertyCount;
+                }
+            }
+        } else if (suffix.rfind("Interaction.", 0) == 0) {
+            const std::string key = suffix.substr(12);
+            if (key == "Enabled") {
+                locEnabledSet = true;
+                locEnabled = value.component(0) > 0.5f;
+            } else if (key == "TargetObjectId") {
+                interIntent.targetObjectId = static_cast<uint32_t>(
+                    std::max(0, value.intValue()));
+                interIntentChanged = true;
+            } else if (key == "LeftObjectId") {
+                interIntent.leftObjectId = static_cast<uint32_t>(
+                    std::max(0, value.intValue()));
+                interIntentChanged = true;
+            } else if (key == "RightObjectId") {
+                interIntent.rightObjectId = static_cast<uint32_t>(
+                    std::max(0, value.intValue()));
+                interIntentChanged = true;
+            } else if (key == "UseLeftHand") {
+                interIntent.useLeftHand = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "UseRightHand") {
+                interIntent.useRightHand = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "TwoHanded") {
+                interIntent.twoHanded = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "GraspFamily") {
+                const int raw = value.intValue();
+                if (raw >= 0 &&
+                    raw < static_cast<int>(CharacterGraspFamily::Count))
+                    interIntent.graspFamily =
+                        static_cast<CharacterGraspFamily>(raw);
+                interIntentChanged = true;
+            } else if (key == "Action") {
+                const int raw = value.intValue();
+                if (raw >= 0 &&
+                    raw < static_cast<int>(CharacterInteractionAction::Count))
+                    interIntent.action = static_cast<CharacterInteractionAction>(raw);
+                interIntentChanged = true;
+            } else if (key == "ContactActive") {
+                interIntent.contactActive = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "GraspActive") {
+                interIntent.graspActive = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "ReleaseRequested") {
+                interIntent.releaseRequested = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "HasReachTarget") {
+                interIntent.hasReachTarget = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "ReachTarget") {
+                interIntent.reachTargetWorld = value.vec3();
+                interIntentChanged = true;
+            } else if (key == "InteractionStrength") {
+                interIntent.interactionStrength = value.component(0);
+                interIntentChanged = true;
+            } else if (key == "ObjectMassScale") {
+                interIntent.objectMassScale = value.component(0);
+                interIntentChanged = true;
+            } else if (key == "EnvironmentalContact") {
+                interIntent.environmentalContact = value.boolValue();
+                interIntentChanged = true;
+            } else if (key == "EnvironmentalObjectId") {
+                interIntent.environmentalObjectId = static_cast<uint32_t>(
+                    std::max(0, value.intValue()));
+                interIntentChanged = true;
+            } else {
+                ++diagnostics_.ignoredPropertyCount;
+            }
         } else if (suffix.rfind("Locomotion.", 0) == 0) {
             const std::string key = suffix.substr(11);
             if (key == "Enabled") {
@@ -961,17 +1136,26 @@ void HumanCharacterStudioController::applyAnimationValues(
     if (locIntentSet) {
         locIntent.sanitize();
         locomotionIntent_ = locIntent;
+        interactionIntent_.locomotion = locIntent;
+    }
+    if (interIntentChanged) {
+        interIntent.locomotion = locomotionIntent_;
+        interIntent.sanitize();
+        interactionIntent_ = interIntent;
+        locomotionIntent_ = interIntent.locomotion;
     }
     if (locEnabledSet) {
         if (locEnabled != locomotionEnabled_) {
             setLocomotionEnabled(locEnabled);
         } else if (locomotionEnabled_) {
-            locomotionRuntime_.setInput(locomotionIntent_);
+            interactionRuntime_.setInput(interactionIntent_);
         }
-    } else if (locIntentSet && locomotionEnabled_) {
-        locomotionRuntime_.setInput(locomotionIntent_);
+    } else if ((locIntentSet || interIntentChanged) &&
+               locomotionEnabled_) {
+        interactionRuntime_.setInput(interactionIntent_);
     }
     if (locPausedSet) setLocomotionPaused(locPaused);
+    if (interactionOverridesChanged) bodiesDirty_ = true;
     if (changedPose) {
         character_.skeleton().clampPose(pose);
         poseDirty_ = true;
@@ -1037,15 +1221,17 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
         return;
     }
     diagnostics_.configured = true;
-    if (locomotionEnabled_ && !locomotionRuntime_.paused()) {
+    if (locomotionEnabled_ && !interactionRuntime_.paused()) {
         float delta = 0.0f;
         if (lastUpdateTime_ > -1.0e8f && sceneTimeSeconds > lastUpdateTime_)
             delta = std::min(sceneTimeSeconds - lastUpdateTime_, 0.25f);
         if (delta > 1.0e-7f) {
-            const CharacterLocomotionIntent intent = locomotionIntent_;
-            locomotionRuntime_.setInput(intent);
-            if (locomotionRuntime_.advance(delta, character_.skeleton(),
-                                           editProfile_, locomotionGround_)) {
+            interactionIntent_.locomotion = locomotionIntent_;
+            interactionIntent_.sanitize();
+            interactionRuntime_.setInput(interactionIntent_);
+            if (interactionRuntime_.advance(delta, character_.skeleton(),
+                                            editProfile_, locomotionGround_,
+                                            interactionEnvironment_)) {
                 applyLocomotionSampleToPose();
             }
         }
@@ -1082,6 +1268,130 @@ bool HumanCharacterStudioController::currentPropertyValue(
     const std::string suffix = id.substr(10);
     const SkeletonPose& pose = character_.pose();
     const CharacterAnatomyProfile& profile = character_.anatomyProfile();
+    if (suffix.rfind("Interaction.", 0) == 0) {
+        const std::string key = suffix.substr(12);
+        if (key == "Enabled") {
+            out = AnimationValue::fromBool(locomotionEnabled_);
+            return true;
+        }
+        if (key == "Paused") {
+            out = AnimationValue::fromBool(interactionRuntime_.paused());
+            return true;
+        }
+        if (key == "TargetObjectId") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionIntent_.targetObjectId));
+            return true;
+        }
+        if (key == "LeftObjectId") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionIntent_.leftObjectId));
+            return true;
+        }
+        if (key == "RightObjectId") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionIntent_.rightObjectId));
+            return true;
+        }
+        if (key == "UseLeftHand") {
+            out = AnimationValue::fromBool(interactionIntent_.useLeftHand);
+            return true;
+        }
+        if (key == "UseRightHand") {
+            out = AnimationValue::fromBool(interactionIntent_.useRightHand);
+            return true;
+        }
+        if (key == "TwoHanded") {
+            out = AnimationValue::fromBool(interactionIntent_.twoHanded);
+            return true;
+        }
+        if (key == "GraspFamily") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionIntent_.graspFamily));
+            return true;
+        }
+        if (key == "Action") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionIntent_.action));
+            return true;
+        }
+        if (key == "ContactActive") {
+            out = AnimationValue::fromBool(interactionIntent_.contactActive);
+            return true;
+        }
+        if (key == "GraspActive") {
+            out = AnimationValue::fromBool(interactionIntent_.graspActive);
+            return true;
+        }
+        if (key == "ReleaseRequested") {
+            out = AnimationValue::fromBool(
+                interactionIntent_.releaseRequested);
+            return true;
+        }
+        if (key == "HasReachTarget") {
+            out = AnimationValue::fromBool(
+                interactionIntent_.hasReachTarget);
+            return true;
+        }
+        if (key == "ReachTarget") {
+            out = AnimationValue::fromVec3(
+                interactionIntent_.reachTargetWorld);
+            return true;
+        }
+        if (key == "InteractionStrength") {
+            out = AnimationValue::fromFloat(
+                interactionIntent_.interactionStrength);
+            return true;
+        }
+        if (key == "ObjectMassScale") {
+            out = AnimationValue::fromFloat(
+                interactionIntent_.objectMassScale);
+            return true;
+        }
+        if (key == "EnvironmentalContact") {
+            out = AnimationValue::fromBool(
+                interactionIntent_.environmentalContact);
+            return true;
+        }
+        if (key == "EnvironmentalObjectId") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionIntent_.environmentalObjectId));
+            return true;
+        }
+        if (key == "HeldObjectId") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionSample_.heldObjectId));
+            return true;
+        }
+        if (key == "GraspStable") {
+            out = AnimationValue::fromBool(interactionSample_.graspStable);
+            return true;
+        }
+        if (key == "LoadKg") {
+            out = AnimationValue::fromFloat(interactionSample_.loadKg);
+            return true;
+        }
+        if (key == "BalanceMargin") {
+            out = AnimationValue::fromFloat(interactionSample_.balanceMargin);
+            return true;
+        }
+        if (key == "ContactCount") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(interactionSample_.contactCount));
+            return true;
+        }
+        if (key == "ReachErrorLeft") {
+            out = AnimationValue::fromFloat(
+                interactionSample_.handReachError[0]);
+            return true;
+        }
+        if (key == "ReachErrorRight") {
+            out = AnimationValue::fromFloat(
+                interactionSample_.handReachError[1]);
+            return true;
+        }
+        return false;
+    }
     if (suffix.rfind("Locomotion.", 0) == 0) {
         const std::string key = suffix.substr(11);
         if (key == "Enabled") {
@@ -1089,7 +1399,7 @@ bool HumanCharacterStudioController::currentPropertyValue(
             return true;
         }
         if (key == "Paused") {
-            out = AnimationValue::fromBool(locomotionRuntime_.paused());
+            out = AnimationValue::fromBool(interactionRuntime_.paused());
             return true;
         }
         if (key == "ForwardSpeed") {
@@ -1813,6 +2123,94 @@ void HumanCharacterStudioController::rebuildBodies() {
         bodies_.push_back(body);
     }
 
+    // Render dynamic interaction props (table/floor props, tools, crates) as
+    // analytic DynamicSdfBodyGpu bodies. Static environment furniture/walls
+    // are already authored scene objects; only renderAsDynamicBody entries
+    // are emitted here so nothing is double-rendered.
+    for (const CharacterInteractionObject& object :
+         interactionEnvironment_.objects()) {
+        if (!object.renderAsDynamicBody) continue;
+        const SdfLocalGeometry& geometry =
+            interactionEnvironment_.geometry(object.geometryId);
+        glm::vec3 position = object.position;
+        glm::quat orientation = object.orientation;
+        if (const auto* overrideState =
+                [&]() -> const CharacterInteractionObjectState* {
+                    const auto it =
+                        interactionObjectOverrides_.find(object.id);
+                    return it != interactionObjectOverrides_.end()
+                        ? &it->second : nullptr;
+                }()) {
+            position = overrideState->position;
+            orientation = overrideState->orientation;
+        } else {
+            for (uint32_t i = 0; i < interactionSample_.objectCount; ++i) {
+                if (interactionSample_.objects[i].id == object.id) {
+                    position = interactionSample_.objects[i].position;
+                    orientation = interactionSample_.objects[i].orientation;
+                    break;
+                }
+            }
+        }
+        if (bodies_.size() >= kDynamicSdfMaxBodies) break;
+        orientation = glm::normalize(orientation);
+        DynamicSdfBodyGpu body{};
+        body.posType = glm::vec4(position, 0.0f);
+        body.rot = glm::vec4(orientation.x, orientation.y, orientation.z,
+                             orientation.w);
+        uint32_t type = DynamicSdfBodyGpu::kBox;
+        glm::vec4 shape(0.0f);
+        switch (geometry.type) {
+            case SdfLocalShapeType::Sphere:
+                type = DynamicSdfBodyGpu::kSphere;
+                shape = glm::vec4(geometry.radius, 0.0f, 0.0f, 0.0f);
+                break;
+            case SdfLocalShapeType::Box:
+                type = DynamicSdfBodyGpu::kBox;
+                shape = glm::vec4(0.0f, geometry.halfExtents);
+                break;
+            case SdfLocalShapeType::RoundedBox:
+                type = DynamicSdfBodyGpu::kRoundedBox;
+                shape = glm::vec4(geometry.cornerRadius,
+                                  geometry.halfExtents);
+                break;
+            case SdfLocalShapeType::Cylinder:
+                type = DynamicSdfBodyGpu::kCapsule;
+                shape = glm::vec4(geometry.radius, geometry.radius,
+                                  std::max(0.0f, geometry.halfHeight -
+                                                     geometry.radius),
+                                  0.0f);
+                break;
+            case SdfLocalShapeType::Capsule:
+                type = DynamicSdfBodyGpu::kCapsule;
+                shape = glm::vec4(geometry.radius, geometry.radius,
+                                  geometry.halfHeight, 0.0f);
+                break;
+            default:
+                break;
+        }
+        body.shape = shape;
+        const glm::vec3 localMin = geometry.localMin;
+        const glm::vec3 localMax = geometry.localMax;
+        glm::vec3 worldMin(std::numeric_limits<float>::max());
+        glm::vec3 worldMax(-std::numeric_limits<float>::max());
+        for (int corner = 0; corner < 8; ++corner) {
+            const glm::vec3 local(
+                (corner & 1) ? localMax.x : localMin.x,
+                (corner & 2) ? localMax.y : localMin.y,
+                (corner & 4) ? localMax.z : localMin.z);
+            const glm::vec3 world = position + orientation * local;
+            worldMin = glm::min(worldMin, world);
+            worldMax = glm::max(worldMax, world);
+        }
+        setBodyBounds(body, worldMin, worldMax);
+        body.wall0 = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
+        body.wall1 = glm::vec4(0.25f, 0.01f, 0.005f, 0.0f);
+        body.home = glm::vec4(1000.0f, 0.0f, 0.0f, 0.0f);
+        body.meta = glm::uvec4(object.id * 2654435761u, 0u, 0u, type);
+        bodies_.push_back(body);
+    }
+
     // Measured CPU mirror diagnostics on the exact acceleration data.
     diagnostics_.surfaceGroupCount = surfaceGroupCount;
     diagnostics_.activeSdfDomainCount = domainCount;
@@ -1932,7 +2330,7 @@ void HumanCharacterStudioController::updateDiagnostics() {
         diagnostics_.locomotionMode =
             static_cast<uint32_t>(locomotionSample_.mode);
         diagnostics_.locomotionStepCount =
-            static_cast<uint32_t>(locomotionRuntime_.stepCount());
+            static_cast<uint32_t>(interactionRuntime_.stepCount());
         diagnostics_.locomotionSpeed = locomotionSample_.currentSpeed;
         diagnostics_.locomotionGaitPhase = locomotionSample_.gaitPhase;
         diagnostics_.locomotionBalanceMargin =
@@ -1945,5 +2343,43 @@ void HumanCharacterStudioController::updateDiagnostics() {
             locomotionSample_.leftIkResidual;
         diagnostics_.locomotionRightIkResidual =
             locomotionSample_.rightIkResidual;
+        diagnostics_.interactionAction =
+            static_cast<uint32_t>(interactionSample_.action);
+        diagnostics_.interactionHeldObjectId =
+            interactionSample_.heldObjectId;
+        diagnostics_.interactionContactCount =
+            interactionSample_.contactCount;
+        diagnostics_.interactionIntentionalContactCount =
+            interactionSample_.intentionalContactCount;
+        diagnostics_.interactionFingerContactCount =
+            interactionSample_.fingerContactCount;
+        diagnostics_.interactionEnvironmentalContactCount =
+            interactionSample_.environmentalContactCount;
+        diagnostics_.interactionGraspStable =
+            interactionSample_.graspStable;
+        diagnostics_.interactionFallbackUsed =
+            interactionSample_.fallbackUsed;
+        diagnostics_.interactionTargetConflict =
+            interactionSample_.targetConflict;
+        diagnostics_.interactionLoadKg =
+            interactionSample_.loadKg;
+        diagnostics_.interactionBalanceMargin =
+            interactionSample_.balanceMargin;
+        diagnostics_.interactionMaxFingerPenetration =
+            interactionSample_.maxFingerPenetration;
+        diagnostics_.interactionMaxHandPenetration =
+            interactionSample_.maxHandPenetration;
+        diagnostics_.interactionMaxObjectPenetration =
+            interactionSample_.maxObjectEnvironmentPenetration;
+        diagnostics_.interactionGripForceN =
+            interactionSample_.gripForceN;
+        diagnostics_.interactionGripStability =
+            interactionSample_.gripStability;
+        diagnostics_.interactionObjectCount =
+            interactionSample_.objectCount;
+        diagnostics_.interactionEnvironmentObjectCount =
+            interactionEnvironment_.objectCount();
+        diagnostics_.interactionTargetObjectId =
+            interactionIntent_.targetObjectId;
     }
 }

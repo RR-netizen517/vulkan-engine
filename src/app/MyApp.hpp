@@ -166,6 +166,7 @@
 #include "src/app/controllers/HumanCharacterStudioController.hpp"
 #include "src/core/character/CharacterAnatomyProfile.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
+#include "src/world/characters/HumanEnvironmentInteractionValidationProject.hpp"
 #include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/app/controllers/ProceduralBiomeTextRuntime.hpp"
 #include "src/app/controllers/SdfVegetationSceneBuilder.hpp"
@@ -707,6 +708,7 @@ public:
     // Validation-scene pose/mode/camera selection state (document defaults,
     // VULKAN_HUMAN_ANATOMY_VIEW/POSE/MODE and widget camera changes).
     std::string humanCharacterAppliedPoseKey_;
+    bool humanCharacterInteractionEnvApplied_ = false;
     std::string humanCharacterAppliedBiomechKey_;
     std::string humanCharacterAppliedModeKey_;
     std::string humanCharacterAppliedViewKey_;
@@ -3224,6 +3226,13 @@ public:
                        kind == "human_locomotion") {
                 sceneManager_->requestGenerate(
                     HumanLocomotionValidationProject::kSceneTypeId, {});
+            } else if (kind == "human-environment-interaction-validation" ||
+                       kind == "human_environment_interaction_validation" ||
+                       kind == "human-environment-interaction" ||
+                       kind == "human_environment_interaction") {
+                sceneManager_->requestGenerate(
+                    HumanEnvironmentInteractionValidationProject::kSceneTypeId,
+                    {});
             } else if (kind == "matrix-sphere" || kind == "matrix_sphere" ||
                        kind == "matrix") {
                 sceneManager_->requestGenerate(scene::kMatrixSphereType, {});
@@ -3998,6 +4007,12 @@ public:
             sceneManager_->requestGenerate(
                 HumanLocomotionValidationProject::kSceneTypeId, {});
             std::cout << "[MyApp::setup] Human Locomotion Validation scene selected\n";
+        } else if (std::getenv("VULKAN_HUMAN_INTERACTION_SCENE") != nullptr ||
+                   std::getenv("VULKAN_HUMAN_ENVIRONMENT_INTERACTION_SCENE") !=
+                       nullptr) {
+            sceneManager_->requestGenerate(
+                HumanEnvironmentInteractionValidationProject::kSceneTypeId, {});
+            std::cout << "[MyApp::setup] Human Environment Interaction Validation scene selected\n";
         } else if (std::getenv("VULKAN_HUMAN_CHARACTER_SCENE") != nullptr) {
             sceneManager_->requestGenerate(scene::kHumanCharacterType, {});
             std::cout << "[MyApp::setup] Human Character scene selected\n";

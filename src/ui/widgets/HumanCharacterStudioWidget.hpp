@@ -8,9 +8,10 @@ class HumanCharacterStudioController;
 // non-tabbed sections selected from a Section combo: Overview, Visualization
 // Modes, Body, Skeleton, Joint, Muscle, Tendon/Fascia, Fat, Skin, Face,
 // Ear/Nose, Hand, Foot, Pose/Expression Presets, Biomechanics & Movement,
-// Locomotion, Anatomy Explorer, Validation Cameras and Diagnostics. Controls
-// edit the controller's actual anatomy profile/pose or drive the procedural
-// locomotion runtime and trigger incremental per-region rebuilds.
+// Locomotion, Human Interaction, Anatomy Explorer, Validation Cameras and
+// Diagnostics. Controls edit the controller's actual anatomy profile/pose or
+// drive the deterministic locomotion and human-environment interaction
+// runtimes and trigger incremental per-region rebuilds.
 class HumanCharacterStudioWidget : public Widget {
 public:
     explicit HumanCharacterStudioWidget(
@@ -36,6 +37,7 @@ private:
     void renderPresetsEditor();
     void renderBiomechanicsEditor();
     void renderLocomotionEditor();
+    void renderInteractionEditor();
     void renderAnatomyExplorer();
     void renderValidationCameras();
     void renderDiagnostics();
@@ -54,4 +56,6 @@ private:
     float locomotionImpulseX_ = 1.0f;
     float locomotionImpulseY_ = 0.0f;
     float locomotionSeekTime_ = 0.0f;
+    float interactionSeekTime_ = 0.0f;
+    int selectedInteractionObject_ = 0;
 };

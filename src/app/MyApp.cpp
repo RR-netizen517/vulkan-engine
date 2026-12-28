@@ -29,6 +29,7 @@
 #include "src/world/characters/CharacterGait.hpp"
 #include "src/core/character/CharacterGaitParameters.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
+#include "src/world/characters/HumanEnvironmentInteractionValidationProject.hpp"
 #include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
@@ -3971,7 +3972,8 @@ bool MyApp::activeSceneIsHumanCharacter() const {
     return type != nullptr &&
            (type->id == scene::kHumanCharacterType ||
             type->id == HumanAnatomyValidationProject::kSceneTypeId ||
-            type->id == HumanLocomotionValidationProject::kSceneTypeId);
+            type->id == HumanLocomotionValidationProject::kSceneTypeId ||
+            type->id == HumanEnvironmentInteractionValidationProject::kSceneTypeId);
 }
 
 bool MyApp::activeSceneHasHumanCharacter() const {
@@ -5190,6 +5192,103 @@ void MyApp::syncCinematicSceneRuntime(float sceneTimeSeconds) {
             humanCharacterAppliedCameraIndex_ = -1;
             humanCharacterCameraInitialized_ = false;
             humanCharacterDefaultViewCameraApplied_ = false;
+            humanCharacterInteractionEnvApplied_ = false;
+        }
+        if (!humanCharacterInteractionEnvApplied_) {
+            humanCharacterInteractionEnvApplied_ = true;
+            const bool anyInteractionEnv =
+                std::getenv("VULKAN_HUMAN_INTERACTION_ENABLE") ||
+                std::getenv("VULKAN_HUMAN_INTERACTION_ACTION") ||
+                std::getenv("VULKAN_HUMAN_INTERACTION_TARGET");
+            if (anyInteractionEnv) {
+                CharacterInteractionIntent intent =
+                    humanCharacterController_.interactionIntent();
+                if (const char* target =
+                        std::getenv("VULKAN_HUMAN_INTERACTION_TARGET");
+                    target && *target) {
+                    const auto& env =
+                        humanCharacterController_.interactionEnvironment();
+                    if (const auto* obj = env.objectByName(target))
+                        intent.targetObjectId = obj->id;
+                    else
+                        intent.targetObjectId = static_cast<uint32_t>(
+                            std::strtoul(target, nullptr, 10));
+                }
+                if (const char* action =
+                        std::getenv("VULKAN_HUMAN_INTERACTION_ACTION");
+                    action && *action) {
+                    CharacterInteractionAction parsed =
+                        CharacterInteractionAction::Count;
+                    if (characterInteractionActionFromKey(action, parsed))
+                        intent.action = parsed;
+                }
+                if (const char* grasp =
+                        std::getenv("VULKAN_HUMAN_INTERACTION_GRASP");
+                    grasp && *grasp) {
+                    CharacterGraspFamily parsed =
+                        CharacterGraspFamily::Count;
+                    if (characterGraspFamilyFromKey(grasp, parsed))
+                        intent.graspFamily = parsed;
+                }
+                auto envFlag = [](const char* name, bool fallback) {
+                    const char* v = std::getenv(name);
+                    if (!v || !*v) return fallback;
+                    return std::strcmp(v, "0") != 0;
+                };
+                intent.useLeftHand =
+                    envFlag("VULKAN_HUMAN_INTERACTION_LEFT_HAND",
+                            intent.useLeftHand);
+                intent.useRightHand =
+                    envFlag("VULKAN_HUMAN_INTERACTION_RIGHT_HAND",
+                            intent.useRightHand);
+                intent.twoHanded =
+                    envFlag("VULKAN_HUMAN_INTERACTION_TWO_HANDED",
+                            intent.twoHanded);
+                intent.contactActive =
+                    envFlag("VULKAN_HUMAN_INTERACTION_CONTACT",
+                            intent.contactActive);
+                intent.graspActive =
+                    envFlag("VULKAN_HUMAN_INTERACTION_GRASP_ACTIVE",
+                            intent.graspActive);
+                intent.environmentalContact =
+                    envFlag("VULKAN_HUMAN_INTERACTION_ENVIRONMENT",
+                            intent.environmentalContact);
+                auto envFloat = [](const char* name, float fallback) {
+                    const char* v = std::getenv(name);
+                    if (!v || !*v) return fallback;
+                    char* end = nullptr;
+                    const float parsed = std::strtof(v, &end);
+                    return (end && end != v && std::isfinite(parsed))
+                        ? parsed : fallback;
+                };
+                intent.interactionStrength = envFloat(
+                    "VULKAN_HUMAN_INTERACTION_STRENGTH",
+                    intent.interactionStrength);
+                intent.objectMassScale = envFloat(
+                    "VULKAN_HUMAN_INTERACTION_MASS_SCALE",
+                    intent.objectMassScale);
+                if (const char* envObj =
+                        std::getenv("VULKAN_HUMAN_INTERACTION_ENV_OBJECT");
+                    envObj && *envObj) {
+                    const auto& env =
+                        humanCharacterController_.interactionEnvironment();
+                    if (const auto* obj = env.objectByName(envObj))
+                        intent.environmentalObjectId = obj->id;
+                }
+                if (const char* reach =
+                        std::getenv("VULKAN_HUMAN_INTERACTION_REACH_TARGET");
+                    reach && *reach) {
+                    float x = 0.0f, y = 0.0f, z = 0.0f;
+                    if (std::sscanf(reach, "%f,%f,%f", &x, &y, &z) == 3) {
+                        intent.hasReachTarget = true;
+                        intent.reachTargetWorld = glm::vec3(x, y, z);
+                    }
+                }
+                intent.sanitize();
+                humanCharacterController_.setInteractionIntent(intent);
+                if (envFlag("VULKAN_HUMAN_INTERACTION_ENABLE", true))
+                    humanCharacterController_.setLocomotionEnabled(true);
+            }
         }
         syncHumanCharacterValidationState(document);
         humanCharacterController_.update(sceneTimeSeconds);
@@ -6530,6 +6629,8 @@ void MyApp::checkAnimationAutoTest() {
             wantedType = HumanAnatomyValidationProject::kSceneTypeId;
         else if (HumanLocomotionValidationProject::isAutotestMode(mode))
             wantedType = HumanLocomotionValidationProject::kSceneTypeId;
+        else if (HumanEnvironmentInteractionValidationProject::isAutotestMode(mode))
+            wantedType = HumanEnvironmentInteractionValidationProject::kSceneTypeId;
         else if (mode == "human_walk" || mode == "human-walk" ||
                  mode == "human_character_walk" ||
                  mode == "human_character_walk_in_place" ||
@@ -6697,6 +6798,7 @@ void MyApp::startPendingAnimationAutoTest() {
          mode == "human_character_walk_in_place" ||
          HumanAnatomyValidationProject::isAutotestMode(mode) ||
          HumanLocomotionValidationProject::isAutotestMode(mode) ||
+         HumanEnvironmentInteractionValidationProject::isAutotestMode(mode) ||
          MadeiraCinematicProject::isAutotestMode(mode) ||
          StadiumHumanWalkProject::isAutotestMode(mode))
             ? SettingsDocument::loadActive().animationOutputDirectory()
@@ -7214,6 +7316,123 @@ void MyApp::startPendingAnimationAutoTest() {
             : animationStudio_->startRenderAllSequences(false);
         if (!started) {
             std::cout << "[AnimationStudioTest] locomotion validation start render failed: "
+                      << animationStudio_->lastErrorMessage() << std::endl;
+            animationAutoTestEnabled_ = false;
+            requestClose();
+        }
+        return;
+    }
+    if (HumanEnvironmentInteractionValidationProject::isAutotestMode(mode)) {
+        const uint32_t interW = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_WIDTH", 1280)));
+        const uint32_t interH = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_HEIGHT", 720)));
+        RenderSettings rs =
+            HumanEnvironmentInteractionValidationProject::defaultRenderSettings(
+                outDir);
+        rs.width = interW;
+        rs.height = interH;
+        applyPreviewOverride(rs);
+        const std::string scenePath =
+            SettingsDocument::loadActive().documentPath(
+                SettingsDocumentKind::Scene,
+                HumanEnvironmentInteractionValidationProject::kSceneFileName);
+        animationStudio_->project() =
+            HumanEnvironmentInteractionValidationProject::buildProject(
+                scenePath, rs);
+        AnimationProject& project = animationStudio_->project();
+        if (project.sequences.empty()) {
+            std::cout << "[AnimationStudioTest] interaction validation project build failed\n";
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        int requestedSequence = -1;
+        const std::string sequenceKey =
+            envStr("VULKAN_HUMAN_INTERACTION_SEQUENCE", "");
+        if (!sequenceKey.empty()) {
+            const auto& keys =
+                HumanEnvironmentInteractionValidationProject::sequenceKeys();
+            for (size_t i = 0; i < keys.size(); ++i) {
+                if (keys[i] == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+                if (std::to_string(i) == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (requestedSequence < 0) {
+                std::cout << "[AnimationStudioTest] unknown interaction validation sequence: "
+                          << sequenceKey << std::endl;
+                animationAutoTestEnabled_ = false;
+                requestClose();
+                return;
+            }
+        }
+        if (requestedSequence >= 0)
+            project.activeSequenceIndex = requestedSequence;
+        else
+            project.activeSequenceIndex = 0;
+        animationStudio_->configureClockForActiveSequence();
+        animationStudio_->clock().setFrame(0);
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+        if (envInt("VULKAN_HUMAN_INTERACTION_STILLS", 0) != 0) {
+            const auto& stillTimes =
+                HumanEnvironmentInteractionValidationProject::sequenceStillTimes();
+            for (size_t i = 0; i < project.sequences.size(); ++i) {
+                RenderSettings& seqRs = project.sequences[i].renderSettings;
+                const int lastFrame = std::max(
+                    0, static_cast<int>(std::lround(
+                           project.sequences[i].durationSeconds *
+                           HumanEnvironmentInteractionValidationProject::kFrameRate)) - 1);
+                const double stillTime = i < stillTimes.size()
+                    ? stillTimes[i]
+                    : project.sequences[i].durationSeconds * 0.55;
+                const int frame = std::clamp(
+                    static_cast<int>(std::lround(
+                        stillTime *
+                        HumanEnvironmentInteractionValidationProject::kFrameRate)),
+                    0, lastFrame);
+                seqRs.outputMode = OutputMode::ImageSequence;
+                seqRs.frameRangeAll = false;
+                seqRs.frameStart = frame;
+                seqRs.frameEnd = frame;
+                seqRs.keepImageSequence = true;
+                seqRs.imageFormat = ImageFormat::Png;
+            }
+            std::cout << "[AnimationStudioTest] interaction validation stills mode: "
+                      << project.sequences.size() << " single-frame captures"
+                      << std::endl;
+        }
+        const std::string projectPath =
+            outDir + "/" +
+            HumanEnvironmentInteractionValidationProject::kProjectFileName;
+        std::string saveErr;
+        if (!project.saveToFile(projectPath, &saveErr)) {
+            std::cout << "[AnimationStudioTest] interaction validation save failed: "
+                      << saveErr << std::endl;
+        }
+        std::cout << "[AnimationStudioTest] saved interaction validation project: "
+                  << projectPath << " sequences=" << project.sequences.size()
+                  << " sequence=\""
+                  << (requestedSequence >= 0
+                          ? HumanEnvironmentInteractionValidationProject::
+                                sequenceKeys()[static_cast<size_t>(
+                                    requestedSequence)]
+                          : std::string("all"))
+                  << "\" fps="
+                  << HumanEnvironmentInteractionValidationProject::kFrameRate
+                  << std::endl;
+        animationAutoTestStarted_ = true;
+        animationAutoTestPendingStart_ = false;
+        const bool started = requestedSequence >= 0
+            ? animationStudio_->startRenderSequence(requestedSequence, false)
+            : animationStudio_->startRenderAllSequences(false);
+        if (!started) {
+            std::cout << "[AnimationStudioTest] interaction validation start render failed: "
                       << animationStudio_->lastErrorMessage() << std::endl;
             animationAutoTestEnabled_ = false;
             requestClose();

@@ -6,6 +6,8 @@
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/FacialAction.hpp"
 #include "src/core/character/FacialExpression.hpp"
+#include "src/world/characters/CharacterGraspFamily.hpp"
+#include "src/world/characters/CharacterInteractionAction.hpp"
 
 AnimationPropertyRegistry::AnimationPropertyRegistry() = default;
 
@@ -335,6 +337,94 @@ void AnimationPropertyRegistry::registerBuiltins() {
     add("Character.Locomotion.ReachTarget", "Object Reach Target (m)",
         characterCategory, AnimationValueType::Vec3,
         InterpolationMode::Linear);
+    add("Character.Interaction.Enabled", "Interaction Enabled",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.Paused", "Interaction Paused",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.TargetObjectId", "Interaction Target Object Id",
+        characterCategory, AnimationValueType::Int,
+        InterpolationMode::Constant, true, 0.0f, 4294967295.0f);
+    add("Character.Interaction.LeftObjectId", "Interaction Left Object Id",
+        characterCategory, AnimationValueType::Int,
+        InterpolationMode::Constant, true, 0.0f, 4294967295.0f);
+    add("Character.Interaction.RightObjectId", "Interaction Right Object Id",
+        characterCategory, AnimationValueType::Int,
+        InterpolationMode::Constant, true, 0.0f, 4294967295.0f);
+    add("Character.Interaction.UseLeftHand", "Interaction Use Left Hand",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.UseRightHand", "Interaction Use Right Hand",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.TwoHanded", "Interaction Two Handed",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.GraspFamily", "Interaction Grasp Family",
+        characterCategory, AnimationValueType::Int,
+        InterpolationMode::Constant, true, 0.0f,
+        static_cast<float>(kCharacterGraspFamilyCount - 1));
+    add("Character.Interaction.Action", "Interaction Action",
+        characterCategory, AnimationValueType::Int,
+        InterpolationMode::Constant, true, 0.0f,
+        static_cast<float>(kCharacterInteractionActionCount - 1));
+    add("Character.Interaction.ContactActive", "Interaction Contact Active",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.GraspActive", "Interaction Grasp Active",
+        characterCategory, AnimationValueType::Bool,
+        InterpolationMode::Constant);
+    add("Character.Interaction.ReleaseRequested",
+        "Interaction Release Requested", characterCategory,
+        AnimationValueType::Bool, InterpolationMode::Constant);
+    add("Character.Interaction.HasReachTarget",
+        "Interaction Has Reach Target", characterCategory,
+        AnimationValueType::Bool, InterpolationMode::Constant);
+    add("Character.Interaction.ReachTarget",
+        "Interaction Reach Target (m)", characterCategory,
+        AnimationValueType::Vec3, InterpolationMode::Linear);
+    add("Character.Interaction.InteractionStrength",
+        "Interaction Strength Multiplier", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.2f,
+        2.0f);
+    add("Character.Interaction.ObjectMassScale",
+        "Interaction Object Mass Scale", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.1f,
+        5.0f);
+    add("Character.Interaction.EnvironmentalContact",
+        "Interaction Environmental Contact", characterCategory,
+        AnimationValueType::Bool, InterpolationMode::Constant);
+    add("Character.Interaction.EnvironmentalObjectId",
+        "Interaction Environmental Object Id", characterCategory,
+        AnimationValueType::Int, InterpolationMode::Constant, true, 0.0f,
+        4294967295.0f);
+    add("Character.Interaction.HeldObjectId",
+        "Interaction Held Object Id", characterCategory,
+        AnimationValueType::Int, InterpolationMode::Constant, true, 0.0f,
+        4294967295.0f);
+    add("Character.Interaction.GraspStable",
+        "Interaction Grasp Stable", characterCategory,
+        AnimationValueType::Bool, InterpolationMode::Constant);
+    add("Character.Interaction.LoadKg", "Interaction Load (kg)",
+        characterCategory, AnimationValueType::Float,
+        InterpolationMode::Linear, true, 0.0f, 500.0f);
+    add("Character.Interaction.BalanceMargin",
+        "Interaction Balance Margin (m)", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, -1.0f,
+        1.0f);
+    add("Character.Interaction.ContactCount",
+        "Interaction Contact Count", characterCategory,
+        AnimationValueType::Int, InterpolationMode::Constant, true, 0.0f,
+        1000.0f);
+    add("Character.Interaction.ReachErrorLeft",
+        "Interaction Reach Error Left (m)", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f,
+        10.0f);
+    add("Character.Interaction.ReachErrorRight",
+        "Interaction Reach Error Right (m)", characterCategory,
+        AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f,
+        10.0f);
     add("Character.Face.Jaw.Open", "Jaw Open", characterCategory,
         AnimationValueType::Float, InterpolationMode::Linear, true, 0.0f, 1.0f);
     add("Character.Face.LeftEye.Blink", "Left Eye Blink", characterCategory,
