@@ -537,7 +537,11 @@ void writeFrameToTracks(CachedTracks& cache, double t, double duration,
         glm::vec3 right = glm::cross(up, forward);
         if (glm::length(right) < 1.0e-5f) right = glm::vec3(1.0f, 0.0f, 0.0f);
         right = glm::normalize(right);
-        glm::vec3 target = speakerRoot + glm::vec3(0.0f, 1.62f, 0.0f);
+        const float pelvisOffset =
+            speakerPose.localOffsets[static_cast<size_t>(
+                CharacterBoneId::Pelvis)].y;
+        glm::vec3 target = speakerRoot +
+            glm::vec3(0.0f, 1.62f + pelvisOffset, 0.0f);
         if (activeParticipants > 1 && cameraStyle >= 2) {
             glm::vec3 sum(0.0f);
             int count = 0;
@@ -861,8 +865,13 @@ AnimationProject HumanVoiceSpeechValidationProject::buildProject(
                 social.autoEngage = true;
             }
             if (spec.moving && i == 1) {
-                social.initialPosition = glm::vec3(0.88f, 0.0f, -0.20f);
+                social.initialPosition = glm::vec3(1.55f, 0.0f, -0.45f);
                 social.initialYawDeg = -100.0f;
+            }
+            if (spec.moving && (i == 0 || i == 1)) {
+                social.profile.conversationalDistance = 1.05f;
+                social.profile.personalSpace = 0.75f;
+                social.profile.sanitize();
             }
             socialParticipants.push_back(social);
         }
