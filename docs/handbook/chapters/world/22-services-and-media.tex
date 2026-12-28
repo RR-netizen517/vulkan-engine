@@ -773,7 +773,7 @@ keeps static octree bounce rays while skipping combined character self-bounce.
 \code{CharacterAnatomyDeformer} caches deformed primitives per granular region
 with incremental dirty-region rebuilds, pose, contraction, breathing,
 heartbeat, sway, facial/digit/jaw motion and measured diagnostics; the studio
-widget keeps 21 non-tabbed sections (including Surface \& Morphology, Biomechanics \& Movement and Human Interaction), with
+widget keeps 22 non-tabbed sections (including Surface \& Morphology, Biomechanics \& Movement, Human Interaction and Social Interaction), with
 the Skin Editor extended in place with grouped global sliders for the new
 detail controls, regional thickness and detail-multiplier sliders, an
 inspection-mode combo (Shaded Skin plus the seven skin modes) and a channel
@@ -892,7 +892,7 @@ morphology/continuity contracts),
 \fpath{tests/human_character_test.cpp} (\textbf{1,738 checks}),
 \fpath{tests/human_anatomy_validation_test.cpp} (\textbf{819 checks}),
 \fpath{tests/human_locomotion_test.cpp} (\textbf{205 checks}) and
-\fpath{tests/scene_document_test.cpp} (\textbf{417 checks}), all
+\fpath{tests/scene_document_test.cpp} (\textbf{426 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
 kinematic contraction/shortening plus rigid skin/fat attachment with
@@ -1017,6 +1017,47 @@ Maximum-mode stills/captures under
 \fpath{logs/human-environment-interaction-upgrade/renders/}. The layer remains
 a deterministic analytic approximation (probe-based digit closure, point/SDF
 object dynamics, no throwing or general rigid-body constraint solver).
+
+\paragraph{Human-to-human social interaction and nonverbal communication.}
+The opt-in social layer (report
+\fpath{docs/human_social_interaction_upgrade.tex}) adds multi-character
+coordination on the same skeleton, locomotion controller, analytic arm IK,
+finger articulation, facial action rig and SDF character field path.
+Persistent \code{CharacterSocialProfile} lives in
+\code{CharacterAnatomyProfile::social} and serializes explicit behavioural
+variation (gaze/gesture frequency, conversational distance, personal space,
+head movement, postural variation, expression intensity, response time,
+greeting enthusiasm, eye-contact preference, blink rate, approach speed,
+interruption sensitivity, variation seed and greeting style). The social model
+represents participants, roles, relationships, intent, attention targets,
+conversation state, expressive state, personal space, gestures, event history
+and priorities across Unaware, Noticing, Approaching, Acknowledging, Engaging,
+Conversing, Listening, Speaking, Greeting, Cooperating, Disengaging and
+Leaving phases. \code{CharacterSocialRuntime} coordinates gaze/eye contact
+(eye yaw/pitch limits, head/neck/chest distribution, gaze breaks, asymmetric
+blinks), conversational posture and weight shift, personal-space approach and
+group arrangements, procedural gestures with crossfade/interruption, continuous
+facial action compositions for 12 expressive states, conversation turn-taking
+and listener reactions, group joining/leaving, event priorities/limited
+reactors, and coordinated handshake/fist bump/high five/hand-to-shoulder/
+supportive-touch contact with post-pose penetration correction. Moving
+participants update locomotion at 60\,Hz and stationary participants at 30\,Hz
+with matching \code{dt} while the social overlay updates at the full 120\,Hz
+fixed step; attention updates at 20\,Hz with cached neighbor lists. The
+validation project bakes 12 demonstrations in four views (48 sequences) with
+primary \code{Character.*} and additional
+\code{Character.Social.Participant.<n>.*} tracks and constant/step keyframe
+reduction. Studio gains a 22nd \emph{Social Interaction} section, parses
+\code{sceneConfiguration.social}, packs up to four character fields into the
+shared word buffer and exposes optional top-down debug visualization. CPU
+coverage: \fpath{tests/human_social_test.cpp} (320 checks) and
+\fpath{tests/human_social_studio_test.cpp} (73 checks); benchmark evidence
+under \fpath{logs/human-social-interaction-upgrade/measurement/};
+Maximum-mode stills and a complete 120-frame sequence under
+\fpath{logs/human-social-interaction-upgrade/renders/}. The layer remains a
+deterministic analytic approximation (no FEM, general rigid-body constraint
+solver, speech synthesis/language model or scientifically validated emotion
+inference).
 
 \label{sec:animation-studio-offline}
 

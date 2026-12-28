@@ -649,10 +649,10 @@ glyphs, shadow maps, topology or GPU state.
 
 ## Tests
 
-- `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (408
-  checks, 0 failures): built-in library discovery (34 documents, including
+- `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (426
+  checks, 0 failures): built-in library discovery (36 documents, including
   `volumetric-sunlight`, `surface-water-weather`, `water-environments`,
-  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `human-environment-interaction-validation`, `madeira-river-cinematic`,
+  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `human-environment-interaction-validation`, `human-social-interaction-validation`, `madeira-river-cinematic`,
   `matrix-sphere`, `wall-destruction`, `real-brick-wall-destruction` and the
   `.vkgeo` georeferences), schema/flag/
   camera/light/layer/terrain checks, deterministic canonical round-trip and
@@ -660,7 +660,7 @@ glyphs, shadow maps, topology or GPU state.
   missing-field rejection, forbidden-state/light/layer/camera/asset validation,
   portable/referenced export and asset availability, and the Open World
   terrain configuration codec. Weather document/profile coupling is covered by
-  `tests/weather_document_test.cpp` / `scripts/test_weather_documents.sh` (891
+  `tests/weather_document_test.cpp` / `scripts/test_weather_documents.sh` (894
   checks) and `tests/climate_simulation_test.cpp` /
   `scripts/test_climate_simulation.sh` (119 checks). Water environment,
   painted river, stadium pitch, Madeira cinematic, Tree Lab validation and
@@ -735,3 +735,12 @@ nine movable props are declared under `sceneConfiguration.interaction.objects`
 (role, mass, friction, graspable, handle metadata, articulation and
 `renderAsDynamicBody`). The human character profile and `anatomyValidation`
 metadata mirror the human-character validation scene.
+
+
+`human-social-interaction-validation.vkscene` uses `sceneType
+human-social-interaction-validation` with the `human-character` scene kind and
+a `sceneConfiguration.social` block (interaction config, four participants,
+relationships, speech cues and events) plus a static discussion plinth topic
+object. It is consumed by `CharacterSocialRuntime` and
+`HumanSocialInteractionValidationProject`; see
+`docs/specs/human-social-interaction.md`.

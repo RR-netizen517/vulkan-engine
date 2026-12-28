@@ -771,6 +771,28 @@ benchmark carry/push/uneven/lean scenarios, 0.0000\,m replay difference and
 environment objects without per-frame dynamic allocation; GPU frame cost is
 governed by the existing Maximum octree raymarch path.
 
+\section{Human social interaction benchmark}
+\label{sec:perf-social}
+
+The multi-character social layer is measured by
+\fpath{scripts/bench_human_social.sh}
+(\fpath{tests/human_social_benchmark.cpp}, 9 runs at \code{-O2}, host-load
+sensitive; deterministic counters exact) with JSON/log evidence under
+\fpath{logs/human-social-interaction-upgrade/measurement/}. On the RADV test
+host the medians are: fixed step 0.303\,ms (2 participants), 0.660\,ms (4),
+1.303\,ms (8) and 2.629\,ms (16); 60\,Hz render-frame advance 0.605\,ms (2),
+1.323\,ms (4), 2.604\,ms (8) and 5.251\,ms (16) per update. For four
+participants, authoring refresh is 0.184\,ms, deterministic 2\,s seek is
+131.9\,ms and a handshake step is 0.305\,ms. The handshake scenario records
+184 contact frames, 1.98\,mm maximum hand penetration, 0\,m maximum body
+overlap, 0.499\,m minimum personal space, 0.04\,m maximum handshake reach
+error during hold, 17 gaze breaks, 30 blinks, 7 speaker changes, 16 events and
+7 gesture interruptions. Deterministic replay difference is 0 and peak RSS is
+5.45\,MB. The runtime uses fixed arrays, cached neighbor lists, 20\,Hz attention
+updates, no per-step heap allocation and adaptive locomotion stepping (60\,Hz
+moving, 30\,Hz stationary) while the social overlay updates at the full
+120\,Hz fixed step.
+
 \section{Measurement pitfalls and reproducibility checklist}
 
 \begin{pitfallbox}[Frequently misread measurements]

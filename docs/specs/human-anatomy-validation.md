@@ -636,3 +636,16 @@ written under the task folder; see
 - Tests/benchmark: `scripts/test_human_interaction.sh` (251+26 checks),
   `scripts/bench_human_interaction.sh`; report
   `docs/human_environment_interaction_upgrade.tex`.
+
+## Related multi-character validation
+
+The multi-character social interaction validation scene
+`assets/scenes/human-social-interaction-validation.vkscene` (`sceneType`
+`human-social-interaction-validation`) reuses the same `human-character`
+builder/controller and adds four explicitly configured participants, a
+discussion plinth, group conversation configuration, relationships and speech
+cues. `HumanSocialInteractionValidationProject` bakes 12 demonstrations in four
+views (48 sequences) with primary `Character.*` and additional
+`Character.Social.Participant.<n>.*` tracks; see
+`docs/specs/human-social-interaction.md` and
+`docs/human_social_interaction_upgrade.tex`.
