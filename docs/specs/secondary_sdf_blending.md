@@ -222,11 +222,10 @@ star approximation is substituted.
 `shaders/includes/octree/DisplacementField.glsl` now has:
 
 - `RmShape` plus `rmSourceShape`, `rmTargetShape`, `rmBlendActive`;
-- `rmShapeLocalSdf` / `rmShapeWorldSdf` for primitive and Platonic/star
-  shapes;
+- `rmShapeLocalSdf` for primitive and Platonic/star shapes;
 - `rmBlendAmount` for easing and the spatial ramp;
-- `rmBlendPatternShape` and `rmBlendPatternDisplacement` for the Displace path;
-- a blend branch in `rmSecondarySdf` for Union/Intersection/Subtraction;
+- a blend branch in `rmPatternField`, which serves the Displace path
+  (`csg = false`) and Union/Intersection/Subtraction (`csg = true`);
 - `rmShapeWavelength`, `rmSecondaryStepScale`, `rmSecondaryCellBoundaryDistance` and the CPU-precomputed `MaterialPatternNamed::secondaryCsgLip` / `patternDisplacementLip` bounds (through `RmDisplacement`) for conservative bounds;
 - the star constants and `rmStarIcosahedronSdf`.
 
@@ -236,7 +235,7 @@ star approximation is substituted.
 is `0` when blending is disabled.
 
 The camera march, shadow march, normals, AO probes and depth all use the same
-`rmFieldEx` / `rmSecondarySdf` expression. No extra octree nodes, draw calls,
+`rmFieldEx` / `rmPatternField` expression. No extra octree nodes, draw calls,
 descriptor updates or CPU-side geometry are created.
 
 ### 4.1 Cross-node CSG front crossings

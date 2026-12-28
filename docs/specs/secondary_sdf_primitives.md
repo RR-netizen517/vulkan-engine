@@ -123,7 +123,7 @@ a neighbouring cell. This keeps the single-cell CSG evaluation valid.
 
 ### CSG distance
 
-For primitives, `rmSecondarySdf` returns the **world-space** distance:
+For primitives, `rmPatternField` with `csg = true` returns the **world-space** distance:
 
 ```glsl
 rmPrimitiveLocalSdf(...) * repeat

@@ -653,7 +653,7 @@ cost is the documented conservative trade-off of the shared normal contract.
 \subsection{AO probes and shadow origin bias}
 
 Displacement creates overhangs and cavities that the base SDF AO cannot see.
-\code{rmSdfAO} probes the combined field on four tilted directions at the AO
+\code{rmResolveNormalAndAO} probes the combined field on four tilted directions at the AO
 radius and computes occupancy relative to $0.35$ of the radius, as described in
 \cref{chap:raymarcher}. It is active only when AO, displacement AO, an active
 displaced/CSG/snow field and a positive radius are present. The probe uses the

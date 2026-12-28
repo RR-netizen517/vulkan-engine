@@ -624,9 +624,11 @@ another light's shadow.
 
 \subsection{SDF ambient occlusion}
 
-\code{rmSdfAO} is an optional screen-space-free, field-based AO probe used when
-ambient occlusion, displacement AO and an active displaced/CSG/snow field are
-all enabled and a positive radius is supplied. It builds a tangent frame around
+\code{rmResolveNormalAndAO} resolves the final-field hit normal and an optional
+screen-space-free, field-based AO probe through one static
+\code{rmFinalFieldSample} call site. The AO part is used when ambient occlusion,
+displacement AO and an active displaced/CSG/snow field are all enabled and a
+positive radius is supplied. It builds a tangent frame around
 the hit normal, takes four directions tilted approximately
 $0.8n + 0.6(\cos\theta\,t+\sin\theta\,b)$ at golden-ish quarter angles and
 probes the combined field at $p+\mathrm{dir}\cdot\mathrm{radius}$ through the
