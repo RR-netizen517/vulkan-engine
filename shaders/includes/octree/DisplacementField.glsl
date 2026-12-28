@@ -688,24 +688,16 @@ const vec3 RM_TETRA_N[4] = vec3[4](
     vec3( 0.577350269, -0.577350269, -0.577350269),
     vec3(-0.577350269,  0.577350269, -0.577350269),
     vec3(-0.577350269, -0.577350269,  0.577350269));
-const vec3 RM_DODECA_N[12] = vec3[12](
-    vec3(0.0, 0.525731112, 0.850650808), vec3(0.0, 0.525731112, -0.850650808),
-    vec3(0.0, -0.525731112, 0.850650808), vec3(0.0, -0.525731112, -0.850650808),
-    vec3(0.525731112, 0.850650808, 0.0), vec3(0.525731112, -0.850650808, 0.0),
-    vec3(-0.525731112, 0.850650808, 0.0), vec3(-0.525731112, -0.850650808, 0.0),
-    vec3(0.850650808, 0.0, 0.525731112), vec3(0.850650808, 0.0, -0.525731112),
-    vec3(-0.850650808, 0.0, 0.525731112), vec3(-0.850650808, 0.0, -0.525731112));
-const vec3 RM_ICOSA_N[20] = vec3[20](
-    vec3( 0.577350269,  0.577350269,  0.577350269), vec3( 0.577350269,  0.577350269, -0.577350269),
-    vec3( 0.577350269, -0.577350269,  0.577350269), vec3( 0.577350269, -0.577350269, -0.577350269),
-    vec3(-0.577350269,  0.577350269,  0.577350269), vec3(-0.577350269,  0.577350269, -0.577350269),
-    vec3(-0.577350269, -0.577350269,  0.577350269), vec3(-0.577350269, -0.577350269, -0.577350269),
-    vec3(0.0, 0.525731112, 0.850650808), vec3(0.0, 0.525731112, -0.850650808),
-    vec3(0.0, -0.525731112, 0.850650808), vec3(0.0, -0.525731112, -0.850650808),
-    vec3(0.525731112, 0.850650808, 0.0), vec3(0.525731112, -0.850650808, 0.0),
-    vec3(-0.525731112, 0.850650808, 0.0), vec3(-0.525731112, -0.850650808, 0.0),
-    vec3(0.850650808, 0.0, 0.525731112), vec3(0.850650808, 0.0, -0.525731112),
-    vec3(-0.850650808, 0.0, 0.525731112), vec3(-0.850650808, 0.0, -0.525731112));
+// The dodecahedron and icosahedron normals (and the star's base planes) contain
+// every sign combination of a few generators, so the maximum over a sign group
+// is one dot product of abs(p) with the non-negative generator. The result is
+// bit-identical to the plane loop: rounding is sign-symmetric and monotonic.
+// The closed form keeps constant loops, which RADV unrolls one by one, out of
+// every inlined copy of the field evaluator.
+float rmMaxAxisPairs(vec3 q, float a, float b, float w) {
+    return max(max(dot(q, vec3(0.0, a, b)) - w, dot(q, vec3(a, b, 0.0)) - w),
+               dot(q, vec3(b, 0.0, a)) - w);
+}
 
 // ── Stellated icosahedron (reuses the existing star primitive) ────────────
 // The CPU primitive StarPolyhedronDistanceFunction builds one triangular
@@ -844,11 +836,10 @@ float rmStarIcosahedronSdf(vec3 p) {
     // RM_STAR_BASE.w is the positive inradius of the base icosahedron, so the
     // inside test is dot(n,p) - w <= 0. The pyramid base plane is the same
     // plane with the opposite outward normal: w - dot(n,p) <= 0.
-    float basePlane = dot(p, RM_STAR_BASE[0].xyz) - RM_STAR_BASE[0].w;
-    for (int i = 1; i < 20; ++i) {
-        basePlane = max(basePlane,
-                        dot(p, RM_STAR_BASE[i].xyz) - RM_STAR_BASE[i].w);
-    }
+    const vec3 q = abs(p);
+    const float w = RM_STAR_BASE[0].w;
+    float basePlane = max(rmMaxAxisPairs(q, 0.934172359, 0.356822090, w),
+                          dot(q, vec3(0.577350269)) - w);
     float base = max(basePlane, r - RM_STAR_BASE_RADIUS);
     float star = base;
     for (int i = 0; i < 20; ++i) {
@@ -890,15 +881,11 @@ float rmPlatonicSdf(int type, vec3 p) {
     if (type == 7) { // octahedron
         return (abs(p.x) + abs(p.y) + abs(p.z)) * 0.577350269 - 0.20;
     }
-    if (type == 8) { // dodecahedron
-        float d = dot(p, RM_DODECA_N[0]);
-        for (int i = 1; i < 12; ++i) d = max(d, dot(p, RM_DODECA_N[i]));
-        return d - 0.20;
-    }
+    const float pairs = rmMaxAxisPairs(abs(p), 0.525731112, 0.850650808,
+                                       0.0);
+    if (type == 8) return pairs - 0.20; // dodecahedron
     // icosahedron
-    float d = dot(p, RM_ICOSA_N[0]);
-    for (int i = 1; i < 20; ++i) d = max(d, dot(p, RM_ICOSA_N[i]));
-    return d - 0.18;
+    return max(pairs, dot(abs(p), vec3(0.577350269))) - 0.18;
 }
 
 float rmSolidLocalSdf(int type, vec3 p) {
