@@ -70,3 +70,28 @@ octree tile sizes, plus nine dynamic props in
 in four camera views with `HumanEnvironmentInteractionValidationProject`. See
 [`docs/human_environment_interaction_upgrade.tex`](../../../docs/human_environment_interaction_upgrade.tex)
 and [`docs/specs/human-environment-interaction.md`](../../../docs/specs/human-environment-interaction.md).
+
+## Social interaction layer
+
+The opt-in multi-character social interaction layer lives alongside the
+locomotion and human-environment interaction layers and reuses the same
+skeleton, locomotion controller, analytic arm IK, finger articulation, facial
+action rig and SDF character field path.
+
+| File | Purpose |
+|---|---|
+| `CharacterSocialPhase.hpp/.cpp`, `CharacterSocialIntent.hpp/.cpp`, `CharacterSocialAttentionTarget.hpp/.cpp`, `CharacterSocialExpression.hpp/.cpp`, `CharacterSocialGesture.hpp/.cpp`, `CharacterSocialAction.hpp/.cpp`, `CharacterSocialRole.hpp/.cpp`, `CharacterSocialRelationshipType.hpp/.cpp`, `CharacterSocialArrangement.hpp/.cpp`, `CharacterSocialEventType.hpp/.cpp` | Stable social enums and key/display/from-key helpers; `characterSocialExpressionActionWeights()` composes each of the 12 expressive states from continuous `FacialAction` weights. |
+| `CharacterSocialRelationship.hpp/.cpp`, `CharacterSocialEvent.hpp/.cpp`, `CharacterSocialSpeechCue.hpp/.cpp`, `CharacterSocialParticipantConfig.hpp/.cpp`, `CharacterSocialInteractionConfig.hpp/.cpp` | Authored relationships, optional events/speech cues, participant setup (role, placement, explicit body variation, initial phase/intent/attention/expression, join/leave times) and interaction configuration (type, arrangement, conversation/turn-taking/interruption flags, topic object, distance overrides, turn/greeting durations, debug flags). |
+| `CharacterSocialParticipantState.hpp`, `CharacterSocialSample.hpp`, `CharacterSocialState.hpp` | Plain copyable fixed-step participant/runtime state and per-participant diagnostic sample (phase, intent, attention, expression action weights, gesture crossfade, gaze/head angles, blink/gaze-break timers, personal space, conversation, greeting/contact geometry, event reactions, counters). |
+| `CharacterSocialDebugPrimitive.hpp`, `CharacterSocialDebugOverlay.hpp` | Optional world-space debug primitives (lines, circles, points) for gaze rays, relationship links, personal-space circles and active contact constraints; rendered as a top-down Studio diagram. |
+| `CharacterSocialRuntime.hpp/.cpp` | Deterministic fixed-step multi-character runtime: reset/advance/advanceTo/seekTo/stepOnce/refreshCurrent, speech cues/events, authoring actions and direct controls, neighbor filtering, 20 Hz attention, context-dependent phase transitions, conversational posture/personal space, procedural gesture IK/finger articulation with crossfade/interruption, coordinated handshake/fist bump/high five/hand-to-shoulder/supportive touch contact with post-pose penetration correction, continuous facial action composition, conversation turn-taking/listener reactions, group formation/joining/leaving, event priorities/limited reactors, explicit behavioural variation and debug overlay. Moving participants update locomotion at 60 Hz and stationary participants at 30 Hz with matching `dt`; the social overlay updates at the full 120 Hz fixed step. |
+| `HumanSocialInteractionValidationProject.hpp/.cpp` | CPU-only 12-demo × 4-view (48-sequence) validation project builder: `noticing`, `approach_eye_contact`, `greeting`, `handshake`, `conversation`, `explaining`, `listening`, `group_conversation`, `joining_group`, `leaving_group`, `pointing_object`, `supportive_greeting`; 120 Hz runtime sampled to 30 FPS primary `Character.*` and additional `Character.Social.Participant.<n>.*` tracks (root/pelvis, all 132 non-root bones, 47 facial actions, gaze/blink/jaw, social metadata, camera/environment), constant/step keyframe reduction, deterministic `appendSocialTracks()` and autotest aliases. |
+
+The validation scene is
+`assets/scenes/human-social-interaction-validation.vkscene` (`sceneType`
+`human-social-interaction-validation`, `human-character` builder): four
+explicitly configured participants (Avery, Blake, Casey, Devon), a discussion
+plinth topic object, group conversation configuration, relationships and
+speech cues. See
+[`docs/human_social_interaction_upgrade.tex`](../../../docs/human_social_interaction_upgrade.tex)
+and [`docs/specs/human-social-interaction.md`](../../../docs/specs/human-social-interaction.md).

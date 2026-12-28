@@ -90,6 +90,22 @@ struct CharacterDiagnostics {
     float interactionGripForceN = 0.0f;
     float interactionGripStability = 0.0f;
 
+    // Multi-character social interaction diagnostics.
+    bool socialEnabled = false;
+    uint32_t socialParticipantCount = 0;
+    uint32_t socialActiveContactCount = 0;
+    float socialMaxHandPenetration = 0.0f;
+    float socialMaxBodyOverlap = 0.0f;
+    float socialMinPersonalSpace = 0.0f;
+    uint32_t socialActiveGazeCount = 0;
+    uint32_t socialEventCount = 0;
+    uint32_t socialPhase = 0;
+    uint32_t socialExpression = 0;
+    uint32_t socialGesture = 0;
+    uint32_t socialAttentionTarget = 0;
+    bool socialEyeContact = false;
+    float socialPersonalSpaceDistance = 0.0f;
+
     // Combined-field composition and spatial acceleration diagnostics
     // (measured on the CPU mirror of the exact GPU BVH/evaluator).
     uint32_t surfaceGroupCount = 0;
