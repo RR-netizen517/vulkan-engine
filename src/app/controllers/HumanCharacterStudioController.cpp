@@ -232,6 +232,296 @@ void setBodyBounds(DynamicSdfBodyGpu& body, const glm::vec3& minPoint,
     body.boundsMax = glm::vec4(maxPoint, 0.0f);
 }
 
+std::array<float, kCharacterRegionCount> computeWrinkleDrivers(
+    const CharacterAnatomyProfile& profile, const CharacterSkeleton& skeleton,
+    const SkeletonPose& pose, float timeSeconds) {
+    std::array<float, kCharacterRegionCount> wrinkleDrivers{};
+    const SkeletonPose effectivePose = CharacterAnatomyBuilder::effectivePose(
+        skeleton, profile, pose, timeSeconds);
+    const auto quatAngle = [](const glm::quat& q) {
+        return 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
+    };
+    const auto boneBend = [&](CharacterBoneId bone) {
+        return quatAngle(effectivePose.localRotations[
+            static_cast<size_t>(bone)]);
+    };
+    const FacialParameters& faceForSkin = profile.face;
+    const float facialExpression = clamp01(
+        faceForSkin.expressionIntensity() +
+        0.5f * (faceForSkin.blinkLeft + faceForSkin.blinkRight));
+    const float postureStrain = clamp01(
+        (std::abs(profile.posture.forwardHeadDeg) +
+         std::abs(profile.posture.roundedShouldersDeg) +
+         std::abs(profile.posture.thoracicKyphosisDeg) +
+         std::abs(profile.posture.lumbarLordosisDeg) +
+         std::abs(profile.posture.pelvicTiltDeg) +
+         std::abs(profile.posture.kneeValgusDeg) +
+         std::abs(profile.posture.footRotationDeg)) / 120.0f);
+    for (size_t ri = 0; ri < kCharacterRegionCount; ++ri) {
+        const CharacterRegion region = static_cast<CharacterRegion>(ri);
+        float bend = 0.0f;
+        float expression = facialExpression;
+        if (region == CharacterRegion::LeftEye ||
+            region == CharacterRegion::RightEye) {
+            const bool leftEye = region == CharacterRegion::LeftEye;
+            expression = clamp01(
+                (leftEye ? faceForSkin.blinkLeft : faceForSkin.blinkRight) +
+                faceForSkin.squint + faceForSkin.orbicularisOculi);
+            bend = 0.35f * expression;
+        } else if (region == CharacterRegion::Mouth) {
+            expression = clamp01(faceForSkin.effectiveMouthOpen() +
+                                 faceForSkin.orbicularisOris +
+                                 faceForSkin.expressionIntensity());
+            bend = std::max(bend, faceForSkin.effectiveMouthOpen() * 0.9f);
+        } else if (characterRegionIsFacial(region) ||
+                   region == CharacterRegion::Head) {
+            bend = 0.35f * facialExpression;
+        } else if (region == CharacterRegion::Neck) {
+            bend = boneBend(CharacterBoneId::Neck) +
+                   boneBend(CharacterBoneId::Head);
+        } else if (region == CharacterRegion::Thorax) {
+            bend = boneBend(CharacterBoneId::Chest) +
+                   boneBend(CharacterBoneId::Thoracic1) +
+                   boneBend(CharacterBoneId::Thoracic2) +
+                   boneBend(CharacterBoneId::Thoracic3);
+        } else if (region == CharacterRegion::Abdomen) {
+            bend = boneBend(CharacterBoneId::Spine) +
+                   boneBend(CharacterBoneId::Lumbar1) +
+                   boneBend(CharacterBoneId::Lumbar2) +
+                   boneBend(CharacterBoneId::Lumbar3);
+        } else if (region == CharacterRegion::Pelvis) {
+            bend = boneBend(CharacterBoneId::Pelvis);
+        } else if (region == CharacterRegion::LeftUpperArm ||
+                   region == CharacterRegion::RightUpperArm) {
+            bend = boneBend(region == CharacterRegion::LeftUpperArm
+                                ? CharacterBoneId::LeftShoulder
+                                : CharacterBoneId::RightShoulder);
+        } else if (region == CharacterRegion::LeftForearm ||
+                   region == CharacterRegion::RightForearm) {
+            bend = boneBend(region == CharacterRegion::LeftForearm
+                                ? CharacterBoneId::LeftElbow
+                                : CharacterBoneId::RightElbow) +
+                   boneBend(region == CharacterRegion::LeftForearm
+                                ? CharacterBoneId::LeftWrist
+                                : CharacterBoneId::RightWrist);
+        } else if (region == CharacterRegion::LeftThigh ||
+                   region == CharacterRegion::RightThigh) {
+            bend = boneBend(region == CharacterRegion::LeftThigh
+                                ? CharacterBoneId::LeftHip
+                                : CharacterBoneId::RightHip);
+        } else if (region == CharacterRegion::LeftLowerLeg ||
+                   region == CharacterRegion::RightLowerLeg) {
+            bend = boneBend(region == CharacterRegion::LeftLowerLeg
+                                ? CharacterBoneId::LeftKnee
+                                : CharacterBoneId::RightKnee) +
+                   boneBend(region == CharacterRegion::LeftLowerLeg
+                                ? CharacterBoneId::LeftAnkle
+                                : CharacterBoneId::RightAnkle);
+        } else if (characterRegionIsHandDigit(region)) {
+            const bool left = characterRegionIsLeft(region);
+            const HandParameters& hand =
+                left ? profile.leftHand : profile.rightHand;
+            if (region == CharacterRegion::LeftThumb ||
+                region == CharacterRegion::RightThumb) {
+                bend = hand.fingers[0].proximalCurl +
+                       hand.fingers[0].distalCurl;
+            } else {
+                const uint32_t idx = static_cast<uint32_t>(region) -
+                    static_cast<uint32_t>(
+                        left ? CharacterRegion::LeftIndexFinger
+                             : CharacterRegion::RightIndexFinger);
+                const int digit =
+                    std::clamp(static_cast<int>(idx) + 1, 0, 4);
+                const FingerParameters& fp =
+                    hand.fingers[static_cast<size_t>(digit)];
+                bend = fp.proximalCurl + fp.middleCurl + fp.distalCurl;
+            }
+            expression *= 0.5f;
+        } else if (characterRegionIsFootToes(region) ||
+                   region == CharacterRegion::LeftFoot ||
+                   region == CharacterRegion::RightFoot) {
+            const bool left = region == CharacterRegion::LeftFootToes ||
+                              region == CharacterRegion::LeftFoot;
+            const FootParameters& foot =
+                left ? profile.leftFoot : profile.rightFoot;
+            bend = std::abs(foot.toeCurl[0]) +
+                   boneBend(left ? CharacterBoneId::LeftAnkle
+                                 : CharacterBoneId::RightAnkle);
+        } else if (region == CharacterRegion::LeftHand ||
+                   region == CharacterRegion::RightHand) {
+            const HandParameters& hand =
+                region == CharacterRegion::LeftHand ? profile.leftHand
+                                                    : profile.rightHand;
+            bend = hand.maximumCurl() +
+                   boneBend(region == CharacterRegion::LeftHand
+                                ? CharacterBoneId::LeftWrist
+                                : CharacterBoneId::RightWrist);
+        }
+        wrinkleDrivers[ri] = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
+            profile.skin, region, clamp01(bend / 1.5f),
+            clamp01(expression), profile.fat.regionThickness(region),
+            postureStrain);
+    }
+    return wrinkleDrivers;
+}
+
+struct PackedCharacterBodyInfo {
+    bool valid = false;
+    CharacterSdfModel model;
+    CharacterSdfPackedField field;
+    uint32_t skinWordOffset = 0u;
+    uint32_t surfaceGroupCount = 0u;
+    uint32_t domainCount = 0u;
+    uint32_t primitiveNodeCount = 0u;
+    uint32_t groupNodeCount = 0u;
+    uint32_t sweptCount = 0u;
+    uint32_t curvedPlateCount = 0u;
+    uint32_t capsuleCount = 0u;
+    uint32_t ellipsoidCount = 0u;
+    uint32_t roundedBoxCount = 0u;
+    uint32_t visiblePrimitiveCount = 0u;
+};
+
+bool appendCharacterFieldBody(CharacterInstance& instance,
+                              const CharacterAnatomyProfile& profile,
+                              const SkeletonPose& pose, float timeSeconds,
+                              std::vector<glm::vec4>& words,
+                              std::vector<DynamicSdfBodyGpu>& bodies,
+                              PackedCharacterBodyInfo* outInfo) {
+    if (!instance.initialized()) return false;
+    const uint32_t layerMask = profile.effectiveLayerMask();
+    const CharacterVisualizationMode mode = profile.visualizationMode;
+    const CharacterAnatomyDeformer& deformer =
+        instance.anatomyDeformer();
+    const auto& primitives = deformer.primitives();
+    std::vector<CharacterPrimitive> visible;
+    visible.reserve(primitives.size());
+    uint32_t capsuleCount = 0u;
+    uint32_t ellipsoidCount = 0u;
+    uint32_t roundedBoxCount = 0u;
+    uint32_t curvedPlateCount = 0u;
+    uint32_t sweptCount = 0u;
+    for (size_t pi = 0; pi < primitives.size(); ++pi) {
+        const CharacterPrimitive& prim = primitives[pi];
+        const size_t layerIndex = static_cast<size_t>(prim.layer);
+        if (layerIndex >= kAnatomicalLayerCount) continue;
+        if ((layerMask & anatomicalLayerBit(prim.layer)) == 0u) continue;
+        if (!instance.isRegionVisible(prim.region)) continue;
+        if (!regionAllowedByVisualization(mode, prim.region)) continue;
+        if (mode == CharacterVisualizationMode::DeepMuscles &&
+            (prim.layer != AnatomicalLayer::Muscle || prim.depthLayer == 0u))
+            continue;
+        if (mode == CharacterVisualizationMode::SuperficialMuscles &&
+            (prim.layer != AnatomicalLayer::Muscle || prim.depthLayer != 0u))
+            continue;
+        visible.push_back(prim);
+        switch (prim.kind) {
+            case CharacterPrimitiveKind::TaperedCapsule: ++capsuleCount; break;
+            case CharacterPrimitiveKind::Ellipsoid: ++ellipsoidCount; break;
+            case CharacterPrimitiveKind::Sphere: ++ellipsoidCount; break;
+            case CharacterPrimitiveKind::RoundedBox: ++roundedBoxCount; break;
+            case CharacterPrimitiveKind::CurvedPlate: ++curvedPlateCount; break;
+            case CharacterPrimitiveKind::SweptTube: ++sweptCount; break;
+            case CharacterPrimitiveKind::Count: break;
+        }
+    }
+    CharacterSdfModel model;
+    model.build(visible, profile.morphology.effectiveSurfaceBlendScale());
+    CharacterSdfPackedField field;
+    std::vector<glm::vec4> localWords;
+    model.packGpuWords(localWords, field);
+    if (!model.valid() || !field.valid) return false;
+    constexpr size_t kSkinSidecarWords = 212u;
+    if (words.size() + localWords.size() + kSkinSidecarWords >
+        kCharacterSdfMaxWords)
+        return false;
+    const uint32_t base = static_cast<uint32_t>(words.size());
+    words.insert(words.end(), localWords.begin(), localWords.end());
+    field.primitiveOffset += base;
+    field.sweepOffset += base;
+    field.primitiveNodeOffset += base;
+    field.groupOffset += base;
+    field.groupNodeOffset += base;
+    const auto wrinkleDrivers = computeWrinkleDrivers(
+        profile, instance.skeleton(), pose, timeSeconds);
+    const std::array<CharacterNailFrame, 20> nailFrames =
+        CharacterAnatomyBuilder::extractNailFrames(primitives);
+    const std::array<float, 8> nailAppearance = {
+        profile.leftHand.nailRoughness, profile.rightHand.nailRoughness,
+        profile.leftFoot.nailRoughness, profile.rightFoot.nailRoughness,
+        profile.leftHand.nailLunulaVisibility,
+        profile.rightHand.nailLunulaVisibility,
+        profile.leftFoot.nailLunulaVisibility,
+        profile.rightFoot.nailLunulaVisibility};
+    const uint32_t skinWordOffset = CharacterSkinGpuSidecar::append(
+        words, profile.skin, wrinkleDrivers, nailFrames,
+        characterVisualizationSkinInspectionMode(mode), &nailAppearance);
+    DynamicSdfBodyGpu body{};
+    body.posType = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    body.rot = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    setBodyBounds(body, field.boundsMin, field.boundsMax);
+    body.shape = glm::vec4(
+        static_cast<float>(field.primitiveCount),
+        static_cast<float>(field.sweepCount),
+        static_cast<float>(field.primitiveNodeCount),
+        static_cast<float>(field.groupCount));
+    body.cutMin = glm::vec4(
+        static_cast<float>(field.primitiveOffset),
+        static_cast<float>(field.sweepOffset),
+        static_cast<float>(field.primitiveNodeOffset),
+        static_cast<float>(field.groupOffset));
+    body.cutMax = glm::vec4(
+        static_cast<float>(field.groupNodeOffset),
+        static_cast<float>(field.groupRoot),
+        static_cast<float>(skinWordOffset),
+        static_cast<float>(field.groupNodeCount));
+    body.wall0 = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
+    body.wall1 = glm::vec4(0.25f, 0.01f, 0.005f, 0.0f);
+    body.home = glm::vec4(1000.0f, 0.0f, 0.0f, 0.0f);
+    body.carveCenter = glm::vec4(0.0f);
+    body.meta = glm::uvec4(0x9e3779b9u, 0u, 0u,
+                           DynamicSdfBodyGpu::kCharacterField);
+    bodies.push_back(body);
+    if (outInfo) {
+        outInfo->valid = true;
+        outInfo->model = model;
+        outInfo->field = field;
+        outInfo->skinWordOffset = skinWordOffset;
+        outInfo->surfaceGroupCount = model.surfaceGroupCount();
+        outInfo->domainCount = model.domainCount();
+        outInfo->primitiveNodeCount = model.primitiveNodeCount();
+        outInfo->groupNodeCount = model.groupNodeCount();
+        outInfo->sweptCount = sweptCount;
+        outInfo->curvedPlateCount = curvedPlateCount;
+        outInfo->capsuleCount = capsuleCount;
+        outInfo->ellipsoidCount = ellipsoidCount;
+        outInfo->roundedBoxCount = roundedBoxCount;
+        outInfo->visiblePrimitiveCount =
+            static_cast<uint32_t>(visible.size());
+    }
+    return true;
+}
+
+uint64_t faceHash(const FacialParameters& face) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](float v) {
+        uint32_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof(bits));
+        h ^= bits;
+        h *= 1099511628211ull;
+    };
+    for (float a : face.facialActions) mix(a);
+    mix(face.gazeYawDeg);
+    mix(face.gazePitchDeg);
+    mix(face.eyelidOpenLeft);
+    mix(face.eyelidOpenRight);
+    mix(face.blinkLeft);
+    mix(face.blinkRight);
+    mix(face.jawOpen);
+    mix(face.speak);
+    return h;
+}
+
 }  // namespace
 
 HumanCharacterStudioController::HumanCharacterStudioController() = default;
@@ -278,6 +568,17 @@ void HumanCharacterStudioController::clear() {
     locomotionSample_ = CharacterLocomotionSample{};
     interactionObjectOverrides_.clear();
     locomotionEnabled_ = false;
+    socialCharacters_.clear();
+    socialEditProfiles_.clear();
+    socialParticipantConfigs_.clear();
+    socialCharacterActive_.clear();
+    socialFaceHashes_.clear();
+    socialConfig_ = CharacterSocialInteractionConfig{};
+    socialRuntime_ = CharacterSocialRuntime{};
+    socialSpeechCues_.clear();
+    socialEvents_.clear();
+    socialPlaybackMeta_.clear();
+    socialEnabled_ = false;
 }
 
 bool HumanCharacterStudioController::configure(const SceneDocument* document) {
@@ -351,6 +652,7 @@ bool HumanCharacterStudioController::configure(const SceneDocument* document) {
     jawOpen_ = editProfile_.face.jawOpen;
     leftEyeBlink_ = editProfile_.face.blinkLeft;
     rightEyeBlink_ = editProfile_.face.blinkRight;
+    configureSocial(document);
     configured_ = true;
     poseDirty_ = true;
     profileDirty_ = true;
@@ -365,6 +667,508 @@ bool HumanCharacterStudioController::configure(const SceneDocument* document) {
               << " muscles=" << muscles_.size()
               << " bodies=" << bodies_.size()
               << " dynamicCapacity=" << kDynamicSdfMaxBodies << std::endl;
+    return true;
+}
+
+void HumanCharacterStudioController::configureSocial(
+    const SceneDocument* document) {
+    std::vector<CharacterSocialParticipantConfig> participants;
+    CharacterSocialInteractionConfig config;
+    std::vector<CharacterSocialSpeechCue> cues;
+    std::vector<CharacterSocialEvent> events;
+    if (document) {
+        std::string error;
+        CharacterSocialRuntime::parseSceneConfiguration(
+            &document->sceneConfiguration, participants, config, cues,
+            events, &error);
+        if (!error.empty()) {
+            std::cerr << "[HumanCharacter] social configuration: " << error
+                      << std::endl;
+        }
+    }
+    if (participants.empty()) {
+        CharacterSocialParticipantConfig p;
+        p.id = 1u;
+        p.name = character_.definition().name;
+        p.role = CharacterSocialRole::GroupMember;
+        p.initialPosition = glm::vec3(0.0f);
+        p.initialYawDeg = 0.0f;
+        p.profile = editProfile_.social;
+        p.active = true;
+        p.initialPhase = CharacterSocialPhase::Unaware;
+        p.initialIntent = CharacterSocialIntent::None;
+        p.initialAttention = CharacterSocialAttentionTarget::None;
+        p.initialExpression = CharacterSocialExpression::Neutral;
+        participants.push_back(p);
+    }
+    if (participants.size() > kCharacterSocialMaxParticipants)
+        participants.resize(kCharacterSocialMaxParticipants);
+    // Participant 0 configures the primary character.
+    const CharacterSocialParticipantConfig& p0 = participants[0];
+    editProfile_.social = p0.profile;
+    if (std::abs(p0.heightScale - 1.0f) > 1.0e-4f) {
+        editProfile_.proportions.height = std::clamp(
+            editProfile_.proportions.height * p0.heightScale, 1.35f, 2.15f);
+    }
+    if (p0.skinMelanin >= 0.0f)
+        editProfile_.skin.melanin = p0.skinMelanin;
+    if (p0.skinRoughness >= 0.0f)
+        editProfile_.skin.roughness = p0.skinRoughness;
+    editProfile_.sanitize();
+    {
+        std::string error;
+        character_.setAnatomyProfile(editProfile_, &error,
+                                     kAllCharacterRegionsMask);
+    }
+    SkeletonPose& primaryPose = character_.pose();
+    primaryPose.rootPosition = p0.initialPosition;
+    primaryPose.rootRotation = glm::angleAxis(
+        glm::radians(p0.initialYawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+    // Additional participants share the geometry library but own independent
+    // instances, poses, anatomy profiles and deformer caches.
+    for (size_t i = 1; i < participants.size(); ++i) {
+        CharacterDefinition def = character_.definition();
+        def.id = "character.social." + std::to_string(participants[i].id);
+        def.name = participants[i].name.empty()
+            ? ("Participant " + std::to_string(i + 1u))
+            : participants[i].name;
+        def.anatomy.social = participants[i].profile;
+        if (std::abs(participants[i].heightScale - 1.0f) > 1.0e-4f) {
+            def.anatomy.proportions.height = std::clamp(
+                def.anatomy.proportions.height * participants[i].heightScale,
+                1.35f, 2.15f);
+        }
+        if (participants[i].skinMelanin >= 0.0f)
+            def.anatomy.skin.melanin = participants[i].skinMelanin;
+        if (participants[i].skinRoughness >= 0.0f)
+            def.anatomy.skin.roughness = participants[i].skinRoughness;
+        def.anatomy.sanitize();
+        CharacterInstance inst;
+        std::string initError;
+        if (!inst.initialize(def, library_, &initError)) {
+            std::cerr << "[HumanCharacter] social participant "
+                      << participants[i].id << " init failed: " << initError
+                      << std::endl;
+            continue;
+        }
+        SkeletonPose& pose = inst.pose();
+        pose.rootPosition = participants[i].initialPosition;
+        pose.rootRotation = glm::angleAxis(
+            glm::radians(participants[i].initialYawDeg),
+            glm::vec3(0.0f, 1.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftShoulder)] =
+            glm::angleAxis(0.075f, glm::vec3(0.0f, 0.0f, 1.0f));
+        pose.localRotations[static_cast<size_t>(
+            CharacterBoneId::RightShoulder)] =
+            glm::angleAxis(-0.075f, glm::vec3(0.0f, 0.0f, 1.0f));
+        pose.localRotations[static_cast<size_t>(
+            CharacterBoneId::LeftElbow)] =
+            glm::angleAxis(-0.18f, glm::vec3(1.0f, 0.0f, 0.0f));
+        pose.localRotations[static_cast<size_t>(
+            CharacterBoneId::RightElbow)] =
+            glm::angleAxis(-0.18f, glm::vec3(1.0f, 0.0f, 0.0f));
+        socialCharacters_.push_back(std::move(inst));
+        socialEditProfiles_.push_back(def.anatomy);
+    }
+    socialParticipantConfigs_ = participants;
+    socialConfig_ = config;
+    socialConfig_.sanitize();
+    socialSpeechCues_ = cues;
+    socialEvents_ = events;
+    const size_t totalCharacters = 1u + socialCharacters_.size();
+    socialCharacterActive_.assign(totalCharacters, true);
+    socialFaceHashes_.assign(totalCharacters, 0u);
+    for (size_t i = 0; i < totalCharacters &&
+                       i < socialParticipantConfigs_.size(); ++i) {
+        socialCharacterActive_[i] = socialParticipantConfigs_[i].active;
+    }
+    std::vector<CharacterSocialParticipantConfig> runtimeParticipants;
+    runtimeParticipants.reserve(totalCharacters);
+    for (size_t i = 0; i < totalCharacters &&
+                       i < socialParticipantConfigs_.size(); ++i) {
+        runtimeParticipants.push_back(socialParticipantConfigs_[i]);
+    }
+    socialRuntime_.configure(1.0 / 120.0);
+    if (!socialRuntime_.reset(character_.skeleton(), editProfile_,
+                              locomotionGround_, interactionEnvironment_,
+                              runtimeParticipants, socialConfig_)) {
+        std::cerr << "[HumanCharacter] social runtime reset failed"
+                  << std::endl;
+    } else {
+        socialRuntime_.setSpeechCues(socialSpeechCues_);
+        socialRuntime_.setEvents(socialEvents_);
+    }
+    socialEnabled_ = document && document->configObject("social") != nullptr;
+    if (socialEnabled_) {
+        applySocialRuntimeToCharacters();
+    }
+}
+
+void HumanCharacterStudioController::applySocialRuntimeToCharacters() {
+    if (!socialRuntime_.configured()) return;
+    const uint32_t count = socialRuntime_.participantCount();
+    for (uint32_t i = 0; i < count; ++i) {
+        const SkeletonPose& pose = socialRuntime_.participantPose(i);
+        const CharacterAnatomyProfile& profile =
+            socialRuntime_.participantProfile(i);
+        const uint64_t hash = faceHash(profile.face);
+        const bool faceChanged =
+            i >= socialFaceHashes_.size() || socialFaceHashes_[i] != hash;
+        if (i == 0u) {
+            character_.pose() = pose;
+            if (faceChanged) {
+                editProfile_.face = profile.face;
+                editProfile_.social = profile.social;
+                editProfile_.sanitize();
+                std::string error;
+                character_.setAnatomyProfile(editProfile_, &error,
+                                             facialRegionMask());
+                if (i < socialFaceHashes_.size())
+                    socialFaceHashes_[i] = hash;
+            }
+        } else if (i - 1u < socialCharacters_.size()) {
+            CharacterInstance& inst = socialCharacters_[i - 1u];
+            inst.pose() = pose;
+            if (faceChanged && i - 1u < socialEditProfiles_.size()) {
+                socialEditProfiles_[i - 1u].face = profile.face;
+                socialEditProfiles_[i - 1u].social = profile.social;
+                socialEditProfiles_[i - 1u].sanitize();
+                std::string error;
+                inst.setAnatomyProfile(socialEditProfiles_[i - 1u], &error,
+                                       facialRegionMask());
+                if (i < socialFaceHashes_.size())
+                    socialFaceHashes_[i] = hash;
+            }
+        }
+        if (i < socialCharacterActive_.size()) {
+            const CharacterSocialSample& sample =
+                socialRuntime_.participantSample(i);
+            socialCharacterActive_[i] = sample.active;
+        }
+    }
+    poseDirty_ = true;
+    profileDirty_ = true;
+    bodiesDirty_ = true;
+}
+
+void HumanCharacterStudioController::refreshSocialPose() {
+    if (!configured_) return;
+    if (socialRuntime_.configured()) socialRuntime_.refreshCurrent();
+    applySocialRuntimeToCharacters();
+    character_.updateAnatomy(&activation_, sceneTimeSeconds_,
+                             breathingArgument(), false);
+    for (size_t i = 0; i < socialCharacters_.size(); ++i) {
+        if (i + 1u < socialCharacterActive_.size() &&
+            !socialCharacterActive_[i + 1u])
+            continue;
+        socialCharacters_[i].updateAnatomy(nullptr, sceneTimeSeconds_,
+                                           -1.0f, false);
+    }
+    rebuildBodies();
+    poseDirty_ = false;
+    profileDirty_ = false;
+    activationDirty_ = false;
+    bodiesDirty_ = false;
+    updateDiagnostics();
+}
+
+bool HumanCharacterStudioController::setSocialEnabled(bool enabled) {
+    if (!configured_ || !socialRuntime_.configured()) {
+        socialEnabled_ = false;
+        return false;
+    }
+    if (enabled == socialEnabled_) return true;
+    socialEnabled_ = enabled;
+    if (enabled) {
+        socialRuntime_.setPaused(false);
+        refreshSocialPose();
+    }
+    return true;
+}
+
+void HumanCharacterStudioController::setSocialPaused(bool paused) {
+    if (socialRuntime_.configured()) socialRuntime_.setPaused(paused);
+}
+
+bool HumanCharacterStudioController::resetSocial() {
+    if (!configured_ || !socialRuntime_.configured()) return false;
+    std::vector<CharacterSocialParticipantConfig> runtimeParticipants;
+    const size_t totalCharacters = 1u + socialCharacters_.size();
+    for (size_t i = 0; i < totalCharacters &&
+                       i < socialParticipantConfigs_.size(); ++i) {
+        runtimeParticipants.push_back(socialParticipantConfigs_[i]);
+    }
+    if (!socialRuntime_.reset(character_.skeleton(), editProfile_,
+                              locomotionGround_, interactionEnvironment_,
+                              runtimeParticipants, socialConfig_))
+        return false;
+    socialRuntime_.setSpeechCues(socialSpeechCues_);
+    socialRuntime_.setEvents(socialEvents_);
+    socialRuntime_.setPaused(false);
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::seekSocial(double animationTimeSeconds) {
+    if (!configured_ || !socialRuntime_.configured()) return false;
+    if (!socialRuntime_.seekTo(animationTimeSeconds)) return false;
+    refreshSocialPose();
+    return true;
+}
+
+const CharacterInstance& HumanCharacterStudioController::socialCharacter(
+    size_t index) const {
+    static const CharacterInstance kEmpty;
+    if (index == 0u) return character_;
+    if (index - 1u < socialCharacters_.size())
+        return socialCharacters_[index - 1u];
+    return kEmpty;
+}
+
+CharacterInstance& HumanCharacterStudioController::socialCharacter(
+    size_t index) {
+    if (index == 0u) return character_;
+    if (index - 1u < socialCharacters_.size())
+        return socialCharacters_[index - 1u];
+    return character_;
+}
+
+const CharacterAnatomyProfile&
+HumanCharacterStudioController::socialProfile(size_t index) const {
+    static const CharacterAnatomyProfile kEmpty;
+    if (index == 0u) return character_.anatomyProfile();
+    if (index - 1u < socialCharacters_.size())
+        return socialCharacters_[index - 1u].anatomyProfile();
+    return kEmpty;
+}
+
+const CharacterSocialSample& HumanCharacterStudioController::socialSample(
+    size_t index) const {
+    static const CharacterSocialSample kEmpty;
+    if (socialRuntime_.configured() &&
+        index < socialRuntime_.participantCount())
+        return socialRuntime_.participantSample(
+            static_cast<uint32_t>(index));
+    return kEmpty;
+}
+
+const CharacterSocialParticipantState&
+HumanCharacterStudioController::socialState(size_t index) const {
+    static const CharacterSocialParticipantState kEmpty;
+    if (socialRuntime_.configured() &&
+        index < socialRuntime_.participantCount())
+        return socialRuntime_.participantState(
+            static_cast<uint32_t>(index));
+    return kEmpty;
+}
+
+void HumanCharacterStudioController::setSocialConfig(
+    const CharacterSocialInteractionConfig& config) {
+    socialConfig_ = config;
+    socialConfig_.sanitize();
+    if (socialRuntime_.configured())
+        socialRuntime_.setInteractionConfig(socialConfig_);
+}
+
+bool HumanCharacterStudioController::setSocialParticipantProfile(
+    size_t index, const CharacterSocialProfile& profile) {
+    if (!configured_ || index >= socialParticipantCount()) return false;
+    CharacterSocialProfile safe = profile;
+    safe.sanitize();
+    socialParticipantConfigs_[index].profile = safe;
+    if (index == 0u) {
+        editProfile_.social = safe;
+        editProfile_.sanitize();
+        std::string error;
+        character_.setAnatomyProfile(editProfile_, &error, 0);
+    } else if (index - 1u < socialCharacters_.size()) {
+        socialEditProfiles_[index - 1u].social = safe;
+        socialEditProfiles_[index - 1u].sanitize();
+        std::string error;
+        socialCharacters_[index - 1u].setAnatomyProfile(
+            socialEditProfiles_[index - 1u], &error, 0);
+    }
+    if (socialRuntime_.configured()) {
+        const uint32_t id = socialRuntime_.participantId(
+            static_cast<uint32_t>(index));
+        if (id != 0u) socialRuntime_.setParticipantProfile(id, safe);
+    }
+    return true;
+}
+
+bool HumanCharacterStudioController::triggerSocialAction(
+    size_t participantIndex, CharacterSocialAction action, uint32_t targetId,
+    uint32_t objectId) {
+    if (!socialRuntime_.configured() ||
+        participantIndex >= socialRuntime_.participantCount())
+        return false;
+    const uint32_t id = socialRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!socialRuntime_.applyAction(id, action, targetId, objectId))
+        return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::triggerSocialGesture(
+    size_t participantIndex, CharacterSocialGesture gesture) {
+    if (!socialRuntime_.configured() ||
+        participantIndex >= socialRuntime_.participantCount())
+        return false;
+    const uint32_t id = socialRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!socialRuntime_.triggerGesture(id, gesture)) return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::triggerSocialGreeting(
+    size_t participantIndex, uint32_t targetId,
+    CharacterSocialGreetingStyle style) {
+    if (!socialRuntime_.configured() ||
+        participantIndex >= socialRuntime_.participantCount())
+        return false;
+    const uint32_t id = socialRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!socialRuntime_.triggerGreeting(id, targetId, style)) return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::setSocialParticipantAttention(
+    size_t participantIndex, CharacterSocialAttentionTarget target,
+    uint32_t targetId) {
+    if (!socialRuntime_.configured() ||
+        participantIndex >= socialRuntime_.participantCount())
+        return false;
+    const uint32_t id = socialRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!socialRuntime_.setParticipantAttention(id, target, targetId))
+        return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::setSocialParticipantExpression(
+    size_t participantIndex, CharacterSocialExpression expression) {
+    if (!socialRuntime_.configured() ||
+        participantIndex >= socialRuntime_.participantCount())
+        return false;
+    const uint32_t id = socialRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!socialRuntime_.setParticipantExpression(id, expression))
+        return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::setSocialConversationEnabled(
+    bool enabled) {
+    if (!socialRuntime_.configured()) return false;
+    socialRuntime_.setConversationEnabled(enabled);
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::startSocialConversation(
+    uint32_t speakerId) {
+    if (!socialRuntime_.configured()) return false;
+    if (!socialRuntime_.startConversation(speakerId)) return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::stopSocialConversation() {
+    if (!socialRuntime_.configured()) return false;
+    if (!socialRuntime_.stopConversation()) return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::buildSocialDebugOverlay(
+    CharacterSocialDebugOverlay& out) const {
+    return socialRuntime_.buildDebugOverlay(out);
+}
+
+bool HumanCharacterStudioController::socialCharacterActive(
+    size_t index) const {
+    return index < socialCharacterActive_.size()
+        ? socialCharacterActive_[index] : false;
+}
+
+void HumanCharacterStudioController::setSocialCharacterActive(size_t index,
+                                                              bool active) {
+    if (index >= socialCharacterActive_.size()) return;
+    if (socialCharacterActive_[index] == active) return;
+    socialCharacterActive_[index] = active;
+    bodiesDirty_ = true;
+}
+
+bool HumanCharacterStudioController::addSocialParticipant(
+    const CharacterSocialParticipantConfig& rawConfig) {
+    if (!configured_ || !socialRuntime_.configured()) return false;
+    if (socialParticipantCount() >= kCharacterSocialMaxParticipants)
+        return false;
+    CharacterSocialParticipantConfig cfg = rawConfig;
+    cfg.sanitize();
+    uint32_t nextId = 1u;
+    for (const auto& existing : socialParticipantConfigs_)
+        nextId = std::max(nextId, existing.id + 1u);
+    if (cfg.id == 0u) cfg.id = nextId;
+    if (cfg.name.empty())
+        cfg.name = "Participant " +
+                   std::to_string(socialParticipantConfigs_.size() + 1u);
+    CharacterDefinition def = character_.definition();
+    def.id = "character.social." + std::to_string(cfg.id);
+    def.name = cfg.name;
+    def.anatomy.social = cfg.profile;
+    if (std::abs(cfg.heightScale - 1.0f) > 1.0e-4f) {
+        def.anatomy.proportions.height = std::clamp(
+            def.anatomy.proportions.height * cfg.heightScale, 1.35f, 2.15f);
+    }
+    if (cfg.skinMelanin >= 0.0f) def.anatomy.skin.melanin = cfg.skinMelanin;
+    if (cfg.skinRoughness >= 0.0f)
+        def.anatomy.skin.roughness = cfg.skinRoughness;
+    def.anatomy.sanitize();
+    CharacterInstance inst;
+    std::string error;
+    if (!inst.initialize(def, library_, &error)) {
+        std::cerr << "[HumanCharacter] add social participant failed: "
+                  << error << std::endl;
+        return false;
+    }
+    SkeletonPose& pose = inst.pose();
+    pose.rootPosition = cfg.initialPosition;
+    pose.rootRotation = glm::angleAxis(glm::radians(cfg.initialYawDeg),
+                                       glm::vec3(0.0f, 1.0f, 0.0f));
+    pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftShoulder)] =
+        glm::angleAxis(0.075f, glm::vec3(0.0f, 0.0f, 1.0f));
+    pose.localRotations[static_cast<size_t>(CharacterBoneId::RightShoulder)] =
+        glm::angleAxis(-0.075f, glm::vec3(0.0f, 0.0f, 1.0f));
+    pose.localRotations[static_cast<size_t>(CharacterBoneId::LeftElbow)] =
+        glm::angleAxis(-0.18f, glm::vec3(1.0f, 0.0f, 0.0f));
+    pose.localRotations[static_cast<size_t>(CharacterBoneId::RightElbow)] =
+        glm::angleAxis(-0.18f, glm::vec3(1.0f, 0.0f, 0.0f));
+    socialCharacters_.push_back(std::move(inst));
+    socialEditProfiles_.push_back(def.anatomy);
+    socialParticipantConfigs_.push_back(cfg);
+    socialCharacterActive_.push_back(cfg.active);
+    socialFaceHashes_.push_back(0u);
+    if (!resetSocial()) return false;
+    return true;
+}
+
+bool HumanCharacterStudioController::removeLastSocialParticipant() {
+    if (!configured_ || socialCharacters_.empty()) return false;
+    socialCharacters_.pop_back();
+    if (!socialEditProfiles_.empty()) socialEditProfiles_.pop_back();
+    if (socialParticipantConfigs_.size() > 1u)
+        socialParticipantConfigs_.pop_back();
+    if (socialCharacterActive_.size() > 1u)
+        socialCharacterActive_.pop_back();
+    if (socialFaceHashes_.size() > 1u) socialFaceHashes_.pop_back();
+    if (!resetSocial()) return false;
     return true;
 }
 
@@ -634,6 +1438,66 @@ void HumanCharacterStudioController::clearLocomotionBalancePerturbation() {
     }
 }
 
+void HumanCharacterStudioController::applySocialParticipantValues(
+    uint32_t participantIndex, const std::string& suffix,
+    const AnimationValue& value, bool& poseChanged, bool& profileChanged,
+    uint64_t& dirtyMask) {
+    (void)profileChanged;
+    (void)dirtyMask;
+    if (participantIndex == 0u ||
+        participantIndex - 1u >= socialCharacters_.size())
+        return;
+    CharacterInstance& inst = socialCharacters_[participantIndex - 1u];
+    if (suffix == "Active") {
+        setSocialCharacterActive(participantIndex, value.boolValue());
+        return;
+    }
+    if (suffix == "Root.Position") {
+        inst.pose().rootPosition = value.vec3();
+        poseChanged = true;
+        return;
+    }
+    if (suffix == "Root.Rotation") {
+        inst.pose().rootRotation = glm::normalize(value.quat());
+        poseChanged = true;
+        return;
+    }
+    if (suffix == "Pelvis.VerticalOffset") {
+        inst.pose().localOffsets[static_cast<size_t>(
+            CharacterBoneId::Pelvis)].y = value.component(0);
+        poseChanged = true;
+        return;
+    }
+    CharacterBoneId bone = CharacterBoneId::Root;
+    if (CharacterPropertyChannels::boneFromPropertySuffix(suffix, bone)) {
+        inst.pose().localRotations[static_cast<size_t>(bone)] =
+            glm::normalize(value.quat());
+        poseChanged = true;
+        return;
+    }
+    if (suffix.rfind("Social.", 0) == 0) {
+        socialPlaybackMeta_["Social.Participant." +
+                            std::to_string(participantIndex) + "." +
+                            suffix.substr(7)] = value;
+        return;
+    }
+    static const char* const kMetaKeys[] = {
+        "Phase", "Intent", "Expression", "Gesture", "AttentionTarget",
+        "AttentionParticipantId", "AttentionObjectId", "GazeTarget",
+        "EyeContact", "PersonalSpaceDistance", "ContactActive", "GazeYaw",
+        "GazePitch", "HeadYaw", "HeadPitch", "BlinkLeft", "BlinkRight",
+        "Speaking", "Listening"};
+    for (const char* key : kMetaKeys) {
+        if (suffix == key) {
+            socialPlaybackMeta_["Social.Participant." +
+                                std::to_string(participantIndex) + "." +
+                                suffix] = value;
+            return;
+        }
+    }
+    // Face.* values are applied in a deterministic second pass.
+}
+
 void HumanCharacterStudioController::applyAnimationValues(
     const std::unordered_map<std::string, AnimationValue>& values) {
     if (!configured_) return;
@@ -665,9 +1529,42 @@ void HumanCharacterStudioController::applyAnimationValues(
     CharacterInteractionIntent interIntent = interactionIntent_;
     bool interIntentChanged = false;
     bool interactionOverridesChanged = false;
+    bool socialEnabledSet = false;
+    bool socialEnabledValue = socialEnabled_;
+    bool socialPausedSet = false;
+    bool socialPausedValue = socialRuntime_.paused();
     for (const auto& [id, value] : values) {
         if (id.rfind("Character.", 0) != 0) continue;
         const std::string suffix = id.substr(10);
+        if (suffix.rfind("Social.Participant.", 0) == 0) {
+            const std::string rest0 = suffix.substr(19);
+            const size_t dot = rest0.find('.');
+            if (dot != std::string::npos && dot > 0) {
+                const uint32_t totalIndex = static_cast<uint32_t>(
+                    std::strtoul(rest0.substr(0, dot).c_str(), nullptr, 10));
+                const std::string rest = rest0.substr(dot + 1);
+                if (rest.rfind("Face.", 0) != 0) {
+                    applySocialParticipantValues(totalIndex, rest, value,
+                                                 changedPose, profileChanged,
+                                                 dirtyMask);
+                }
+            }
+            continue;
+        }
+        if (suffix.rfind("Social.", 0) == 0) {
+            const std::string key = suffix.substr(7);
+            socialPlaybackMeta_[suffix] = value;
+            if (key == "Enabled") {
+                socialEnabledSet = true;
+                socialEnabledValue = value.boolValue();
+            } else if (key == "Paused") {
+                socialPausedSet = true;
+                socialPausedValue = value.boolValue();
+            } else if (key == "Active") {
+                setSocialCharacterActive(0, value.boolValue());
+            }
+            continue;
+        }
         if (suffix == "Root.Position") {
             pose.rootPosition = value.vec3();
             changedPose = true;
@@ -1075,6 +1972,88 @@ void HumanCharacterStudioController::applyAnimationValues(
             }
         }
     }
+    // Additional social participants: apply facial tracks in a deterministic
+    // second pass (preset index, action index, explicit channels).
+    for (size_t si = 0; si < socialCharacters_.size(); ++si) {
+        const uint32_t totalIndex = static_cast<uint32_t>(si + 1u);
+        const std::string prefix = "Character.Social.Participant." +
+            std::to_string(totalIndex) + ".Face.";
+        std::array<float, kFacialExpressionCount> ew{};
+        std::array<bool, kFacialExpressionCount> es{};
+        std::array<float, kFacialActionCount> aw{};
+        std::array<bool, kFacialActionCount> as{};
+        bool hasE = false, hasA = false;
+        bool jawSet = false, blSet = false, brSet = false;
+        bool gazeSet = false;
+        float jaw = 0.0f, bl = 0.0f, br = 0.0f;
+        float gazeYaw = 0.0f, gazePitch = 0.0f;
+        for (const auto& [id, value] : values) {
+            if (id.rfind(prefix, 0) != 0) continue;
+            const std::string sub = id.substr(prefix.size());
+            if (sub.rfind("Expression.", 0) == 0) {
+                bool valid = false;
+                const FacialExpression expr =
+                    expressionFromSuffix("Face." + sub, valid);
+                if (valid) {
+                    const size_t idx = static_cast<size_t>(expr);
+                    if (idx < ew.size()) {
+                        ew[idx] = clamp01(value.component(0));
+                        es[idx] = true;
+                        hasE = true;
+                    }
+                }
+            } else if (sub.rfind("Action.", 0) == 0) {
+                bool valid = false;
+                const FacialAction action = facialActionFromSuffix(
+                    sub.substr(std::strlen("Action.")), valid);
+                if (valid) {
+                    const size_t idx = static_cast<size_t>(action);
+                    if (idx < aw.size()) {
+                        aw[idx] = clamp01(value.component(0));
+                        as[idx] = true;
+                        hasA = true;
+                    }
+                }
+            } else if (sub == "Gaze.Yaw") {
+                gazeYaw = std::clamp(value.component(0), -45.0f, 45.0f);
+                gazeSet = true;
+            } else if (sub == "Gaze.Pitch") {
+                gazePitch = std::clamp(value.component(0), -35.0f, 35.0f);
+                gazeSet = true;
+            } else if (sub == "LeftEye.Blink") {
+                bl = clamp01(value.component(0));
+                blSet = true;
+            } else if (sub == "RightEye.Blink") {
+                br = clamp01(value.component(0));
+                brSet = true;
+            } else if (sub == "Jaw.Open") {
+                jaw = clamp01(value.component(0));
+                jawSet = true;
+            }
+        }
+        if (hasE || hasA || jawSet || blSet || brSet || gazeSet) {
+            FacialParameters& face = socialEditProfiles_[si].face;
+            if (hasE || hasA) face.resetExpressions();
+            for (size_t i = 0; i < ew.size(); ++i)
+                if (es[i])
+                    face.blendExpression(static_cast<FacialExpression>(i),
+                                         ew[i]);
+            for (size_t i = 0; i < aw.size(); ++i)
+                if (as[i])
+                    face.blendFacialAction(static_cast<FacialAction>(i),
+                                           aw[i]);
+            if (jawSet) face.setFacialAction(FacialAction::JawOpen, jaw);
+            if (blSet) face.setFacialAction(FacialAction::BlinkLeft, bl);
+            if (brSet) face.setFacialAction(FacialAction::BlinkRight, br);
+            if (gazeSet) {
+                face.gazeYawDeg = gazeYaw;
+                face.gazePitchDeg = gazePitch;
+            }
+            face.sanitize();
+            profileChanged = true;
+            dirtyMask |= facialRegionMask();
+        }
+    }
     // Apply all facial tracks in a deterministic order (preset index, then
     // action index, then explicit jaw/blink channel overrides) so unordered
     // map iteration cannot change the result.
@@ -1155,9 +2134,13 @@ void HumanCharacterStudioController::applyAnimationValues(
         interactionRuntime_.setInput(interactionIntent_);
     }
     if (locPausedSet) setLocomotionPaused(locPaused);
+    if (socialEnabledSet) setSocialEnabled(socialEnabledValue);
+    if (socialPausedSet) setSocialPaused(socialPausedValue);
     if (interactionOverridesChanged) bodiesDirty_ = true;
     if (changedPose) {
         character_.skeleton().clampPose(pose);
+        for (CharacterInstance& inst : socialCharacters_)
+            inst.skeleton().clampPose(inst.pose());
         poseDirty_ = true;
         if (poseBoneChanged) {
             // Mesh deformation is pose driven; no profile edit needed.
@@ -1172,6 +2155,18 @@ void HumanCharacterStudioController::applyAnimationValues(
         } else {
             profileDirty_ = true;
             bodiesDirty_ = true;
+        }
+        for (size_t si = 0; si < socialCharacters_.size(); ++si) {
+            socialEditProfiles_[si].sanitize();
+            std::string socialError;
+            if (!socialCharacters_[si].setAnatomyProfile(
+                    socialEditProfiles_[si], &socialError,
+                    facialRegionMask())) {
+                std::cerr << "[HumanCharacter] social animation anatomy edit "
+                             "failed: " << socialError << std::endl;
+            } else {
+                bodiesDirty_ = true;
+            }
         }
     }
     (void)pulseBody;
@@ -1221,15 +2216,22 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
         return;
     }
     diagnostics_.configured = true;
-    if (locomotionEnabled_ && !interactionRuntime_.paused()) {
-        float delta = 0.0f;
-        if (lastUpdateTime_ > -1.0e8f && sceneTimeSeconds > lastUpdateTime_)
-            delta = std::min(sceneTimeSeconds - lastUpdateTime_, 0.25f);
-        if (delta > 1.0e-7f) {
+    float frameDelta = 0.0f;
+    if (lastUpdateTime_ > -1.0e8f && sceneTimeSeconds > lastUpdateTime_)
+        frameDelta = std::min(sceneTimeSeconds - lastUpdateTime_, 0.25f);
+    if (socialEnabled_ && socialRuntime_.configured() &&
+        !socialRuntime_.paused()) {
+        if (frameDelta > 1.0e-7f) {
+            if (socialRuntime_.advance(frameDelta)) {
+                applySocialRuntimeToCharacters();
+            }
+        }
+    } else if (locomotionEnabled_ && !interactionRuntime_.paused()) {
+        if (frameDelta > 1.0e-7f) {
             interactionIntent_.locomotion = locomotionIntent_;
             interactionIntent_.sanitize();
             interactionRuntime_.setInput(interactionIntent_);
-            if (interactionRuntime_.advance(delta, character_.skeleton(),
+            if (interactionRuntime_.advance(frameDelta, character_.skeleton(),
                                             editProfile_, locomotionGround_,
                                             interactionEnvironment_)) {
                 applyLocomotionSampleToPose();
@@ -1238,12 +2240,20 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
     }
     const bool timeChanged =
         std::abs(sceneTimeSeconds - lastUpdateTime_) > 1.0e-6f;
+    if (socialEnabled_ && timeChanged) bodiesDirty_ = true;
     if (poseDirty_ || profileDirty_ || activationDirty_ || bodiesDirty_ ||
         timeChanged) {
         const bool hadGeometryDirty =
             poseDirty_ || profileDirty_ || activationDirty_ || bodiesDirty_;
         character_.updateAnatomy(&activation_, sceneTimeSeconds,
                                  breathingArgument(), false);
+        for (size_t i = 0; i < socialCharacters_.size(); ++i) {
+            if (i + 1u < socialCharacterActive_.size() &&
+                !socialCharacterActive_[i + 1u])
+                continue;
+            socialCharacters_[i].updateAnatomy(nullptr, sceneTimeSeconds,
+                                               -1.0f, false);
+        }
         const uint64_t version =
             character_.anatomyDeformer().diagnostics().version;
         const bool timeGeometry =
@@ -1268,6 +2278,152 @@ bool HumanCharacterStudioController::currentPropertyValue(
     const std::string suffix = id.substr(10);
     const SkeletonPose& pose = character_.pose();
     const CharacterAnatomyProfile& profile = character_.anatomyProfile();
+    auto socialValue = [&](uint32_t index, const std::string& key,
+                           AnimationValue& value) -> bool {
+        const CharacterSocialSample& s = socialSample(index);
+        if (key == "Active") {
+            value = AnimationValue::fromBool(socialCharacterActive(index));
+            return true;
+        }
+        if (key == "Phase") {
+            value = AnimationValue::fromInt(static_cast<int>(s.phase));
+            return true;
+        }
+        if (key == "Intent") {
+            value = AnimationValue::fromInt(static_cast<int>(s.intent));
+            return true;
+        }
+        if (key == "Expression") {
+            value = AnimationValue::fromInt(static_cast<int>(s.expression));
+            return true;
+        }
+        if (key == "Gesture") {
+            value = AnimationValue::fromInt(static_cast<int>(s.gesture));
+            return true;
+        }
+        if (key == "AttentionTarget") {
+            value = AnimationValue::fromInt(static_cast<int>(s.attention));
+            return true;
+        }
+        if (key == "AttentionParticipantId") {
+            value = AnimationValue::fromInt(
+                static_cast<int>(s.attentionParticipantId));
+            return true;
+        }
+        if (key == "AttentionObjectId") {
+            value = AnimationValue::fromInt(
+                static_cast<int>(s.attentionObjectId));
+            return true;
+        }
+        if (key == "GazeTarget") {
+            value = AnimationValue::fromVec3(s.gazeTargetWorld);
+            return true;
+        }
+        if (key == "EyeContact") {
+            value = AnimationValue::fromBool(s.eyeContact);
+            return true;
+        }
+        if (key == "PersonalSpaceDistance") {
+            value = AnimationValue::fromFloat(s.personalSpaceDistance);
+            return true;
+        }
+        if (key == "ContactActive") {
+            value = AnimationValue::fromBool(s.contactActive);
+            return true;
+        }
+        if (key == "GazeYaw") {
+            value = AnimationValue::fromFloat(s.gazeYawDeg);
+            return true;
+        }
+        if (key == "GazePitch") {
+            value = AnimationValue::fromFloat(s.gazePitchDeg);
+            return true;
+        }
+        if (key == "HeadYaw") {
+            value = AnimationValue::fromFloat(s.headYawDeg);
+            return true;
+        }
+        if (key == "HeadPitch") {
+            value = AnimationValue::fromFloat(s.headPitchDeg);
+            return true;
+        }
+        if (key == "BlinkLeft") {
+            value = AnimationValue::fromFloat(s.blinkLeft);
+            return true;
+        }
+        if (key == "BlinkRight") {
+            value = AnimationValue::fromFloat(s.blinkRight);
+            return true;
+        }
+        if (key == "Speaking") {
+            value = AnimationValue::fromBool(s.speaking);
+            return true;
+        }
+        if (key == "Listening") {
+            value = AnimationValue::fromBool(s.listening);
+            return true;
+        }
+        if (key == "ActiveSpeakerId") {
+            value = AnimationValue::fromInt(
+                static_cast<int>(socialRuntime_.activeSpeakerId()));
+            return true;
+        }
+        if (key == "ConversationActive") {
+            value = AnimationValue::fromBool(
+                socialRuntime_.conversationActive());
+            return true;
+        }
+        if (key == "Root.Position") {
+            value = AnimationValue::fromVec3(socialCharacter(index).pose().rootPosition);
+            return true;
+        }
+        if (key == "Root.Rotation") {
+            value = AnimationValue::fromQuat(socialCharacter(index).pose().rootRotation);
+            return true;
+        }
+        CharacterBoneId bone = CharacterBoneId::Root;
+        if (CharacterPropertyChannels::boneFromPropertySuffix(key, bone)) {
+            value = AnimationValue::fromQuat(
+                socialCharacter(index).pose().localRotations[
+                    static_cast<size_t>(bone)]);
+            return true;
+        }
+        return false;
+    };
+    if (suffix.rfind("Social.Participant.", 0) == 0) {
+        const std::string rest0 = suffix.substr(19);
+        const size_t dot = rest0.find('.');
+        if (dot != std::string::npos && dot > 0) {
+            const uint32_t totalIndex = static_cast<uint32_t>(
+                std::strtoul(rest0.substr(0, dot).c_str(), nullptr, 10));
+            const std::string rest = rest0.substr(dot + 1);
+            const auto metaIt = socialPlaybackMeta_.find(suffix);
+            if (metaIt != socialPlaybackMeta_.end()) {
+                out = metaIt->second;
+                return true;
+            }
+            if (socialValue(totalIndex, rest, out)) return true;
+        }
+        return false;
+    }
+    if (suffix.rfind("Social.", 0) == 0) {
+        const std::string key = suffix.substr(7);
+        const auto metaIt = socialPlaybackMeta_.find(suffix);
+        if (metaIt != socialPlaybackMeta_.end()) {
+            out = metaIt->second;
+            return true;
+        }
+        if (key == "Enabled") {
+            out = AnimationValue::fromBool(socialEnabled_);
+            return true;
+        }
+        if (key == "Paused") {
+            out = AnimationValue::fromBool(socialRuntime_.paused());
+            return true;
+        }
+        if (socialValue(0u, key, out)) return true;
+        return false;
+    }
     if (suffix.rfind("Interaction.", 0) == 0) {
         const std::string key = suffix.substr(12);
         if (key == "Enabled") {
@@ -1906,221 +3062,31 @@ void HumanCharacterStudioController::rebuildBodies() {
         return;
     }
     const CharacterAnatomyProfile& profile = character_.anatomyProfile();
-    const uint32_t layerMask = profile.effectiveLayerMask();
-    const CharacterVisualizationMode mode = profile.visualizationMode;
-    const CharacterAnatomyDeformer& deformer = character_.anatomyDeformer();
-    const auto& primitives = deformer.primitives();
 
-    std::vector<CharacterPrimitive> visible;
-    visible.reserve(primitives.size());
-    uint32_t capsuleCount = 0u;
-    uint32_t ellipsoidCount = 0u;
-    uint32_t roundedBoxCount = 0u;
-    uint32_t curvedPlateCount = 0u;
-    uint32_t sweptCount = 0u;
-    for (size_t pi = 0; pi < primitives.size(); ++pi) {
-        const CharacterPrimitive& prim = primitives[pi];
-        const size_t layerIndex = static_cast<size_t>(prim.layer);
-        if (layerIndex >= kAnatomicalLayerCount) continue;
-        if ((layerMask & anatomicalLayerBit(prim.layer)) == 0u) continue;
-        if (!character_.isRegionVisible(prim.region)) continue;
-        if (!regionAllowedByVisualization(mode, prim.region)) continue;
-        if (mode == CharacterVisualizationMode::DeepMuscles &&
-            (prim.layer != AnatomicalLayer::Muscle || prim.depthLayer == 0u))
+    PackedCharacterBodyInfo primaryInfo;
+    appendCharacterFieldBody(character_, profile, character_.pose(),
+                             sceneTimeSeconds_, characterWords_, bodies_,
+                             &primaryInfo);
+    const CharacterSdfModel& model = primaryInfo.model;
+    const uint32_t surfaceGroupCount = primaryInfo.surfaceGroupCount;
+    const uint32_t domainCount = primaryInfo.domainCount;
+    const uint32_t primitiveNodeCount = primaryInfo.primitiveNodeCount;
+    const uint32_t groupNodeCount = primaryInfo.groupNodeCount;
+    const uint32_t sweptCount = primaryInfo.sweptCount;
+    const uint32_t curvedPlateCount = primaryInfo.curvedPlateCount;
+
+    // Additional social participants share the same packed character word
+    // buffer with independent field offsets and skin sidecars.
+    for (size_t si = 0; si < socialCharacters_.size(); ++si) {
+        const size_t totalIndex = si + 1u;
+        if (totalIndex < socialCharacterActive_.size() &&
+            !socialCharacterActive_[totalIndex])
             continue;
-        if (mode == CharacterVisualizationMode::SuperficialMuscles &&
-            (prim.layer != AnatomicalLayer::Muscle || prim.depthLayer != 0u))
-            continue;
-        visible.push_back(prim);
-        switch (prim.kind) {
-            case CharacterPrimitiveKind::TaperedCapsule: ++capsuleCount; break;
-            case CharacterPrimitiveKind::Ellipsoid: ++ellipsoidCount; break;
-            case CharacterPrimitiveKind::Sphere: ++ellipsoidCount; break;
-            case CharacterPrimitiveKind::RoundedBox: ++roundedBoxCount; break;
-            case CharacterPrimitiveKind::CurvedPlate: ++curvedPlateCount; break;
-            case CharacterPrimitiveKind::SweptTube: ++sweptCount; break;
-            case CharacterPrimitiveKind::Count: break;
-        }
-    }
-
-    CharacterSdfModel model;
-    model.build(visible, profile.morphology.effectiveSurfaceBlendScale());
-    CharacterSdfPackedField field;
-    model.packGpuWords(characterWords_, field);
-
-    // Compact skin/material sidecar appended after the combined-field words:
-    // effective per-region skin parameters, deformation wrinkle drivers
-    // derived from the CPU wrinkleField() model and posed nail digit frames.
-    std::array<float, kCharacterRegionCount> wrinkleDrivers{};
-    const SkeletonPose effectivePose = CharacterAnatomyBuilder::effectivePose(
-        character_.skeleton(), profile, character_.pose(), sceneTimeSeconds_);
-    const auto quatAngle = [](const glm::quat& q) {
-        return 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
-    };
-    const auto boneBend = [&](CharacterBoneId bone) {
-        return quatAngle(effectivePose.localRotations[
-            static_cast<size_t>(bone)]);
-    };
-    const FacialParameters& faceForSkin = profile.face;
-    const float facialExpression = clamp01(
-        faceForSkin.expressionIntensity() +
-        0.5f * (faceForSkin.blinkLeft + faceForSkin.blinkRight));
-    const float postureStrain = clamp01(
-        (std::abs(profile.posture.forwardHeadDeg) +
-         std::abs(profile.posture.roundedShouldersDeg) +
-         std::abs(profile.posture.thoracicKyphosisDeg) +
-         std::abs(profile.posture.lumbarLordosisDeg) +
-         std::abs(profile.posture.pelvicTiltDeg) +
-         std::abs(profile.posture.kneeValgusDeg) +
-         std::abs(profile.posture.footRotationDeg)) / 120.0f);
-    for (size_t ri = 0; ri < kCharacterRegionCount; ++ri) {
-        const CharacterRegion region = static_cast<CharacterRegion>(ri);
-        float bend = 0.0f;
-        float expression = facialExpression;
-        if (region == CharacterRegion::LeftEye ||
-            region == CharacterRegion::RightEye) {
-            const bool leftEye = region == CharacterRegion::LeftEye;
-            expression = clamp01(
-                (leftEye ? faceForSkin.blinkLeft : faceForSkin.blinkRight) +
-                faceForSkin.squint + faceForSkin.orbicularisOculi);
-            bend = 0.35f * expression;
-        } else if (region == CharacterRegion::Mouth) {
-            expression = clamp01(faceForSkin.effectiveMouthOpen() +
-                                 faceForSkin.orbicularisOris +
-                                 faceForSkin.expressionIntensity());
-            bend = std::max(bend, faceForSkin.effectiveMouthOpen() * 0.9f);
-        } else if (characterRegionIsFacial(region) ||
-                   region == CharacterRegion::Head) {
-            bend = 0.35f * facialExpression;
-        } else if (region == CharacterRegion::Neck) {
-            bend = boneBend(CharacterBoneId::Neck) +
-                   boneBend(CharacterBoneId::Head);
-        } else if (region == CharacterRegion::Thorax) {
-            bend = boneBend(CharacterBoneId::Chest) +
-                   boneBend(CharacterBoneId::Thoracic1) +
-                   boneBend(CharacterBoneId::Thoracic2) +
-                   boneBend(CharacterBoneId::Thoracic3);
-        } else if (region == CharacterRegion::Abdomen) {
-            bend = boneBend(CharacterBoneId::Spine) +
-                   boneBend(CharacterBoneId::Lumbar1) +
-                   boneBend(CharacterBoneId::Lumbar2) +
-                   boneBend(CharacterBoneId::Lumbar3);
-        } else if (region == CharacterRegion::Pelvis) {
-            bend = boneBend(CharacterBoneId::Pelvis);
-        } else if (region == CharacterRegion::LeftUpperArm ||
-                   region == CharacterRegion::RightUpperArm) {
-            bend = boneBend(region == CharacterRegion::LeftUpperArm
-                                ? CharacterBoneId::LeftShoulder
-                                : CharacterBoneId::RightShoulder);
-        } else if (region == CharacterRegion::LeftForearm ||
-                   region == CharacterRegion::RightForearm) {
-            bend = boneBend(region == CharacterRegion::LeftForearm
-                                ? CharacterBoneId::LeftElbow
-                                : CharacterBoneId::RightElbow) +
-                   boneBend(region == CharacterRegion::LeftForearm
-                                ? CharacterBoneId::LeftWrist
-                                : CharacterBoneId::RightWrist);
-        } else if (region == CharacterRegion::LeftThigh ||
-                   region == CharacterRegion::RightThigh) {
-            bend = boneBend(region == CharacterRegion::LeftThigh
-                                ? CharacterBoneId::LeftHip
-                                : CharacterBoneId::RightHip);
-        } else if (region == CharacterRegion::LeftLowerLeg ||
-                   region == CharacterRegion::RightLowerLeg) {
-            bend = boneBend(region == CharacterRegion::LeftLowerLeg
-                                ? CharacterBoneId::LeftKnee
-                                : CharacterBoneId::RightKnee) +
-                   boneBend(region == CharacterRegion::LeftLowerLeg
-                                ? CharacterBoneId::LeftAnkle
-                                : CharacterBoneId::RightAnkle);
-        } else if (characterRegionIsHandDigit(region)) {
-            const bool left = characterRegionIsLeft(region);
-            const HandParameters& hand = left ? profile.leftHand : profile.rightHand;
-            if (region == CharacterRegion::LeftThumb ||
-                region == CharacterRegion::RightThumb) {
-                bend = hand.fingers[0].proximalCurl +
-                       hand.fingers[0].distalCurl;
-            } else {
-                const uint32_t idx = static_cast<uint32_t>(region) -
-                    static_cast<uint32_t>(left ? CharacterRegion::LeftIndexFinger
-                                               : CharacterRegion::RightIndexFinger);
-                const int digit = std::clamp(static_cast<int>(idx) + 1, 0, 4);
-                const FingerParameters& fp =
-                    hand.fingers[static_cast<size_t>(digit)];
-                bend = fp.proximalCurl + fp.middleCurl + fp.distalCurl;
-            }
-            expression *= 0.5f;
-        } else if (characterRegionIsFootToes(region) ||
-                   region == CharacterRegion::LeftFoot ||
-                   region == CharacterRegion::RightFoot) {
-            const bool left = region == CharacterRegion::LeftFootToes ||
-                              region == CharacterRegion::LeftFoot;
-            const FootParameters& foot = left ? profile.leftFoot : profile.rightFoot;
-            bend = std::abs(foot.toeCurl[0]) +
-                   boneBend(left ? CharacterBoneId::LeftAnkle
-                                 : CharacterBoneId::RightAnkle);
-        } else if (region == CharacterRegion::LeftHand ||
-                   region == CharacterRegion::RightHand) {
-            const HandParameters& hand =
-                region == CharacterRegion::LeftHand ? profile.leftHand
-                                                    : profile.rightHand;
-            bend = hand.maximumCurl() +
-                   boneBend(region == CharacterRegion::LeftHand
-                                ? CharacterBoneId::LeftWrist
-                                : CharacterBoneId::RightWrist);
-        }
-        wrinkleDrivers[ri] = CharacterSkinGpuSidecar::wrinkleDriverForRegion(
-            profile.skin, region, clamp01(bend / 1.5f),
-            clamp01(expression), profile.fat.regionThickness(region),
-            postureStrain);
-    }
-    const std::array<CharacterNailFrame, 20> nailFrames =
-        CharacterAnatomyBuilder::extractNailFrames(primitives);
-    const std::array<float, 8> nailAppearance = {
-        profile.leftHand.nailRoughness, profile.rightHand.nailRoughness,
-        profile.leftFoot.nailRoughness, profile.rightFoot.nailRoughness,
-        profile.leftHand.nailLunulaVisibility,
-        profile.rightHand.nailLunulaVisibility,
-        profile.leftFoot.nailLunulaVisibility,
-        profile.rightFoot.nailLunulaVisibility};
-    const uint32_t skinWordOffset = CharacterSkinGpuSidecar::append(
-        characterWords_, profile.skin, wrinkleDrivers, nailFrames,
-        characterVisualizationSkinInspectionMode(mode), &nailAppearance);
-    uint32_t surfaceGroupCount = model.surfaceGroupCount();
-    uint32_t domainCount = model.domainCount();
-    uint32_t primitiveNodeCount = model.primitiveNodeCount();
-    uint32_t groupNodeCount = model.groupNodeCount();
-    if (model.valid() && field.valid) {
-        DynamicSdfBodyGpu body{};
-        body.posType = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
-        body.rot = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-        setBodyBounds(body, field.boundsMin, field.boundsMax);
-        // Combined-field layout occupies shape/cutMin/cutMax (unused by the
-        // water-only legacy dynamic SDF fallback). wall0/wall1/home keep
-        // benign far-away brick-wall parameters so a water-only module that
-        // predates the combined field misses character bodies cleanly.
-        body.shape = glm::vec4(
-            static_cast<float>(field.primitiveCount),
-            static_cast<float>(field.sweepCount),
-            static_cast<float>(field.primitiveNodeCount),
-            static_cast<float>(field.groupCount));
-        body.cutMin = glm::vec4(
-            static_cast<float>(field.primitiveOffset),
-            static_cast<float>(field.sweepOffset),
-            static_cast<float>(field.primitiveNodeOffset),
-            static_cast<float>(field.groupOffset));
-        body.cutMax = glm::vec4(
-            static_cast<float>(field.groupNodeOffset),
-            static_cast<float>(field.groupRoot),
-            static_cast<float>(skinWordOffset),
-            static_cast<float>(field.groupNodeCount));
-        body.wall0 = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
-        body.wall1 = glm::vec4(0.25f, 0.01f, 0.005f, 0.0f);
-        body.home = glm::vec4(1000.0f, 0.0f, 0.0f, 0.0f);
-        body.carveCenter = glm::vec4(0.0f);
-        body.meta = glm::uvec4(0x9e3779b9u, 0u, 0u,
-                               DynamicSdfBodyGpu::kCharacterField);
-        bodies_.push_back(body);
+        CharacterInstance& inst = socialCharacters_[si];
+        if (!inst.initialized()) continue;
+        const CharacterAnatomyProfile& sp = inst.anatomyProfile();
+        appendCharacterFieldBody(inst, sp, inst.pose(), sceneTimeSeconds_,
+                                 characterWords_, bodies_, nullptr);
     }
 
     // Render dynamic interaction props (table/floor props, tools, crates) as
@@ -2266,17 +3232,23 @@ void HumanCharacterStudioController::rebuildBodies() {
     ++diagnostics_.poseUpdateCount;
     diagnostics_.lastPoseUpdateMs = elapsedMs;
     diagnostics_.accumulatedPoseUpdateMs += elapsedMs;
-    diagnostics_.dynamicCapsuleCount = capsuleCount;
-    diagnostics_.dynamicEllipsoidCount = ellipsoidCount;
-    diagnostics_.dynamicRoundedBoxCount = roundedBoxCount;
+    diagnostics_.dynamicCapsuleCount = primaryInfo.capsuleCount;
+    diagnostics_.dynamicEllipsoidCount = primaryInfo.ellipsoidCount;
+    diagnostics_.dynamicRoundedBoxCount = primaryInfo.roundedBoxCount;
     diagnostics_.visibleAnatomyPrimitiveCount =
-        static_cast<uint32_t>(visible.size());
+        primaryInfo.visiblePrimitiveCount;
     updateDiagnostics();
 }
 
 void HumanCharacterStudioController::updateDiagnostics() {
     diagnostics_.configured = configured_;
-    diagnostics_.characterCount = configured_ ? 1u : 0u;
+    uint32_t activeCharacters = configured_ ? 1u : 0u;
+    for (size_t i = 0; i < socialCharacters_.size(); ++i) {
+        if (i + 1u < socialCharacterActive_.size() &&
+            socialCharacterActive_[i + 1u])
+            ++activeCharacters;
+    }
+    diagnostics_.characterCount = activeCharacters;
     diagnostics_.regionCount = static_cast<uint32_t>(kCharacterRegionCount);
     uint32_t visibleRegions = 0u;
     for (size_t i = 0; i < kCharacterRegionCount; ++i) {
@@ -2381,5 +3353,30 @@ void HumanCharacterStudioController::updateDiagnostics() {
             interactionEnvironment_.objectCount();
         diagnostics_.interactionTargetObjectId =
             interactionIntent_.targetObjectId;
+    }
+    diagnostics_.socialEnabled = socialEnabled_;
+    diagnostics_.socialParticipantCount =
+        socialRuntime_.configured() ? socialRuntime_.participantCount() : 0u;
+    if (socialRuntime_.configured()) {
+        const CharacterSocialState& ss = socialRuntime_.state();
+        diagnostics_.socialActiveContactCount = ss.activeContactCount;
+        diagnostics_.socialMaxHandPenetration = ss.maxHandPenetration;
+        diagnostics_.socialMaxBodyOverlap = ss.maxBodyOverlap;
+        diagnostics_.socialMinPersonalSpace = ss.minPersonalSpace;
+        diagnostics_.socialActiveGazeCount = ss.activeGazeCount;
+        diagnostics_.socialEventCount = ss.eventCount;
+        if (socialRuntime_.participantCount() > 0u) {
+            const CharacterSocialSample& s =
+                socialRuntime_.participantSample(0u);
+            diagnostics_.socialPhase = static_cast<uint32_t>(s.phase);
+            diagnostics_.socialExpression =
+                static_cast<uint32_t>(s.expression);
+            diagnostics_.socialGesture = static_cast<uint32_t>(s.gesture);
+            diagnostics_.socialAttentionTarget =
+                static_cast<uint32_t>(s.attention);
+            diagnostics_.socialEyeContact = s.eyeContact;
+            diagnostics_.socialPersonalSpaceDistance =
+                s.personalSpaceDistance;
+        }
     }
 }

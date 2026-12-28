@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -33,6 +34,15 @@
 #include "src/world/characters/CharacterLocomotionRuntime.hpp"
 #include "src/world/characters/CharacterLocomotionSample.hpp"
 #include "src/world/characters/CharacterUpperBodyGesture.hpp"
+#include "src/world/characters/CharacterSocialAction.hpp"
+#include "src/world/characters/CharacterSocialAttentionTarget.hpp"
+#include "src/world/characters/CharacterSocialDebugOverlay.hpp"
+#include "src/world/characters/CharacterSocialExpression.hpp"
+#include "src/world/characters/CharacterSocialGesture.hpp"
+#include "src/core/character/CharacterSocialGreetingStyle.hpp"
+#include "src/world/characters/CharacterSocialIntent.hpp"
+#include "src/world/characters/CharacterSocialPhase.hpp"
+#include "src/world/characters/CharacterSocialRole.hpp"
 
 namespace {
 
@@ -55,6 +65,7 @@ const char* kSections[] = {
     "Biomechanics & Movement",
     "Locomotion",
     "Human Interaction",
+    "Social Interaction",
     "Anatomy Explorer",
     "Validation Cameras",
     "Character Diagnostics",
@@ -184,9 +195,10 @@ void HumanCharacterStudioWidget::render() {
         case 15: renderBiomechanicsEditor(); break;
         case 16: renderLocomotionEditor(); break;
         case 17: renderInteractionEditor(); break;
-        case 18: renderAnatomyExplorer(); break;
-        case 19: renderValidationCameras(); break;
-        case 20: renderDiagnostics(); break;
+        case 18: renderSocialEditor(); break;
+        case 19: renderAnatomyExplorer(); break;
+        case 20: renderValidationCameras(); break;
+        case 21: renderDiagnostics(); break;
         default: renderDiagnostics(); break;
     }
 }
@@ -1975,6 +1987,475 @@ void HumanCharacterStudioWidget::renderInteractionEditor() {
                 s.environmentContactActive ? "yes" : "no");
     ImGui::Text("Objects in sample: %u  environment objects: %u",
                 s.objectCount, env.objectCount());
+}
+
+void HumanCharacterStudioWidget::renderSocialEditor() {
+    ImGui::TextDisabled("Multi-character gaze, posture, gestures, facial "
+                        "expressions, conversation, groups and physical "
+                        "greetings");
+    if (!controller_->socialConfigured()) {
+        ImGui::TextWrapped("Social runtime is not configured for this scene.");
+        return;
+    }
+    bool enabled = controller_->socialEnabled();
+    if (ImGui::Checkbox("Enable Social Runtime", &enabled))
+        controller_->setSocialEnabled(enabled);
+    ImGui::SameLine();
+    bool paused = controller_->socialPaused();
+    if (ImGui::Checkbox("Pause##social", &paused))
+        controller_->setSocialPaused(paused);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset / Replay##social")) {
+        socialSeekTime_ = 0.0f;
+        controller_->resetSocial();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Seek##social"))
+        controller_->seekSocial(socialSeekTime_);
+    ImGui::DragFloat("Seek time (s)##social", &socialSeekTime_, 0.01f, 0.0f,
+                     60.0f, "%.2f");
+
+    ImGui::Separator();
+    const uint32_t participantCount = controller_->socialParticipantCount();
+    if (participantCount == 0u) return;
+    selectedSocialParticipant_ = std::clamp(
+        selectedSocialParticipant_, 0,
+        static_cast<int>(participantCount) - 1);
+    const CharacterSocialParticipantConfig& selectedConfig =
+        controller_->socialRuntime().participantConfig(
+            static_cast<uint32_t>(selectedSocialParticipant_));
+    const CharacterSocialSample& selectedSample =
+        controller_->socialSample(
+            static_cast<size_t>(selectedSocialParticipant_));
+    const std::string selectedLabel =
+        (selectedConfig.name.empty() ? std::string("Participant") :
+         selectedConfig.name) +
+        " (id " + std::to_string(selectedConfig.id) + ", " +
+        characterSocialRoleDisplayName(selectedConfig.role) + ")";
+    if (ImGui::BeginCombo("Participant", selectedLabel.c_str())) {
+        for (uint32_t i = 0; i < participantCount; ++i) {
+            const auto& cfg = controller_->socialRuntime().participantConfig(i);
+            const auto& smp = controller_->socialSample(i);
+            const std::string label =
+                (cfg.name.empty() ? std::string("Participant") : cfg.name) +
+                " (id " + std::to_string(cfg.id) + ", " +
+                characterSocialPhaseDisplayName(smp.phase) + ")";
+            if (ImGui::Selectable(label.c_str(),
+                                  static_cast<int>(i) ==
+                                      selectedSocialParticipant_)) {
+                selectedSocialParticipant_ = static_cast<int>(i);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::Button("Add Participant")) {
+        CharacterSocialParticipantConfig cfg;
+        cfg.id = 0u;
+        cfg.name = "Participant " + std::to_string(participantCount + 1u);
+        cfg.role = CharacterSocialRole::GroupMember;
+        const float angle = 2.0f * 3.14159265f *
+            static_cast<float>(participantCount) /
+            static_cast<float>(std::max<uint32_t>(participantCount, 3u));
+        cfg.initialPosition = glm::vec3(std::sin(angle) * 1.1f, 0.0f,
+                                        std::cos(angle) * 1.1f);
+        cfg.initialYawDeg = glm::degrees(angle) + 180.0f;
+        cfg.profile = selectedConfig.profile;
+        cfg.profile.variationSeed = 100u + participantCount;
+        cfg.initialPhase = CharacterSocialPhase::Engaging;
+        cfg.initialIntent = CharacterSocialIntent::Converse;
+        cfg.autoEngage = true;
+        controller_->addSocialParticipant(cfg);
+    }
+    ImGui::SameLine();
+    if (participantCount > 1u && ImGui::Button("Remove Last Participant"))
+        controller_->removeLastSocialParticipant();
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Interaction configuration",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        CharacterSocialInteractionConfig cfg = controller_->socialConfig();
+        bool changed = false;
+        char typeBuf[64];
+        std::snprintf(typeBuf, sizeof(typeBuf), "%s", cfg.type.c_str());
+        if (ImGui::InputText("Interaction type", typeBuf, sizeof(typeBuf))) {
+            cfg.type = typeBuf;
+            changed = true;
+        }
+        int arrangement = static_cast<int>(cfg.arrangement);
+        if (ImGui::BeginCombo(
+                "Arrangement",
+                characterSocialArrangementDisplayName(cfg.arrangement))) {
+            for (int i = 0;
+                 i < static_cast<int>(CharacterSocialArrangement::Count); ++i) {
+                const auto a = static_cast<CharacterSocialArrangement>(i);
+                if (ImGui::Selectable(
+                        characterSocialArrangementDisplayName(a),
+                        i == arrangement)) {
+                    arrangement = i;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (changed) cfg.arrangement =
+            static_cast<CharacterSocialArrangement>(arrangement);
+        changed |= ImGui::Checkbox("Conversation enabled",
+                                   &cfg.conversationEnabled);
+        changed |= ImGui::Checkbox("Auto turn-taking", &cfg.autoTurnTaking);
+        changed |= ImGui::Checkbox("Allow interruptions",
+                                   &cfg.allowInterruptions);
+        changed |= ImGui::SliderFloat("Conversational distance (m)",
+                                      &cfg.conversationalDistance, 0.0f,
+                                      1.80f, "%.2f (0 = profile)");
+        changed |= ImGui::SliderFloat("Personal space (m)",
+                                      &cfg.personalSpace, 0.0f, 1.20f,
+                                      "%.2f (0 = profile)");
+        changed |= ImGui::SliderFloat("Turn duration (s)",
+                                      &cfg.turnDuration, 1.0f, 12.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Greeting duration (s)",
+                                      &cfg.greetingDuration, 0.6f, 4.0f,
+                                      "%.2f");
+        if (changed) controller_->setSocialConfig(cfg);
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Attention, actions and greetings",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        int attention = static_cast<int>(selectedSample.attention);
+        if (ImGui::BeginCombo(
+                "Attention target",
+                characterSocialAttentionTargetDisplayName(
+                    selectedSample.attention))) {
+            for (int i = 0;
+                 i < static_cast<int>(
+                         CharacterSocialAttentionTarget::Count); ++i) {
+                const auto a = static_cast<CharacterSocialAttentionTarget>(i);
+                if (ImGui::Selectable(
+                        characterSocialAttentionTargetDisplayName(a),
+                        i == attention))
+                    attention = i;
+            }
+            ImGui::EndCombo();
+        }
+        selectedSocialTarget_ = std::clamp(
+            selectedSocialTarget_, 0,
+            static_cast<int>(participantCount) - 1);
+        const uint32_t targetId = controller_->socialRuntime().participantId(
+            static_cast<uint32_t>(selectedSocialTarget_));
+        if (ImGui::Button("Set Attention")) {
+            controller_->setSocialParticipantAttention(
+                static_cast<size_t>(selectedSocialParticipant_),
+                static_cast<CharacterSocialAttentionTarget>(attention),
+                targetId);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Attention Override")) {
+            controller_->socialRuntime().clearParticipantAttentionOverride(
+                controller_->socialRuntime().participantId(
+                    static_cast<uint32_t>(selectedSocialParticipant_)));
+            controller_->resetSocial();
+        }
+
+        int gesture = static_cast<int>(selectedSample.gesture);
+        if (ImGui::BeginCombo(
+                "Gesture",
+                characterSocialGestureDisplayName(
+                    static_cast<CharacterSocialGesture>(gesture)))) {
+            for (int i = 0;
+                 i < static_cast<int>(CharacterSocialGesture::Count); ++i) {
+                const auto g = static_cast<CharacterSocialGesture>(i);
+                if (ImGui::Selectable(characterSocialGestureDisplayName(g),
+                                      i == gesture))
+                    gesture = i;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Trigger Gesture")) {
+            controller_->triggerSocialGesture(
+                static_cast<size_t>(selectedSocialParticipant_),
+                static_cast<CharacterSocialGesture>(gesture));
+        }
+        ImGui::SameLine();
+        int greeting = static_cast<int>(
+            selectedConfig.profile.greetingStyle);
+        if (ImGui::BeginCombo(
+                "Greeting style",
+                characterSocialGreetingStyleDisplayName(
+                    static_cast<CharacterSocialGreetingStyle>(greeting)))) {
+            for (int i = 0;
+                 i < static_cast<int>(
+                         CharacterSocialGreetingStyle::Count); ++i) {
+                const auto g = static_cast<CharacterSocialGreetingStyle>(i);
+                if (ImGui::Selectable(
+                        characterSocialGreetingStyleDisplayName(g),
+                        i == greeting))
+                    greeting = i;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Trigger Greeting")) {
+            controller_->triggerSocialGreeting(
+                static_cast<size_t>(selectedSocialParticipant_), targetId,
+                static_cast<CharacterSocialGreetingStyle>(greeting));
+        }
+        int expression = static_cast<int>(selectedSample.expression);
+        if (ImGui::BeginCombo(
+                "Expression",
+                characterSocialExpressionDisplayName(
+                    static_cast<CharacterSocialExpression>(expression)))) {
+            for (int i = 0;
+                 i < static_cast<int>(CharacterSocialExpression::Count); ++i) {
+                const auto e = static_cast<CharacterSocialExpression>(i);
+                if (ImGui::Selectable(
+                        characterSocialExpressionDisplayName(e),
+                        i == expression))
+                    expression = i;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Set Expression")) {
+            controller_->setSocialParticipantExpression(
+                static_cast<size_t>(selectedSocialParticipant_),
+                static_cast<CharacterSocialExpression>(expression));
+        }
+        ImGui::SameLine();
+        int action = static_cast<int>(CharacterSocialAction::ApproachPerson);
+        if (ImGui::BeginCombo(
+                "Action",
+                characterSocialActionDisplayName(
+                    static_cast<CharacterSocialAction>(action)))) {
+            for (int i = 0;
+                 i < static_cast<int>(CharacterSocialAction::Count); ++i) {
+                const auto a = static_cast<CharacterSocialAction>(i);
+                if (ImGui::Selectable(characterSocialActionDisplayName(a),
+                                      i == action))
+                    action = i;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Run Action")) {
+            controller_->triggerSocialAction(
+                static_cast<size_t>(selectedSocialParticipant_),
+                static_cast<CharacterSocialAction>(action), targetId, 0u);
+        }
+        if (ImGui::Button("Start Conversation")) {
+            controller_->startSocialConversation(
+                controller_->socialRuntime().participantId(
+                    static_cast<uint32_t>(selectedSocialParticipant_)));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop Conversation"))
+            controller_->stopSocialConversation();
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Behavioural variation",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        CharacterSocialProfile profile = selectedConfig.profile;
+        bool changed = false;
+        changed |= ImGui::SliderFloat("Gaze frequency",
+                                      &profile.gazeFrequency, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Gesture frequency",
+                                      &profile.gestureFrequency, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Conversational distance (profile)",
+                                      &profile.conversationalDistance, 0.45f,
+                                      1.80f, "%.2f m");
+        changed |= ImGui::SliderFloat("Personal space (profile)",
+                                      &profile.personalSpace, 0.35f, 1.20f,
+                                      "%.2f m");
+        changed |= ImGui::SliderFloat("Head movement",
+                                      &profile.headMovement, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Postural variation",
+                                      &profile.posturalVariation, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Expression intensity",
+                                      &profile.expressionIntensity, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Response time",
+                                      &profile.responseTime, 0.10f, 1.20f,
+                                      "%.2f s");
+        changed |= ImGui::SliderFloat("Greeting enthusiasm",
+                                      &profile.greetingEnthusiasm, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Eye-contact preference",
+                                      &profile.eyeContactPreference, 0.0f,
+                                      1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("Blink rate (Hz)",
+                                      &profile.blinkRate, 0.12f, 0.70f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Approach speed scale",
+                                      &profile.approachSpeedScale, 0.50f,
+                                      1.40f, "%.2f");
+        changed |= ImGui::SliderFloat("Interruption sensitivity",
+                                      &profile.interruptionSensitivity, 0.0f,
+                                      1.0f, "%.2f");
+        int seed = static_cast<int>(profile.variationSeed);
+        if (ImGui::InputInt("Variation seed", &seed)) {
+            profile.variationSeed = static_cast<uint32_t>(
+                std::max(0, seed));
+            changed = true;
+        }
+        int style = static_cast<int>(profile.greetingStyle);
+        if (ImGui::BeginCombo(
+                "Greeting style (profile)",
+                characterSocialGreetingStyleDisplayName(
+                    static_cast<CharacterSocialGreetingStyle>(style)))) {
+            for (int i = 0;
+                 i < static_cast<int>(
+                         CharacterSocialGreetingStyle::Count); ++i) {
+                const auto g = static_cast<CharacterSocialGreetingStyle>(i);
+                if (ImGui::Selectable(
+                        characterSocialGreetingStyleDisplayName(g),
+                        i == style)) {
+                    style = i;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (changed) {
+            profile.greetingStyle =
+                static_cast<CharacterSocialGreetingStyle>(style);
+            profile.sanitize();
+            controller_->setSocialParticipantProfile(
+                static_cast<size_t>(selectedSocialParticipant_), profile);
+        }
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Debug visualization",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        CharacterSocialInteractionConfig cfg = controller_->socialConfig();
+        bool changed = false;
+        changed |= ImGui::Checkbox("Gaze targets", &socialShowGaze_);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Relationships",
+                                   &socialShowRelationships_);
+        changed |= ImGui::Checkbox("Personal-space regions",
+                                   &socialShowPersonalSpace_);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Active constraints",
+                                   &socialShowConstraints_);
+        if (changed) {
+            cfg.debugGaze = socialShowGaze_;
+            cfg.debugRelationships = socialShowRelationships_;
+            cfg.debugPersonalSpace = socialShowPersonalSpace_;
+            cfg.debugConstraints = socialShowConstraints_;
+            controller_->setSocialConfig(cfg);
+        }
+        CharacterSocialDebugOverlay overlay;
+        controller_->buildSocialDebugOverlay(overlay);
+        const ImVec2 canvasSize(520.0f, 260.0f);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(origin,
+                            ImVec2(origin.x + canvasSize.x,
+                                   origin.y + canvasSize.y),
+                            IM_COL32(18, 22, 28, 255));
+        draw->AddRect(origin,
+                      ImVec2(origin.x + canvasSize.x,
+                             origin.y + canvasSize.y),
+                      IM_COL32(80, 90, 105, 255));
+        float minX = 1.0e9f, maxX = -1.0e9f, minZ = 1.0e9f, maxZ = -1.0e9f;
+        auto include = [&](const glm::vec3& p) {
+            minX = std::min(minX, p.x);
+            maxX = std::max(maxX, p.x);
+            minZ = std::min(minZ, p.z);
+            maxZ = std::max(maxZ, p.z);
+        };
+        for (uint32_t i = 0; i < participantCount; ++i) {
+            const auto& s = controller_->socialSample(i);
+            include(s.rootPosition);
+            include(s.attentionPoint);
+        }
+        if (maxX - minX < 0.5f) { minX -= 1.5f; maxX += 1.5f; }
+        if (maxZ - minZ < 0.5f) { minZ -= 1.5f; maxZ += 1.5f; }
+        const float span = std::max(maxX - minX, maxZ - minZ) + 0.8f;
+        const float cx = (minX + maxX) * 0.5f;
+        const float cz = (minZ + maxZ) * 0.5f;
+        const float scale = std::min(canvasSize.x, canvasSize.y) / span;
+        auto toScreen = [&](const glm::vec3& p) {
+            return ImVec2(origin.x + canvasSize.x * 0.5f +
+                              (p.x - cx) * scale,
+                          origin.y + canvasSize.y * 0.5f +
+                              (p.z - cz) * scale);
+        };
+        for (const CharacterSocialDebugPrimitive& prim :
+             overlay.primitives) {
+            const ImU32 col = prim.color;
+            if (prim.kind == CharacterSocialDebugPrimitive::Kind::Line) {
+                draw->AddLine(toScreen(prim.a), toScreen(prim.b), col,
+                              prim.width);
+            } else if (prim.kind ==
+                       CharacterSocialDebugPrimitive::Kind::Circle) {
+                const ImVec2 c = toScreen(prim.a);
+                draw->AddCircle(c, prim.radius * scale, col, 32,
+                                prim.width);
+            } else {
+                draw->AddCircleFilled(toScreen(prim.a),
+                                      std::max(2.0f, prim.radius * scale),
+                                      col);
+            }
+        }
+        for (uint32_t i = 0; i < participantCount; ++i) {
+            const auto& s = controller_->socialSample(i);
+            const ImVec2 p = toScreen(s.rootPosition);
+            const ImU32 col = i == static_cast<uint32_t>(
+                                      selectedSocialParticipant_)
+                ? IM_COL32(255, 235, 120, 255)
+                : IM_COL32(120, 200, 255, 255);
+            draw->AddCircleFilled(p, 6.0f, col);
+            draw->AddText(ImVec2(p.x + 8.0f, p.y - 8.0f), col,
+                          controller_->socialRuntime()
+                              .participantConfig(i).name.c_str());
+        }
+        ImGui::Dummy(canvasSize);
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Social runtime diagnostics");
+    const CharacterSocialRuntime& rt = controller_->socialRuntime();
+    ImGui::Text("Enabled: %s  Paused: %s  Sim %.3f s  Steps %llu  "
+                "Participants %u",
+                controller_->socialEnabled() ? "yes" : "no",
+                rt.paused() ? "yes" : "no", rt.simulationTime(),
+                static_cast<unsigned long long>(rt.stepCount()),
+                rt.participantCount());
+    ImGui::Text("Conversation %s  Speaker %u  Contacts %u  Gaze %u  "
+                "Events %u",
+                rt.conversationActive() ? "active" : "idle",
+                rt.activeSpeakerId(), rt.activeContactCount(),
+                rt.activeGazeCount(), rt.eventCount());
+    ImGui::Text("Max hand penetration %.4f m  Max body overlap %.3f m  "
+                "Min personal space %.3f m",
+                rt.maxHandPenetration(), rt.maxBodyOverlap(),
+                rt.minPersonalSpace());
+    ImGui::Text("Selected: %s  Phase %s  Intent %s  Expression %s  "
+                "Gesture %s",
+                selectedLabel.c_str(),
+                characterSocialPhaseDisplayName(selectedSample.phase),
+                characterSocialIntentDisplayName(selectedSample.intent),
+                characterSocialExpressionDisplayName(
+                    selectedSample.expression),
+                characterSocialGestureDisplayName(selectedSample.gesture));
+    ImGui::Text("Gaze (%.1f, %.1f) deg  Head (%.1f, %.1f) deg  "
+                "Eye contact %s (%.2f)  Contact %s",
+                selectedSample.gazeYawDeg, selectedSample.gazePitchDeg,
+                selectedSample.headYawDeg, selectedSample.headPitchDeg,
+                selectedSample.eyeContact ? "yes" : "no",
+                selectedSample.eyeContactBlend,
+                selectedSample.contactActive ? "yes" : "no");
+    ImGui::Text("Personal space %.2f m (desired %.2f m)  Violation %.3f m  "
+                "Blink L/R %.2f/%.2f  Gesture blend %.2f",
+                selectedSample.personalSpaceDistance,
+                selectedSample.desiredDistance,
+                selectedSample.personalSpaceViolation,
+                selectedSample.blinkLeft, selectedSample.blinkRight,
+                selectedSample.gestureBlend);
 }
 
 void HumanCharacterStudioWidget::renderAnatomyExplorer() {

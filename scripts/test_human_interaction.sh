@@ -83,6 +83,7 @@ MAPFILE="$BUILD_DIR/sources.txt"
     ls src/geometry/physics/SdfContactSolver.cpp
     ls src/geometry/physics/SdfBrickWallSdf.cpp
     printf '%s\n' "${WORLD_CHARACTER_SRCS[@]}"
+    ls src/world/characters/CharacterSocial*.cpp
     printf '%s\n' "${CORE_ANIM_SRCS[@]}"
     ls src/core/settings/document/*.cpp
     printf '%s\n' \

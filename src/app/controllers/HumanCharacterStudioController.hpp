@@ -37,6 +37,16 @@
 #include "src/world/characters/CharacterInteractionSample.hpp"
 #include "src/world/characters/CharacterLocomotionIntent.hpp"
 #include "src/world/characters/CharacterLocomotionSample.hpp"
+#include "src/world/characters/CharacterSocialAction.hpp"
+#include "src/world/characters/CharacterSocialDebugOverlay.hpp"
+#include "src/world/characters/CharacterSocialEvent.hpp"
+#include "src/world/characters/CharacterSocialExpression.hpp"
+#include "src/world/characters/CharacterSocialGesture.hpp"
+#include "src/core/character/CharacterSocialGreetingStyle.hpp"
+#include "src/world/characters/CharacterSocialInteractionConfig.hpp"
+#include "src/world/characters/CharacterSocialParticipantConfig.hpp"
+#include "src/world/characters/CharacterSocialRuntime.hpp"
+#include "src/world/characters/CharacterSocialSpeechCue.hpp"
 
 class SceneDocument;
 
@@ -131,6 +141,54 @@ public:
         return locomotionSample_;
     }
 
+    // Multi-character social interaction runtime and authoring controls.
+    CharacterSocialRuntime& socialRuntime() { return socialRuntime_; }
+    const CharacterSocialRuntime& socialRuntime() const {
+        return socialRuntime_;
+    }
+    bool socialConfigured() const { return socialRuntime_.configured(); }
+    bool socialEnabled() const { return socialEnabled_; }
+    bool setSocialEnabled(bool enabled);
+    bool socialPaused() const { return socialRuntime_.paused(); }
+    void setSocialPaused(bool paused);
+    bool resetSocial();
+    bool seekSocial(double animationTimeSeconds);
+    uint32_t socialParticipantCount() const {
+        return 1u + static_cast<uint32_t>(socialCharacters_.size());
+    }
+    const CharacterInstance& socialCharacter(size_t index) const;
+    CharacterInstance& socialCharacter(size_t index);
+    const CharacterAnatomyProfile& socialProfile(size_t index) const;
+    const CharacterSocialSample& socialSample(size_t index) const;
+    const CharacterSocialParticipantState& socialState(size_t index) const;
+    const CharacterSocialInteractionConfig& socialConfig() const {
+        return socialConfig_;
+    }
+    void setSocialConfig(const CharacterSocialInteractionConfig& config);
+    bool setSocialParticipantProfile(size_t index,
+                                     const CharacterSocialProfile& profile);
+    bool triggerSocialAction(size_t participantIndex,
+                             CharacterSocialAction action,
+                             uint32_t targetId = 0u,
+                             uint32_t objectId = 0u);
+    bool triggerSocialGesture(size_t participantIndex,
+                              CharacterSocialGesture gesture);
+    bool triggerSocialGreeting(size_t participantIndex, uint32_t targetId,
+                               CharacterSocialGreetingStyle style);
+    bool setSocialParticipantAttention(
+        size_t participantIndex, CharacterSocialAttentionTarget target,
+        uint32_t targetId = 0u);
+    bool setSocialParticipantExpression(
+        size_t participantIndex, CharacterSocialExpression expression);
+    bool setSocialConversationEnabled(bool enabled);
+    bool startSocialConversation(uint32_t speakerId = 0u);
+    bool stopSocialConversation();
+    bool buildSocialDebugOverlay(CharacterSocialDebugOverlay& out) const;
+    bool socialCharacterActive(size_t index) const;
+    void setSocialCharacterActive(size_t index, bool active);
+    bool addSocialParticipant(const CharacterSocialParticipantConfig& config);
+    bool removeLastSocialParticipant();
+
     // Applies Character.* timeline values (stable semantic property ids).
     void applyAnimationValues(
         const std::unordered_map<std::string, AnimationValue>& values);
@@ -208,6 +266,15 @@ private:
     void rebuildBodies();
     void updateDiagnostics();
     void refreshAfterEdit();
+    void configureSocial(const SceneDocument* document);
+    void applySocialRuntimeToCharacters();
+    void refreshSocialPose();
+    void applySocialParticipantValues(uint32_t participantIndex,
+                                      const std::string& suffix,
+                                      const AnimationValue& value,
+                                      bool& poseChanged,
+                                      bool& profileChanged,
+                                      uint64_t& dirtyMask);
     bool initializeLocomotion();
     void applyLocomotionSampleToPose();
     void applyLocomotionActivation(
@@ -248,6 +315,19 @@ private:
     std::unordered_map<uint32_t, CharacterInteractionObjectState>
         interactionObjectOverrides_;
     bool locomotionEnabled_ = false;
+
+    // Multi-character social interaction state.
+    std::vector<CharacterInstance> socialCharacters_;
+    std::vector<CharacterAnatomyProfile> socialEditProfiles_;
+    std::vector<CharacterSocialParticipantConfig> socialParticipantConfigs_;
+    std::vector<bool> socialCharacterActive_;
+    std::vector<uint64_t> socialFaceHashes_;
+    CharacterSocialInteractionConfig socialConfig_;
+    CharacterSocialRuntime socialRuntime_;
+    std::vector<CharacterSocialSpeechCue> socialSpeechCues_;
+    std::vector<CharacterSocialEvent> socialEvents_;
+    std::unordered_map<std::string, AnimationValue> socialPlaybackMeta_;
+    bool socialEnabled_ = false;
 
     MuscleActivationState activation_;
     std::unordered_map<std::string, float> activationChannelValues_;

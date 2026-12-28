@@ -80,3 +80,34 @@ Application-level controllers and CPU helpers composed by `MyApp`.
 - Every completed MP4 encode calls `writeMp4ExportStats()` and writes `<video basename>.json` (`format: "vulkan-mp4-stats"`, version 1) with render/encode timing, mean frame ms/fps, process resident memory, GPU heap usage/budget, total octree nodes/memory and per-layer octree/impostor/foliage stats.
 - Autotest/cinematic projects are saved under `assets/animations/` by default (`VULKAN_ANIMATION_PROJECT_OUTPUT` overrides), with `scene.path`/`sceneRecipe.sceneConfiguration.sourceScene` pointing at `assets/scenes/<scene>.vkscene`; MP4s/manifests remain under `VULKAN_ANIMATION_OUTPUT` (`output/animations`).
 - `AnimationAppSceneHost::hostReset()` applies weather first and then explicit `initialEnvironment` blocks (including cloud `raymarchSteps`/`lightSteps`, dust and optional volumetric sunlight), and resolves dynamic layer ids given as numeric strings while adding by name idempotently. Every cinematic/autotest project, including the Football Stadium flyby, the Madeira river cinematic (`MadeiraCinematicProject`, `VULKAN_ANIMATION_AUTOTEST=madeira_river|madeira-river|madeira_cinematic|madeira-cinematic`) and the stadium human-walk cinematic (`StadiumHumanWalkProject`, `VULKAN_ANIMATION_AUTOTEST=stadium_human_walk|stadium-human-walk|stadium_walk|stadium-walk|football_stadium_human_walk|football-stadium-human-walk`), keeps the default single bottom-left 480 px tall transparent VP9-alpha WebM `branding-banner` overlay (authored sky/atmosphere/clouds remain) and exports new `*_banner.mp4` videos; legacy clean MP4s stay untouched. The Madeira mode waits for `MyApp::sceneForestAssetsReady()` (late-bound scene forest assets/revision settled) before starting the offline renderer.
+
+## Social interaction integration
+
+`HumanCharacterStudioController` parses `sceneConfiguration.social` through
+`CharacterSocialRuntime::parseSceneConfiguration`, creates additional
+`CharacterInstance`s (up to 16 participants; up to four packed GPU character
+fields within the 65,536-word buffer), and packs each active character's
+combined SDF field and 212-word skin sidecar into one shared
+`characterSdfWords()` buffer with independent field offsets. It owns a
+`CharacterSocialRuntime` and exposes `socialRuntime()`, `socialConfigured()`,
+`socialEnabled()/setSocialEnabled()`, `socialPaused()/setSocialPaused()`,
+`resetSocial()`, `seekSocial()`, `socialParticipantCount()`,
+`socialCharacter(index)`, `socialProfile(index)`, `socialSample(index)`,
+`socialState(index)`, `socialConfig()/setSocialConfig()`,
+`setSocialParticipantProfile()`, `triggerSocialAction()`,
+`triggerSocialGesture()`, `triggerSocialGreeting()`,
+`setSocialParticipantAttention()`, `setSocialParticipantExpression()`,
+`setSocialConversationEnabled()`, `startSocialConversation()`,
+`stopSocialConversation()`, `buildSocialDebugOverlay()`,
+`socialCharacterActive()/setSocialCharacterActive()`,
+`addSocialParticipant()` and `removeLastSocialParticipant()`.
+
+`applyAnimationValues()` handles primary `Character.*` tracks plus
+`Character.Social.*` metadata/controls and additional
+`Character.Social.Participant.<n>.*` tracks (Active, root/pelvis, all bone
+rotations, all 47 facial actions, gaze/blink/jaw and social metadata). Baked
+playback sets `Character.Social.Enabled=false` so the live runtime does not
+overwrite recorded tracks. `update()` advances the social runtime when enabled
+and refreshes all active character deformers/bodies. `CharacterDiagnostics`
+includes social enabled/participant/contact/penetration/overlap/personal-space/
+gaze/event/phase/expression/gesture/attention/eye-contact fields.

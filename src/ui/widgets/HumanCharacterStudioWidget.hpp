@@ -38,6 +38,7 @@ private:
     void renderBiomechanicsEditor();
     void renderLocomotionEditor();
     void renderInteractionEditor();
+    void renderSocialEditor();
     void renderAnatomyExplorer();
     void renderValidationCameras();
     void renderDiagnostics();
@@ -58,4 +59,16 @@ private:
     float locomotionSeekTime_ = 0.0f;
     float interactionSeekTime_ = 0.0f;
     int selectedInteractionObject_ = 0;
+    float socialSeekTime_ = 0.0f;
+    int selectedSocialParticipant_ = 0;
+    int selectedSocialTarget_ = 0;
+    int selectedSocialGesture_ = 0;
+    int selectedSocialGreeting_ = 0;
+    int selectedSocialExpression_ = 0;
+    int selectedSocialAttention_ = 0;
+    int selectedSocialAction_ = 0;
+    bool socialShowGaze_ = true;
+    bool socialShowRelationships_ = true;
+    bool socialShowPersonalSpace_ = true;
+    bool socialShowConstraints_ = true;
 };

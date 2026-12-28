@@ -30,6 +30,7 @@
 #include "src/core/character/CharacterGaitParameters.hpp"
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
 #include "src/world/characters/HumanEnvironmentInteractionValidationProject.hpp"
+#include "src/world/characters/HumanSocialInteractionValidationProject.hpp"
 #include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
@@ -3973,7 +3974,8 @@ bool MyApp::activeSceneIsHumanCharacter() const {
            (type->id == scene::kHumanCharacterType ||
             type->id == HumanAnatomyValidationProject::kSceneTypeId ||
             type->id == HumanLocomotionValidationProject::kSceneTypeId ||
-            type->id == HumanEnvironmentInteractionValidationProject::kSceneTypeId);
+            type->id == HumanEnvironmentInteractionValidationProject::kSceneTypeId ||
+            type->id == HumanSocialInteractionValidationProject::kSceneTypeId);
 }
 
 bool MyApp::activeSceneHasHumanCharacter() const {
@@ -6631,6 +6633,8 @@ void MyApp::checkAnimationAutoTest() {
             wantedType = HumanLocomotionValidationProject::kSceneTypeId;
         else if (HumanEnvironmentInteractionValidationProject::isAutotestMode(mode))
             wantedType = HumanEnvironmentInteractionValidationProject::kSceneTypeId;
+        else if (HumanSocialInteractionValidationProject::isAutotestMode(mode))
+            wantedType = HumanSocialInteractionValidationProject::kSceneTypeId;
         else if (mode == "human_walk" || mode == "human-walk" ||
                  mode == "human_character_walk" ||
                  mode == "human_character_walk_in_place" ||
@@ -6799,6 +6803,7 @@ void MyApp::startPendingAnimationAutoTest() {
          HumanAnatomyValidationProject::isAutotestMode(mode) ||
          HumanLocomotionValidationProject::isAutotestMode(mode) ||
          HumanEnvironmentInteractionValidationProject::isAutotestMode(mode) ||
+         HumanSocialInteractionValidationProject::isAutotestMode(mode) ||
          MadeiraCinematicProject::isAutotestMode(mode) ||
          StadiumHumanWalkProject::isAutotestMode(mode))
             ? SettingsDocument::loadActive().animationOutputDirectory()
@@ -7433,6 +7438,123 @@ void MyApp::startPendingAnimationAutoTest() {
             : animationStudio_->startRenderAllSequences(false);
         if (!started) {
             std::cout << "[AnimationStudioTest] interaction validation start render failed: "
+                      << animationStudio_->lastErrorMessage() << std::endl;
+            animationAutoTestEnabled_ = false;
+            requestClose();
+        }
+        return;
+    }
+    if (HumanSocialInteractionValidationProject::isAutotestMode(mode)) {
+        const uint32_t socialW = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_WIDTH", 1280)));
+        const uint32_t socialH = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_HEIGHT", 720)));
+        RenderSettings rs =
+            HumanSocialInteractionValidationProject::defaultRenderSettings(
+                outDir);
+        rs.width = socialW;
+        rs.height = socialH;
+        applyPreviewOverride(rs);
+        const std::string scenePath =
+            SettingsDocument::loadActive().documentPath(
+                SettingsDocumentKind::Scene,
+                HumanSocialInteractionValidationProject::kSceneFileName);
+        animationStudio_->project() =
+            HumanSocialInteractionValidationProject::buildProject(
+                scenePath, rs);
+        AnimationProject& project = animationStudio_->project();
+        if (project.sequences.empty()) {
+            std::cout << "[AnimationStudioTest] social validation project build failed\n";
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        int requestedSequence = -1;
+        const std::string sequenceKey =
+            envStr("VULKAN_HUMAN_SOCIAL_SEQUENCE", "");
+        if (!sequenceKey.empty()) {
+            const auto& keys =
+                HumanSocialInteractionValidationProject::sequenceKeys();
+            for (size_t i = 0; i < keys.size(); ++i) {
+                if (keys[i] == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+                if (std::to_string(i) == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (requestedSequence < 0) {
+                std::cout << "[AnimationStudioTest] unknown social validation sequence: "
+                          << sequenceKey << std::endl;
+                animationAutoTestEnabled_ = false;
+                requestClose();
+                return;
+            }
+        }
+        if (requestedSequence >= 0)
+            project.activeSequenceIndex = requestedSequence;
+        else
+            project.activeSequenceIndex = 0;
+        animationStudio_->configureClockForActiveSequence();
+        animationStudio_->clock().setFrame(0);
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+        if (envInt("VULKAN_HUMAN_SOCIAL_STILLS", 0) != 0) {
+            const auto& stillTimes =
+                HumanSocialInteractionValidationProject::sequenceStillTimes();
+            for (size_t i = 0; i < project.sequences.size(); ++i) {
+                RenderSettings& seqRs = project.sequences[i].renderSettings;
+                const int lastFrame = std::max(
+                    0, static_cast<int>(std::lround(
+                           project.sequences[i].durationSeconds *
+                           HumanSocialInteractionValidationProject::kFrameRate)) - 1);
+                const double stillTime = i < stillTimes.size()
+                    ? stillTimes[i]
+                    : project.sequences[i].durationSeconds * 0.55;
+                const int frame = std::clamp(
+                    static_cast<int>(std::lround(
+                        stillTime *
+                        HumanSocialInteractionValidationProject::kFrameRate)),
+                    0, lastFrame);
+                seqRs.outputMode = OutputMode::ImageSequence;
+                seqRs.frameRangeAll = false;
+                seqRs.frameStart = frame;
+                seqRs.frameEnd = frame;
+                seqRs.keepImageSequence = true;
+                seqRs.imageFormat = ImageFormat::Png;
+            }
+            std::cout << "[AnimationStudioTest] social validation stills mode: "
+                      << project.sequences.size() << " single-frame captures"
+                      << std::endl;
+        }
+        const std::string projectPath =
+            outDir + "/" +
+            HumanSocialInteractionValidationProject::kProjectFileName;
+        std::string saveErr;
+        if (!project.saveToFile(projectPath, &saveErr)) {
+            std::cout << "[AnimationStudioTest] social validation save failed: "
+                      << saveErr << std::endl;
+        }
+        std::cout << "[AnimationStudioTest] saved social validation project: "
+                  << projectPath << " sequences=" << project.sequences.size()
+                  << " sequence=\""
+                  << (requestedSequence >= 0
+                          ? HumanSocialInteractionValidationProject::
+                                sequenceKeys()[static_cast<size_t>(
+                                    requestedSequence)]
+                          : std::string("all"))
+                  << "\" fps="
+                  << HumanSocialInteractionValidationProject::kFrameRate
+                  << std::endl;
+        animationAutoTestStarted_ = true;
+        animationAutoTestPendingStart_ = false;
+        const bool started = requestedSequence >= 0
+            ? animationStudio_->startRenderSequence(requestedSequence, false)
+            : animationStudio_->startRenderAllSequences(false);
+        if (!started) {
+            std::cout << "[AnimationStudioTest] social validation start render failed: "
                       << animationStudio_->lastErrorMessage() << std::endl;
             animationAutoTestEnabled_ = false;
             requestClose();
