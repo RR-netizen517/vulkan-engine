@@ -10,7 +10,7 @@
 \usepackage{amsmath}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
-\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+\hypersetup{pdftitle={Vulkan Engine - Human-to-Human Voice, Speech, Lip-Synchronization and Vocal Expression Upgrade},pdfauthor={Henrique Lopes Rocha},colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
 \lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,frame=single,backgroundcolor=\color{gray!6}}
 \newcommand{\code}[1]{\texttt{\small #1}}
 \newcommand{\fpath}[1]{\texttt{\small #1}}
@@ -307,7 +307,7 @@ also rendered as an MP4 with its synchronized speech audio track when
 \code{VULKAN\_HUMAN\_VOICE\_AUDIO=1} is set.
 
 \section{Performance and tests}
-The CPU benchmark (\fpath{scripts/bench_human_voice.sh}, 9 runs, 240
+The CPU benchmark (\fpath{scripts/bench\_human\_voice.sh}, 9 runs, 240
 steps/run) measured on the RADV test host:
 \begin{center}
 \begin{tabular}{lr}
@@ -329,9 +329,9 @@ Process RSS & 28.0\,MB \\
 Synthesis is asynchronous and cache hits are cheap; fixed-step facial/body
 animation costs are well below a millisecond even at 16 participants.
 
-Automated CPU contracts: \fpath{scripts/test_human_voice.sh} runs
-\code{human_voice_test} (\textbf{246 checks, 0 failures}) and
-\code{human_voice_studio_test} (\textbf{79 checks, 0 failures}), covering
+Automated CPU contracts: \fpath{scripts/test\_human\_voice.sh} runs
+\code{human\_voice\_test} (\textbf{246 checks, 0 failures}) and
+\code{human\_voice\_studio\_test} (\textbf{79 checks, 0 failures}), covering
 voice profile serialization/library, text normalization, pronunciation
 dictionary, English/Portuguese phoneme mapping, viseme mapping,
 interpolation/coarticulation, provider integration, WAV round-trip, cache
@@ -382,11 +382,11 @@ audio fallback, timing JSON). Character: \fpath{CharacterDefinition.*},
 \fpath{MiniaudioMicrophoneCapture.*}. Animation: \fpath{SpeechClip.hpp},
 \fpath{SpeechTrack.hpp}, \fpath{AnimationProject.*}. Validation:
 \fpath{assets/scenes/human-voice-speech-validation.vkscene}. Tests/scripts:
-\fpath{tests/human_voice_test.cpp},
-\fpath{tests/human_voice_studio_test.cpp},
-\fpath{tests/human_voice_benchmark.cpp},
-\fpath{scripts/test_human_voice.sh},
-\fpath{scripts/bench_human_voice.sh}. Documentation: this report,
+\fpath{tests/human\_voice\_test.cpp},
+\fpath{tests/human\_voice\_studio\_test.cpp},
+\fpath{tests/human\_voice\_benchmark.cpp},
+\fpath{scripts/test\_human\_voice.sh},
+\fpath{scripts/bench\_human\_voice.sh}. Documentation: this report,
 \fpath{docs/specs/human-voice-and-speech.md}, folder README/API files and
 handbook chapters/appendices/decision register (ADR-47).
 
