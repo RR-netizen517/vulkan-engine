@@ -46,3 +46,10 @@ namespaces; one public type per header.
 
 
 `AnimationPropertyRegistry` also registers `Character.Interaction.*` channels (`Enabled`, `Paused`, `TargetObjectId`, `LeftObjectId`, `RightObjectId`, `UseLeftHand`, `UseRightHand`, `TwoHanded`, `GraspFamily`, `Action`, `ContactActive`, `GraspActive`, `ReleaseRequested`, `HasReachTarget`, `ReachTarget`, `InteractionStrength`, `ObjectMassScale`, `EnvironmentalContact`, `EnvironmentalObjectId`, `HeldObjectId`, `GraspStable`, `LoadKg`, `BalanceMargin`, `ContactCount`, `ReachErrorLeft`, `ReachErrorRight`); dynamic object transforms use `Character.Interaction.Object.<id>.Position/Rotation`.
+
+
+`SpeechClip.hpp` and `SpeechTrack.hpp` hold authored/dialogue speech metadata
+(text, voice profile reference, audio path, timing/visemes, dialogue events,
+viseme intensity) under `AnimationProject::speechTracks`; they are serialized
+in `.vkanim` and used by Animation Studio speech authoring and deterministic
+playback. See `docs/specs/human-voice-and-speech.md`.

@@ -96,6 +96,16 @@ struct FacialParameters {
     float speak = 0.0f;
     float chew = 0.0f;
 
+    // Speech articulation controls driven by the phoneme/viseme timeline.
+    // Defaults are zero so legacy profiles and geometry are unchanged.
+    float speechLipContact = 0.0f;      // bilabial closure / lip-to-lip contact
+    float speechLabiodental = 0.0f;     // lower lip toward upper teeth
+    float speechTongueHeight = 0.0f;    // tongue body elevation toward palate
+    float speechTongueTip = 0.0f;       // tongue tip forward/alveolar
+    float speechTongueRetract = 0.0f;   // tongue body retraction
+    float speechTongueExtension = 0.0f; // tongue protrusion through opening
+    float speechTeethVisible = 0.0f;    // upper/lower lip retraction
+
     // Structured continuous facial actions (bilateral where appropriate).
     // Each value is in [0, 1]; presets compose these controls and geometry /
     // muscle activation derive from them. Legacy muscle-group fields above

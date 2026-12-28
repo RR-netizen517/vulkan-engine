@@ -8,6 +8,7 @@
 #include "src/core/character/CharacterSkeleton.hpp"
 #include "src/core/character/GeometryTemplateKey.hpp"
 #include "src/core/io/GeoJsonValue.hpp"
+#include "src/core/voice/CharacterVoiceProfile.hpp"
 
 // Persistent character definition: stable identity, proportional metadata,
 // skeletal rest hierarchy, anatomical profile and per-region template
@@ -22,6 +23,7 @@ public:
     float heightScale = 1.0f;
     CharacterSkeleton skeleton;
     CharacterAnatomyProfile anatomy;
+    CharacterVoiceProfile voice;
     std::array<GeometryTemplateKey, kCharacterRegionCount> regionTemplates;
     std::array<bool, kCharacterRegionCount> regionVisible;
 

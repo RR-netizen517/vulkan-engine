@@ -583,6 +583,13 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
     setN(fa, "squint", face.squint);
     setN(fa, "speak", face.speak);
     setN(fa, "chew", face.chew);
+    setN(fa, "speechLipContact", face.speechLipContact);
+    setN(fa, "speechLabiodental", face.speechLabiodental);
+    setN(fa, "speechTongueHeight", face.speechTongueHeight);
+    setN(fa, "speechTongueTip", face.speechTongueTip);
+    setN(fa, "speechTongueRetract", face.speechTongueRetract);
+    setN(fa, "speechTongueExtension", face.speechTongueExtension);
+    setN(fa, "speechTeethVisible", face.speechTeethVisible);
     geojson::Value actions = object();
     for (size_t i = 0; i < kFacialActionCount; ++i) {
         const auto action = static_cast<FacialAction>(i);
@@ -906,6 +913,13 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*fa, "squint", q.squint);
         readN(*fa, "speak", q.speak);
         readN(*fa, "chew", q.chew);
+        readN(*fa, "speechLipContact", q.speechLipContact);
+        readN(*fa, "speechLabiodental", q.speechLabiodental);
+        readN(*fa, "speechTongueHeight", q.speechTongueHeight);
+        readN(*fa, "speechTongueTip", q.speechTongueTip);
+        readN(*fa, "speechTongueRetract", q.speechTongueRetract);
+        readN(*fa, "speechTongueExtension", q.speechTongueExtension);
+        readN(*fa, "speechTeethVisible", q.speechTeethVisible);
         if (const geojson::Value* actions =
                 documentJsonMember(*fa, "actions");
             actions && actions->isObject()) {

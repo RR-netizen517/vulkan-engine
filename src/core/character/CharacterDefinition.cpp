@@ -58,6 +58,8 @@ CharacterDefinition CharacterDefinition::defaultHuman() {
         def.regionVisible[i] = true;
     }
     def.anatomy = CharacterAnatomyProfile::defaultHuman();
+    def.voice = CharacterVoiceProfile{};
+    def.voice.sanitize();
     return def;
 }
 
@@ -71,6 +73,10 @@ bool CharacterDefinition::validate(std::string* error) const {
         return false;
     }
     if (!anatomy.validate(error)) return false;
+    if (!voice.valid()) {
+        if (error) *error = "character voice profile out of range";
+        return false;
+    }
     for (size_t i = 0; i < kCharacterRegionCount; ++i) {
         if (!regionTemplates[i].valid()) {
             if (error) *error = std::string("missing region template for ") +
@@ -125,6 +131,7 @@ geojson::Value CharacterDefinition::toJson() const {
     }
     documentJsonSetMember(out, "regions", std::move(regions));
     documentJsonSetMember(out, "anatomy", anatomy.toJson());
+    documentJsonSetMember(out, "voice", voice.toJson());
     return out;
 }
 
@@ -170,6 +177,14 @@ bool CharacterDefinition::fromJson(const geojson::Value& node,
         std::string anatomyError;
         if (!loaded.anatomy.fromJson(*anatomyNode, &anatomyError)) {
             if (error) *error = "invalid anatomy block: " + anatomyError;
+            return false;
+        }
+    }
+    if (const geojson::Value* voiceNode = documentJsonMember(node, "voice");
+        voiceNode && voiceNode->isObject()) {
+        std::string voiceError;
+        if (!loaded.voice.fromJson(*voiceNode, &voiceError)) {
+            if (error) *error = "invalid voice block: " + voiceError;
             return false;
         }
     }

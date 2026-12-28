@@ -15,6 +15,7 @@
 #include "src/core/animation/AnimationJson.hpp"
 #include "src/core/io/GeoJsonValue.hpp"
 #include "src/core/io/JsonWriter.hpp"
+#include "src/core/voice/SpeechTimingJson.hpp"
 
 namespace {
 
@@ -833,6 +834,121 @@ void writeAudioTrack(JsonWriter& w, const AudioTrack& track) {
     w.endObject();
 }
 
+void writeSpeechTrack(JsonWriter& w, const SpeechTrack& track) {
+    w.beginObject();
+    w.key("name"); w.string(track.name);
+    w.key("muted"); w.boolean(track.muted);
+    w.key("clips");
+    w.beginArray();
+    for (const SpeechClip& clip : track.clips) {
+        w.beginObject();
+        w.key("id"); w.string(clip.id);
+        w.key("participantIndex");
+        w.integer(static_cast<long long>(clip.participantIndex));
+        w.key("text"); w.string(clip.text);
+        w.key("voiceProfileId"); w.string(clip.voiceProfileId);
+        w.key("language"); w.string(clip.language);
+        w.key("provider"); w.string(clip.provider);
+        w.key("audioPath"); w.string(clip.audioPath);
+        w.key("startTime"); w.number(clip.startTime);
+        w.key("duration"); w.number(clip.duration);
+        w.key("expression");
+        w.string(voiceExpressionKey(clip.expression));
+        w.key("interrupt"); w.boolean(clip.interrupt);
+        w.key("overlapAllowed"); w.boolean(clip.overlapAllowed);
+        w.key("cacheHit"); w.boolean(clip.cacheHit);
+        w.key("synthesisLatencyMs"); w.number(clip.synthesisLatencyMs);
+        w.key("visemeIntensity"); w.number(clip.visemeIntensity);
+        w.key("timing");
+        animationWriteJson(w, speechTimingToJson(clip.timing));
+        w.key("events");
+        w.beginArray();
+        for (const SpeechClipEvent& ev : clip.events)
+            animationWriteJson(w, speechClipEventToJson(ev));
+        w.endArray();
+        w.endObject();
+    }
+    w.endArray();
+    w.endObject();
+}
+
+bool readSpeechTrack(const geojson::Value& node, SpeechTrack& track) {
+    if (!node.isObject()) return false;
+    if (const auto* v = node.find("name");
+        v && v->type == geojson::Value::Type::String)
+        track.name = v->string;
+    if (const auto* v = node.find("muted");
+        v && v->type == geojson::Value::Type::Bool)
+        track.muted = v->boolean;
+    if (const auto* arr = node.find("clips"); arr && arr->isArray()) {
+        for (const geojson::Value& cn : arr->array) {
+            if (!cn.isObject()) continue;
+            SpeechClip clip;
+            auto getS = [&](const char* key, std::string& out) -> bool {
+                if (const auto* v = cn.find(key);
+                    v && v->type == geojson::Value::Type::String) {
+                    out = v->string;
+                    return true;
+                }
+                return false;
+            };
+            auto getD = [&](const char* key, double& out) -> bool {
+                if (const auto* v = cn.find(key);
+                    v && v->type == geojson::Value::Type::Number) {
+                    out = v->number;
+                    return true;
+                }
+                return false;
+            };
+            auto getB = [&](const char* key, bool& out) -> bool {
+                if (const auto* v = cn.find(key);
+                    v && v->type == geojson::Value::Type::Bool) {
+                    out = v->boolean;
+                    return true;
+                }
+                return false;
+            };
+            getS("id", clip.id);
+            double participant = 0.0;
+            if (const auto* v = cn.find("participantIndex");
+                v && v->type == geojson::Value::Type::Number)
+                participant = v->number;
+            clip.participantIndex = static_cast<uint32_t>(
+                std::max(0.0, participant));
+            getS("text", clip.text);
+            getS("voiceProfileId", clip.voiceProfileId);
+            getS("language", clip.language);
+            getS("provider", clip.provider);
+            getS("audioPath", clip.audioPath);
+            getD("startTime", clip.startTime);
+            getD("duration", clip.duration);
+            std::string exprKey;
+            if (getS("expression", exprKey))
+                voiceExpressionFromKey(exprKey.c_str(), clip.expression);
+            getB("interrupt", clip.interrupt);
+            getB("overlapAllowed", clip.overlapAllowed);
+            getB("cacheHit", clip.cacheHit);
+            getD("synthesisLatencyMs", clip.synthesisLatencyMs);
+            double visemeIntensity = 1.0;
+            if (getD("visemeIntensity", visemeIntensity))
+                clip.visemeIntensity = static_cast<float>(
+                    std::clamp(visemeIntensity, 0.0, 2.0));
+            if (const auto* timing = cn.find("timing"))
+                speechTimingFromJson(*timing, clip.timing);
+            if (const auto* events = cn.find("events");
+                events && events->isArray()) {
+                for (const geojson::Value& evNode : events->array) {
+                    SpeechClipEvent ev;
+                    if (speechClipEventFromJson(evNode, ev))
+                        clip.events.push_back(std::move(ev));
+                }
+            }
+            track.clips.push_back(std::move(clip));
+        }
+    }
+    return true;
+}
+
 bool readAudioTrack(const geojson::Value& node, AudioTrack& track) {
     if (!node.isObject()) return false;
     if (const auto* v = node.find("name"); v && v->type == geojson::Value::Type::String)
@@ -1091,7 +1207,7 @@ bool knownTopLevelKey(const std::string& key) {
         "format", "compatibilityFormat", "version", "metadata", "name",
         "description", "engineVersion", "createdUtc", "scene", "timeline",
         "frameRate", "duration", "looping", "resolution", "renderSettings",
-        "activeSequence", "sequences", "audioTracks", "sceneRecipe",
+        "activeSequence", "sequences", "audioTracks", "speechTracks", "sceneRecipe",
         "commandLog", "simulation"
     };
     for (const char* known : keys) if (key == known) return true;
@@ -1487,6 +1603,10 @@ std::string AnimationProject::serialize() const {
     w.beginArray();
     for (const AudioTrack& track : audioTracks) writeAudioTrack(w, track);
     w.endArray();
+    w.key("speechTracks");
+    w.beginArray();
+    for (const SpeechTrack& track : speechTracks) writeSpeechTrack(w, track);
+    w.endArray();
     if (extraFields.isObject()) {
         for (const auto& [key, value] : extraFields.object) {
             if (knownTopLevelKey(key)) continue;
@@ -1607,6 +1727,16 @@ bool AnimationProject::deserialize(const std::string& json, std::string* error) 
                 return false;
             }
             loaded.audioTracks.push_back(std::move(track));
+        }
+    }
+    if (const auto* arr = root.find("speechTracks"); arr && arr->isArray()) {
+        for (const geojson::Value& sn : arr->array) {
+            SpeechTrack track;
+            if (!readSpeechTrack(sn, track)) {
+                if (error) *error = "invalid speech track";
+                return false;
+            }
+            loaded.speechTracks.push_back(std::move(track));
         }
     }
     bool hasRecipe = false;

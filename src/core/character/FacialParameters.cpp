@@ -90,6 +90,13 @@ void FacialParameters::sanitize() {
     cw(squint);
     cw(speak);
     cw(chew);
+    cw(speechLipContact);
+    cw(speechLabiodental);
+    cw(speechTongueHeight);
+    cw(speechTongueTip);
+    cw(speechTongueRetract);
+    cw(speechTongueExtension);
+    cw(speechTeethVisible);
     for (float& action : facialActions) cw(action);
 }
 
@@ -157,6 +164,13 @@ bool FacialParameters::valid() const {
            eq(copy.blinkRight, blinkRight) && eq(copy.jawOpen, jawOpen) &&
            eq(copy.squint, squint) && eq(copy.speak, speak) &&
            eq(copy.chew, chew) &&
+           eq(copy.speechLipContact, speechLipContact) &&
+           eq(copy.speechLabiodental, speechLabiodental) &&
+           eq(copy.speechTongueHeight, speechTongueHeight) &&
+           eq(copy.speechTongueTip, speechTongueTip) &&
+           eq(copy.speechTongueRetract, speechTongueRetract) &&
+           eq(copy.speechTongueExtension, speechTongueExtension) &&
+           eq(copy.speechTeethVisible, speechTeethVisible) &&
            [&]() {
                for (size_t i = 0; i < kFacialActionCount; ++i)
                    if (!eq(copy.facialActions[i], facialActions[i]))
@@ -185,6 +199,13 @@ void FacialParameters::resetExpressions() {
     squint = 0.0f;
     speak = 0.0f;
     chew = 0.0f;
+    speechLipContact = 0.0f;
+    speechLabiodental = 0.0f;
+    speechTongueHeight = 0.0f;
+    speechTongueTip = 0.0f;
+    speechTongueRetract = 0.0f;
+    speechTongueExtension = 0.0f;
+    speechTeethVisible = 0.0f;
     facialActions.fill(0.0f);
 }
 

@@ -41,3 +41,8 @@
 - **`AnimationStudioDiagnostics`** (`AnimationStudioDiagnostics.hpp`): POD snapshot with state/flags (including `sequenceIndex` and `batchActive`), frame/range/resolution/fps/temporal fields, submitted/encoded/skipped/failed/manifest counters, queue/ring occupancy, render/readback/encode/conversion/elapsed/ETA timings, MP4 progress, status/error and output paths.
 
 - Interaction channels registered in `AnimationPropertyRegistry`: `Character.Interaction.Enabled/Paused/TargetObjectId/LeftObjectId/RightObjectId/UseLeftHand/UseRightHand/TwoHanded/GraspFamily/Action/ContactActive/GraspActive/ReleaseRequested/HasReachTarget/ReachTarget/InteractionStrength/ObjectMassScale/EnvironmentalContact/EnvironmentalObjectId/HeldObjectId/GraspStable/LoadKg/BalanceMargin/ContactCount/ReachErrorLeft/ReachErrorRight`; baked validation projects also use `Character.Interaction.Object.<id>.Position` (Vec3) and `.Rotation` (Quat).
+
+
+## Speech tracks
+- `struct SpeechClip { id,participantIndex,text,voiceProfileId,language,provider,audioPath,startTime,duration,expression,timing,events,interrupt,overlapAllowed,cacheHit,synthesisLatencyMs,visemeIntensity; valid() }` (`SpeechClip.hpp`).
+- `struct SpeechTrack { name,muted,clips }` (`SpeechTrack.hpp`); `AnimationProject::speechTracks` serialized under `speechTracks` and included in `contentHash()`.

@@ -11,6 +11,7 @@
 #include "src/core/animation/AnimationSequence.hpp"
 #include "src/core/animation/AnimationSimulationConfig.hpp"
 #include "src/core/animation/AudioTrack.hpp"
+#include "src/core/animation/SpeechTrack.hpp"
 #include "src/core/animation/RenderSettings.hpp"
 
 // Serializable Animation Studio project document (version 2, .vkanim):
@@ -48,6 +49,7 @@ public:
     std::vector<AnimationSequence> sequences;
     int activeSequenceIndex = 0;
     std::vector<AudioTrack> audioTracks;
+    std::vector<SpeechTrack> speechTracks;
 
     // Version 2 layer data.
     AnimationSceneRecipe sceneRecipe;

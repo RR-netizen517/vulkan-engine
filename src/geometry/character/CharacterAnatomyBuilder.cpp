@@ -3072,11 +3072,19 @@ private:
             0.55f * legacy(face.orbicularisOris)});
         const float lipCompress = mx({action(FacialAction::LipCompress),
             0.70f * legacy(face.orbicularisOris), 0.20f * jawTension});
+        const float speechLipContact = clamp01(face.speechLipContact);
+        const float speechLabiodental = clamp01(face.speechLabiodental);
+        const float speechTongueHeight = clamp01(face.speechTongueHeight);
+        const float speechTongueTip = clamp01(face.speechTongueTip);
+        const float speechTongueRetract = clamp01(face.speechTongueRetract);
+        const float speechTongueExtension = clamp01(face.speechTongueExtension);
+        const float speechTeethVisible = clamp01(face.speechTeethVisible);
         const float upperLipRaise = mx({action(FacialAction::UpperLipRaise),
-            0.25f * noseWrinkle, 0.20f * legacy(face.zygomaticusMinor)});
+            0.25f * noseWrinkle, 0.20f * legacy(face.zygomaticusMinor),
+            0.30f * speechTeethVisible, 0.18f * speechLabiodental});
         const float lowerLipDepress = mx({action(FacialAction::LowerLipDepress),
             0.22f * legacy(face.depressorAnguliOris), 0.15f * cornerDepressL,
-            0.15f * cornerDepressR});
+            0.15f * cornerDepressR, 0.22f * speechTeethVisible});
         const float chinTension = mx({action(FacialAction::ChinTension),
             0.25f * action(FacialAction::Frown), legacy(face.mentalis)});
         const float mentalisTension = mx({action(FacialAction::MentalisContraction),
@@ -4289,10 +4297,13 @@ private:
             const CharacterRegion mouthRegion = CharacterRegion::Mouth;
             const float open = jawOpenAmount;
             const float lipPressFactor = 1.0f - 0.14f * lipCompress;
-            const float gap = open * 0.0085f * lipPressFactor;
+            const float contactGapScale = 1.0f - 0.94f * speechLipContact;
+            const float gap = open * 0.0085f * lipPressFactor *
+                              contactGapScale;
             const float mouthScale = 1.0f + 0.08f * mouthWiden -
                                      0.05f * lipRound -
-                                     0.03f * lipProtrude;
+                                     0.03f * lipProtrude -
+                                     0.04f * speechLipContact;
             const float baseLeftW = std::abs(lm.oralCommissureLeft.x);
             const float baseRightW = std::abs(lm.oralCommissureRight.x);
             const float leftHalfW = std::max(0.012f,
@@ -4305,10 +4316,14 @@ private:
             const float halfW = std::max(leftHalfW, rightHalfW);
             const float mouthY = lm.mouthLineY;
             const float lipZ = lm.lipCenterZ + 0.0030f * lipProtrude +
-                               0.0010f * lipRound - 0.0008f * lipCompress;
-            const float upperBaseY = mouthY + 0.0018f * upperLipRaise;
+                               0.0010f * lipRound - 0.0008f * lipCompress -
+                               0.0006f * speechLabiodental;
+            const float upperBaseY = mouthY + 0.0018f * upperLipRaise -
+                                     0.0009f * speechLipContact;
             const float lowerBaseY = mouthY - gap -
-                                     0.0020f * lowerLipDepress;
+                                     0.0020f * lowerLipDepress +
+                                     0.0010f * speechLipContact +
+                                     0.0022f * speechLabiodental;
             const float cornerLiftLeft =
                 0.0080f * smileL + 0.0024f *
                     action(FacialAction::LipCornerRaiseLeft) -
@@ -4455,9 +4470,11 @@ private:
             const float cavityHalfW = std::max(0.010f, halfW * 0.82f);
             const float cavityYRadius = 0.0022f + 0.0060f * open +
                                         0.0018f *
-                                            action(FacialAction::JawOpen);
+                                            action(FacialAction::JawOpen) +
+                                        0.0012f * speechTeethVisible;
             const float cavityCenterY = mouthY -
-                                        0.0010f * action(FacialAction::JawOpen);
+                                        0.0010f * action(FacialAction::JawOpen) -
+                                        0.0006f * speechLipContact;
             const glm::vec3 cavityCenter(
                 0.0f, cavityCenterY, lipZ - 0.0130f);
             addCut(ellipsoidPrimitive(
@@ -4555,23 +4572,43 @@ private:
                 }
             }
 
-            // Tongue as a curved muscular sweep on the oral floor.
+            // Tongue as a curved muscular sweep on the oral floor. Speech
+            // articulation raises/retracts/extends the body and tip while
+            // keeping the sweep behind the teeth and inside the oral cavity.
             {
                 std::vector<CharacterSweepSample> tongue;
-                const float tongueY = mouthY - gap * 0.35f -
-                                      0.0105f * heightScale;
-                const float tongueZ = lipZ - 0.0240f;
+                const float tongueBaseY = mouthY - gap * 0.35f -
+                                          0.0105f * heightScale;
+                const float tongueY = std::clamp(
+                    tongueBaseY + 0.0075f * speechTongueHeight *
+                        heightScale - 0.0025f * speechTongueExtension,
+                    mouthY - 0.0125f * heightScale,
+                    mouthY - 0.0018f * heightScale);
+                const float tongueZ = std::clamp(
+                    lipZ - 0.0240f + 0.0110f * speechTongueTip +
+                        0.0150f * speechTongueExtension -
+                        0.0080f * speechTongueRetract,
+                    lipZ - 0.0340f, lipZ - 0.0035f);
                 for (int k = 0; k < 7; ++k) {
                     const float u = -1.0f +
                         2.0f * static_cast<float>(k) / 6.0f;
                     const float almond = std::max(0.0f, 1.0f - u * u);
                     const float arch = 0.0015f * (1.0f - u * u);
+                    const float tipLift = 0.0018f * speechTongueTip * almond;
+                    const float tipForward =
+                        0.0040f * speechTongueTip * almond +
+                        0.0060f * speechTongueExtension * almond;
+                    const float bodyLift =
+                        0.0020f * speechTongueHeight * almond;
                     tongue.push_back(st(
                         {u * std::max(0.012f, halfW * 0.70f),
-                         tongueY + arch, tongueZ - 0.0025f * u * u},
+                         tongueY + arch + tipLift + bodyLift,
+                         tongueZ - 0.0025f * u * u + tipForward},
                         0.0042f * (0.55f + 0.45f * std::sqrt(almond)) *
-                            heightScale * (1.0f + 0.10f * open),
-                        (0.0066f + 0.0015f * open) * widthScale *
+                            heightScale * (1.0f + 0.10f * open +
+                                           0.12f * speechTongueHeight),
+                        (0.0066f + 0.0015f * open +
+                         0.0020f * speechTongueExtension) * widthScale *
                             (0.55f + 0.45f * std::sqrt(almond)),
                         glm::vec3(0.0f, 0.0f, 1.0f)));
                 }
@@ -5606,13 +5643,15 @@ private:
                        0.5f * a(FacialAction::JawTension)});
         if (base == "orbicularis_oris")
             return mx({legacy(f.orbicularisOris), a(FacialAction::LipCompress),
-                       a(FacialAction::LipRound), a(FacialAction::LipProtrude)});
+                       a(FacialAction::LipRound), a(FacialAction::LipProtrude),
+                       f.speechLipContact});
         if (base == "depressor_anguli_oris")
             return mx({legacy(f.depressorAnguliOris), a(FacialAction::Frown),
                        left ? a(FacialAction::LipCornerDepressLeft) : a(FacialAction::LipCornerDepressRight)});
         if (base == "depressor_labii_inferioris")
             return mx({0.6f * (left ? a(FacialAction::LipCornerDepressLeft) : a(FacialAction::LipCornerDepressRight)),
-                       a(FacialAction::LowerLipDepress), 0.5f * a(FacialAction::Frown)});
+                       a(FacialAction::LowerLipDepress), 0.5f * a(FacialAction::Frown),
+                       0.6f * f.speechLabiodental});
         if (base == "mentalis")
             return mx({legacy(f.mentalis), a(FacialAction::ChinTension),
                        a(FacialAction::MentalisContraction)});

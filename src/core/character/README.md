@@ -58,3 +58,18 @@ articulation, biomechanical deformation and movement upgrade is reported in
 The geometry/runtime layers build on these types:
 [`src/geometry/character/`](../../geometry/character/README.md),
 [`src/world/characters/`](../../world/characters/README.md).
+
+## Voice profile and speech articulation
+`CharacterDefinition` embeds a persistent `CharacterVoiceProfile` under `voice`
+(identity, language, accent, pitch range, rate, resonance, breathiness,
+roughness, intensity, expressiveness, pause, provider and pronunciation
+dictionary). Language, provider and pronunciation controls are explicit
+authoring data and never derived from physical appearance.
+
+`FacialParameters` appends seven speech articulation controls
+(`speechLipContact`, `speechLabiodental`, `speechTongueHeight`,
+`speechTongueTip`, `speechTongueRetract`, `speechTongueExtension`,
+`speechTeethVisible`), serialized under `anatomy.face`, included in
+validation/hash and consumed by `CharacterAnatomyBuilder`'s existing mouth and
+tongue geometry (no new primitive count). See
+[`docs/human_voice_and_speech_upgrade.tex`](../../../docs/human_voice_and_speech_upgrade.tex).
