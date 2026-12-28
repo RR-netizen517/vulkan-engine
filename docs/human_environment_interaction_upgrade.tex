@@ -404,15 +404,15 @@ and \fpath{.log}):
 \toprule
 Measurement & Median & p95 & Scope \\
 \midrule
-Controller step pick/carry & 0.540\,ms & 0.544\,ms & direct interaction step \\
-Controller step push/pull & 0.894\,ms & 0.896\,ms & direct interaction step \\
-Controller step sit/kneel/lean & 0.338\,ms & 0.340\,ms & direct interaction step \\
-Runtime advance 60\,Hz & 2.223\,ms & -- & two fixed steps + lookahead \\
-Runtime seek 1.5\,s & 133.0\,ms & -- & deterministic replay \\
-Pose/contact evaluation & 0.237\,ms & 0.241\,ms & pure evaluatePose \\
-Object SDF / closest & 0.024 / 0.135\,$\mu$s & -- & analytic object queries \\
-Raycast / support query & 0.881 / 1.091\,$\mu$s & -- & environment broad/narrow \\
-Arm IK solve & 17.44\,$\mu$s & -- & shared-hinge two-bone \\
+Controller step pick/carry & 0.541\,ms & 0.543\,ms & direct interaction step \\
+Controller step push/pull & 0.896\,ms & 0.903\,ms & direct interaction step \\
+Controller step sit/kneel/lean & 0.339\,ms & 0.341\,ms & direct interaction step \\
+Runtime advance 60\,Hz & 2.212\,ms & -- & two fixed steps + lookahead \\
+Runtime seek 1.5\,s & 133.4\,ms & -- & deterministic replay \\
+Pose/contact evaluation & 0.236\,ms & 0.239\,ms & pure evaluatePose \\
+Object SDF / closest & 0.025 / 0.138\,$\mu$s & -- & analytic object queries \\
+Raycast / support query & 0.881 / 1.133\,$\mu$s & -- & environment broad/narrow \\
+Arm IK solve & 17.70\,$\mu$s & -- & shared-hinge two-bone \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -420,7 +420,7 @@ Arm IK solve & 17.44\,$\mu$s & -- & shared-hinge two-bone \\
 Deterministic benchmark interactions report maximum finger penetration
 1.4\,mm, maximum palm penetration 0.3\,mm, zero object-environment/invalid
 penetration, zero settled reach error, zero unreachable frames across
-carry/push/uneven/lean scenarios, 0.0000\,m replay difference and 5.00\,MB peak
+carry/push/uneven/lean scenarios, 0.0000\,m replay difference and 4.99\,MB peak
 RSS. Interaction costs are deterministic CPU work; GPU frame time remains
 dominated by the existing Maximum-quality octree raymarch/shading path, since
 no new pipeline, shader layout or dynamic-SDF record size is introduced.
