@@ -7667,6 +7667,8 @@ void MyApp::startPendingAnimationAutoTest() {
             project.audioTracks.clear();
             AudioTrack audioTrack;
             audioTrack.name = "Speech Audio";
+            const double audioSequenceStart =
+                project.sequenceStartTime(requestedSequence);
             for (const SpeechClip& clip : project.speechTracks.empty()
                      ? std::vector<SpeechClip>{}
                      : project.speechTracks[0].clips) {
@@ -7676,12 +7678,13 @@ void MyApp::startPendingAnimationAutoTest() {
                 AudioClip audio;
                 audio.name = std::filesystem::path(clip.audioPath).filename().string();
                 audio.path = clip.audioPath;
-                audio.startTime = clip.startTime;
+                audio.startTime = audioSequenceStart + clip.startTime;
                 audio.duration = clip.duration;
                 audio.trimEnd = clip.duration;
                 audio.volume = 1.0f;
                 audioTrack.clips.push_back(std::move(audio));
             }
+            const size_t audioClipCount = audioTrack.clips.size();
             if (!audioTrack.clips.empty())
                 project.audioTracks.push_back(std::move(audioTrack));
             RenderSettings& seqRs =
@@ -7692,7 +7695,7 @@ void MyApp::startPendingAnimationAutoTest() {
             seqRs.keepImageSequence = false;
             seqRs.videoPath = demoKey + "_with_audio.mp4";
             std::cout << "[AnimationStudioTest] voice validation audio mode: "
-                      << audioTrack.clips.size() << " clip(s) for "
+                      << audioClipCount << " clip(s) for "
                       << demoKey << std::endl;
         }
         const std::string projectPath =
