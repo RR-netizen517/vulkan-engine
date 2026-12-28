@@ -279,8 +279,8 @@ bool BuiltinFormantSpeechProvider::synthesize(
         const float filtered = r1.process(source) +
                                r2.process(source) +
                                r3.process(source);
-        float sample = filtered * env * curGain * intensity * 0.22f;
-        sample = std::tanh(sample * 1.4f) * 0.85f;
+        float sample = filtered * env * curGain * intensity * 0.0025f;
+        sample = std::tanh(sample * 1.1f) * 0.85f;
         pcm[n] = sample;
     }
     // Remove DC and normalize conservatively.

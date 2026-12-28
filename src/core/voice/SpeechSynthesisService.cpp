@@ -242,7 +242,7 @@ std::string SpeechSynthesisService::cacheKey(
         providerName = defaultProvider_;
     }
     std::ostringstream ss;
-    ss << "v1|" << providerName << "|" << req.text << "|"
+    ss << "v2|" << providerName << "|" << req.text << "|"
        << req.voice.contentHash() << "|" << voiceExpressionKey(req.expression)
        << "|" << std::fixed << std::setprecision(4) << req.rateScale << "|"
        << req.pitchScale << "|" << req.volume << "|" << req.cacheTag;

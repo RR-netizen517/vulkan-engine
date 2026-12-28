@@ -800,13 +800,13 @@ The voice/speech/lip-sync layer is measured by
 (\fpath{tests/human_voice_benchmark.cpp}, 9 runs at \code{-O2}, host-load
 sensitive; deterministic counters exact) with JSON/log evidence under
 \fpath{logs/human-voice-and-speech-upgrade/measurement/}. On the RADV test
-host the medians are: builtin synthesis 11.18\,ms (short sentence) and
-36.65\,ms (longer sentence); cached synthesis 0.265\,ms; fixed step
-0.0119\,ms (2 participants), 0.0230\,ms (4), 0.0478\,ms (8) and 0.0959\,ms
-(16); 60\,Hz advance 0.0007/0.00135/0.00267/0.00549\,ms per update for
-2/4/8/16 participants; speech profile+pose application 0.00055\,ms; playback
+host the medians are: builtin synthesis 11.57\,ms (short sentence) and
+37.80\,ms (longer sentence); cached synthesis 0.267\,ms; fixed step
+0.0123\,ms (2 participants), 0.0243\,ms (4), 0.0491\,ms (8) and 0.0994\,ms
+(16); 60\,Hz advance 0.00071/0.00138/0.00265/0.00542\,ms per update for
+2/4/8/16 participants; speech profile+pose application 0.00058\,ms; playback
 start (mock backend) 1.46\,ms; deterministic replay difference 0; process RSS
-29.1\,MB. Synthesis runs asynchronously on the job queue and never blocks the
+28.0\,MB. Synthesis runs asynchronously on the job queue and never blocks the
 render/simulation thread.
 
 \section{Measurement pitfalls and reproducibility checklist}

@@ -132,7 +132,7 @@ phoneme timing. The default engine remains fully functional offline.
 \code{SpeechSynthesisService::synthesizeSync} caches generated WAV files and
 timing metadata keyed by provider, text, voice profile hash, expression,
 rate/pitch/volume and optional cache tag. Identical reassembly is a cache hit
-(the benchmark measures 0.26\,ms versus 11.2\,ms for a short fresh
+(the benchmark measures 0.27\,ms versus 11.6\,ms for a short fresh
 synthesis). \code{submit/poll/wait/cancel} expose asynchronous jobs; missing
 providers fail gracefully with descriptive errors.
 
@@ -297,7 +297,14 @@ while moving; and recorded speech playback. Each sequence is simulated at
 120\,Hz with both speech and social runtimes and baked to 30\,FPS tracks.
 Audio assets, waveform/spectrogram analysis, Maximum-quality stills and
 contact sheets are stored under
-\fpath{logs/human-voice-and-speech-upgrade/}.
+\fpath{logs/human-voice-and-speech-upgrade/}. The 16 generated validation
+clips span English and European Portuguese (1.47--8.38\,s; RMS 0.16--0.27;
+peak 0.77--0.85 after level calibration); the spectrogram analysis confirms
+harmonic formant structure, consonant noise bursts and punctuation pauses, and
+the vowel formant analysis records the measured spectral peaks alongside each
+target vowel's first/second formants. The recorded-playback demonstration is
+also rendered as an MP4 with its synchronized speech audio track when
+\code{VULKAN\_HUMAN\_VOICE\_AUDIO=1} is set.
 
 \section{Performance and tests}
 The CPU benchmark (\fpath{scripts/bench_human_voice.sh}, 9 runs, 240
@@ -307,15 +314,15 @@ steps/run) measured on the RADV test host:
 \toprule
 Metric & Median \\
 \midrule
-Builtin synthesis, short sentence & 11.18\,ms \\
-Builtin synthesis, long sentence & 36.65\,ms \\
-Cache-hit synthesis & 0.265\,ms \\
-Fixed step, 2/4/8/16 participants & 0.0119 / 0.0230 / 0.0478 / 0.0959\,ms \\
-60\,Hz advance, 2/4/8/16 participants & 0.0007 / 0.00135 / 0.00267 / 0.00549\,ms \\
-Apply speech profile + pose (4 participants) & 0.00055\,ms \\
+Builtin synthesis, short sentence & 11.57\,ms \\
+Builtin synthesis, long sentence & 37.80\,ms \\
+Cache-hit synthesis & 0.267\,ms \\
+Fixed step, 2/4/8/16 participants & 0.0123 / 0.0243 / 0.0491 / 0.0994\,ms \\
+60\,Hz advance, 2/4/8/16 participants & 0.00071 / 0.00138 / 0.00265 / 0.00542\,ms \\
+Apply speech profile + pose (4 participants) & 0.00058\,ms \\
 Playback start (mock backend) & 1.46\,ms \\
 Deterministic replay max difference & 0 \\
-Process RSS & 29.1\,MB \\
+Process RSS & 28.0\,MB \\
 \bottomrule
 \end{tabular}
 \end{center}
