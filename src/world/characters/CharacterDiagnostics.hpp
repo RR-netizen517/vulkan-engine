@@ -106,6 +106,41 @@ struct CharacterDiagnostics {
     bool socialEyeContact = false;
     float socialPersonalSpaceDistance = 0.0f;
 
+    // Voice, speech, lip-synchronization and conversation diagnostics.
+    bool speechEnabled = false;
+    uint32_t speechParticipantCount = 0;
+    uint32_t speechSpeakingCount = 0;
+    uint32_t speechListeningCount = 0;
+    uint32_t speechActiveSpeakerId = 0;
+    uint64_t speechActiveUtteranceId = 0;
+    uint32_t speechPhoneme = 0;
+    uint32_t speechViseme = 0;
+    uint32_t speechExpression = 0;
+    uint32_t speechPlaybackState = 0;
+    uint32_t speechAlignmentSource = 0;
+    float speechAlignmentConfidence = 0.0f;
+    float speechBreath = 0.0f;
+    uint32_t speechVocalization = 0;
+    float speechVocalizationBlend = 0.0f;
+    float speechSynthesisLatencyMs = 0.0f;
+    float speechPlaybackLatencyMs = 0.0f;
+    uint64_t speechCacheHits = 0;
+    uint64_t speechCacheMisses = 0;
+    uint32_t speechPendingSynthesis = 0;
+    uint32_t speechInterruptions = 0;
+    uint32_t speechBackchannels = 0;
+    uint32_t speechVocalizations = 0;
+    uint32_t speechEvents = 0;
+    float speechLipContact = 0.0f;
+    float speechTongueHeight = 0.0f;
+    float speechTongueTip = 0.0f;
+    float speechTongueExtension = 0.0f;
+    bool speechMicrophoneEnabled = false;
+    bool speechMicrophoneCapturing = false;
+    bool speechInputListening = false;
+    uint32_t speechRecognitionPartials = 0;
+    uint32_t speechRecognitionFinals = 0;
+
     // Combined-field composition and spatial acceleration diagnostics
     // (measured on the CPU mirror of the exact GPU BVH/evaluator).
     uint32_t surfaceGroupCount = 0;

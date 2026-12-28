@@ -95,3 +95,18 @@ plinth topic object, group conversation configuration, relationships and
 speech cues. See
 [`docs/human_social_interaction_upgrade.tex`](../../../docs/human_social_interaction_upgrade.tex)
 and [`docs/specs/human-social-interaction.md`](../../../docs/specs/human-social-interaction.md).
+
+## Voice, speech and lip-synchronization layer
+
+| File | Purpose |
+|---|---|
+| `CharacterSpeechParticipantConfig.hpp` | Per-participant speech config (id 1..16, name, `CharacterVoiceProfile`, active, position, yaw). |
+| `CharacterSpeechArticulation.hpp` | Continuous lip/jaw/tongue/head/breath/expression articulation output. |
+| `CharacterSpeechSample.hpp`, `CharacterSpeechState.hpp`, `CharacterSpeechUtterance.hpp` | Copyable diagnostics/state and stored utterance timing/audio/events. |
+| `CharacterSpeechRuntime.hpp/.cpp` | Deterministic fixed-step multi-character speech runtime: async synthesis polling, 3D playback, viseme sampling/coarticulation, anatomical articulation, vocal expression, breathing/vocalizations, conversation turn-taking/backchannels, dialogue/recognition input, social cue/event synchronization and profile/pose application. |
+| `HumanVoiceSpeechValidationProject.hpp/.cpp` | 12-demo × 4-view (48-sequence) validation builder: short sentence, vowels, bilabial/labiodental, longer pauses, speaking with gesture, emotional delivery, listener reaction, two-character conversation, multiple speakers (Portuguese), laughing return, speaking while moving, recorded playback; speech clips/timing/audio assets and baked facial/speech tracks. |
+
+The validation scene is
+`assets/scenes/human-voice-speech-validation.vkscene`. See
+[`docs/specs/human-voice-and-speech.md`](../../../docs/specs/human-voice-and-speech.md)
+and [`docs/human_voice_and_speech_upgrade.tex`](../../../docs/human_voice_and_speech_upgrade.tex).

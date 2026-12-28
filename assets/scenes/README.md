@@ -99,3 +99,12 @@ a discussion plinth topic object, group conversation configuration,
 relationships and speech cues. It is used by
 `HumanSocialInteractionValidationProject` (12 demos × 4 views = 48 sequences)
 and the live Human Character Studio Social Interaction section.
+
+
+`human-voice-speech-validation.vkscene` (`sceneType`
+`human-voice-speech-validation`, `human-character` kind) is the dedicated
+voice/speech validation scene: four explicitly voiced participants (English,
+English-british, European Portuguese, English), pronunciation entries,
+dialogue lines and synchronized gesture/expression/attention/breath/
+vocalization events. It is consumed by `HumanVoiceSpeechValidationProject`
+(12 demos × 4 views = 48 sequences) and the Studio Voice & Speech section.
