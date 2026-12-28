@@ -310,6 +310,7 @@ bool SpeechSynthesisService::synthesizeSync(
     }
     const std::string key = cacheKey(req);
     if (req.useCache && !cacheDir.empty()) {
+        std::lock_guard<std::mutex> cacheLock(cacheMutex_);
         const std::filesystem::path wavPath =
             std::filesystem::path(cacheDir) / (key + ".wav");
         const std::filesystem::path metaPath =
@@ -392,6 +393,7 @@ bool SpeechSynthesisService::synthesizeSync(
         reinterpret_cast<const char*>(fresh.pcm.data()),
         fresh.pcm.size() * sizeof(float)));
     if (req.useCache && !cacheDir.empty() && !fresh.pcm.empty()) {
+        std::lock_guard<std::mutex> cacheLock(cacheMutex_);
         std::error_code ec;
         std::filesystem::create_directories(cacheDir, ec);
         const std::filesystem::path wavPath =

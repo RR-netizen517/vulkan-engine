@@ -63,6 +63,7 @@ private:
     };
 
     mutable std::mutex mutex_;
+    mutable std::mutex cacheMutex_;
     std::map<std::string, std::shared_ptr<SpeechSynthesisProvider>> providers_;
     std::string defaultProvider_ = "builtin";
     std::string cacheDirectory_;
