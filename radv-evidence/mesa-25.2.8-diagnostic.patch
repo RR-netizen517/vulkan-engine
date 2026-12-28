@@ -1,0 +1,205 @@
+diff -ru a/src/amd/compiler/aco_dead_code_analysis.cpp b/src/amd/compiler/aco_dead_code_analysis.cpp
+--- a/src/amd/compiler/aco_dead_code_analysis.cpp
++++ b/src/amd/compiler/aco_dead_code_analysis.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "aco_ir.h"
++#include <cstdio>
+ 
+ #include <algorithm>
+ #include <vector>
+@@ -64,6 +65,22 @@
+    for (auto it = program->blocks.rbegin(); it != program->blocks.rend(); it++)
+       process_block(uses, *it);
+ 
++   {
++      std::vector<uint32_t> wide(program->peekAllocationId());
++      std::vector<unsigned> fmt(program->peekAllocationId());
++      unsigned long n = 0;
++      for (Block& block : program->blocks)
++         for (aco_ptr<Instruction>& instr : block.instructions) {
++            n++;
++            for (const Operand& op : instr->operands)
++               if (op.isTemp()) wide[op.tempId()]++;
++            for (const Definition& d : instr->definitions)
++               if (d.isTemp()) fmt[d.tempId()] = (unsigned)instr->opcode;
++         }
++      fprintf(stderr, "DIAG instrs=%lu temps=%u blocks=%zu\n", n, program->peekAllocationId(), program->blocks.size());
++      for (unsigned i = 0; i < wide.size(); i++)
++         if (wide[i] > 20000) fprintf(stderr, "DIAG temp %u rc=%u uses32=%u uses16=%u def=%s\n", i, (unsigned)program->temp_rc[i], wide[i], (unsigned)uses[i], instr_info.name[fmt[i]]);
++   }
+    return uses;
+ }
+ 
+diff -ru a/src/amd/compiler/aco_live_var_analysis.cpp b/src/amd/compiler/aco_live_var_analysis.cpp
+--- a/src/amd/compiler/aco_live_var_analysis.cpp
++++ b/src/amd/compiler/aco_live_var_analysis.cpp
+@@ -6,6 +6,12 @@
+  */
+ 
+ #include "aco_ir.h"
++#include <map>
++#include <string>
++#include <vector>
++#include <algorithm>
++#include <cstdlib>
++#include <cstdio>
+ 
+ namespace aco {
+ 
+@@ -604,10 +610,48 @@
+ 
+    /* this implementation assumes that the block idx corresponds to the block's position in
+     * program->blocks vector */
++   std::vector<uint32_t> dv(program->blocks.size());
+    while (ctx.worklist >= 0) {
++      dv[ctx.worklist]++;
+       process_live_temps_per_block(ctx, &program->blocks[ctx.worklist--]);
+    }
+ 
++   static int diag_calls = 0;
++   if (getenv("LIVE_DIAG") && program->blocks.size() > 1000 && diag_calls++ == 0) {
++      size_t chunks = 0, live = 0;
++      std::vector<uint32_t> blocks_live(program->peekAllocationId());
++      std::vector<uint32_t> chunk_live(program->peekAllocationId() / 1024 + 1), defop(program->peekAllocationId()), defblk(program->peekAllocationId());
++      size_t ninstr = 0;
++      for (Block& b : program->blocks) {
++         uint32_t last = ~0u;
++         for (unsigned t : program->live.live_in[b.index]) {
++            live++; blocks_live[t]++;
++            if (t / 1024 != last) { last = t / 1024; chunks++; chunk_live[last]++; }
++         }
++         ninstr += b.instructions.size();
++         for (auto& i : b.instructions) for (Definition& d : i->definitions) if (d.isTemp()) { defop[d.tempId()] = (unsigned)i->opcode; defblk[d.tempId()] = b.index; }
++      }
++      fprintf(stderr, "LIVE blocks=%zu instrs=%zu temps=%u live_in=%zu chunks=%zu bytes=%.0f MB (limit 4096)\n", program->blocks.size(), ninstr, program->peekAllocationId(), live, chunks, chunks * 168.0 / 1048576);
++      std::map<std::pair<unsigned, unsigned>, std::pair<size_t, size_t>> by;
++      size_t longlive = 0, nlong = 0;
++      for (unsigned t = 0; t < blocks_live.size(); t++) if (blocks_live[t]) { auto& e = by[{defop[t], (unsigned)program->temp_rc[t]}]; e.first += blocks_live[t]; e.second++; if (blocks_live[t] > 1000) { longlive += blocks_live[t]; nlong++; } }
++      { std::vector<double> alloc(32), vis(32), blk(32), ins(32); double tot = 0, tv = 0;
++        for (Block& b : program->blocks) { uint32_t last = ~0u; size_t c = 0; for (unsigned t : program->live.live_in[b.index]) if (t / 1024 != last) { last = t / 1024; c++; }
++           unsigned dd = std::min<unsigned>(b.loop_nest_depth, 31); alloc[dd] += c * 168.0 * dv[b.index]; vis[dd] += dv[b.index]; blk[dd]++; ins[dd] += b.instructions.size(); tot += c * 168.0 * dv[b.index]; tv += dv[b.index]; }
++        fprintf(stderr, "EXACT live %.0f MB, scratch arena %.0f MB\n", program->live.memory.diag_total / 1048576.0, ctx.m.diag_total / 1048576.0);
++        fprintf(stderr, "ALLOC ~%.0f MB in %.0f visits (%.1f per block)\n", tot / 1048576, tv, tv / program->blocks.size());
++        for (unsigned i = 0; i < 32; i++) if (blk[i]) fprintf(stderr, "ALLOC depth %2u blocks %6.0f instrs %7.0f visits/block %6.1f  %7.0f MB\n", i, blk[i], ins[i], vis[i] / blk[i], alloc[i] / 1048576);
++        /* outermost loops by allocation */
++        std::vector<std::pair<double, std::string>> L; double a = 0; size_t st = 0, in = 0; unsigned md = 0; 
++        for (Block& b : program->blocks) { if (b.loop_nest_depth == 0) { if (a) { char x[160]; snprintf(x, 160, "blocks %zu-%u instrs %zu maxdepth %u", st, b.index, in, md); L.push_back({a / 1048576, x}); } a = 0; in = 0; md = 0; st = b.index + 1; }
++           else { uint32_t last = ~0u; for (unsigned t : program->live.live_in[b.index]) if (t / 1024 != last) { last = t / 1024; a += 168.0 * dv[b.index]; } in += b.instructions.size(); md = std::max<unsigned>(md, b.loop_nest_depth); } }
++        std::sort(L.rbegin(), L.rend()); for (unsigned i = 0; i < 6 && i < L.size(); i++) fprintf(stderr, "ALLOC loop %7.0f MB %s\n", L[i].first, L[i].second.c_str()); }
++      fprintf(stderr, "LIVE temps live over >1000 blocks: %zu carrying %.1f%% of live-in\n", nlong, 100.0 * longlive / live);
++      std::vector<std::pair<size_t, std::pair<unsigned, unsigned>>> v; for (auto& e : by) v.push_back({e.second.first, e.first}); std::sort(v.rbegin(), v.rend());
++      for (unsigned i = 0; i < 14 && i < v.size(); i++) fprintf(stderr, "LIVE %5.1f%%  temps %6zu  rc %3u %s\n", 100.0 * v[i].first / live, by[v[i].second].second, v[i].second.second, instr_info.name[v[i].second.first]);
++      exit(0);
++   }
++
+    /* calculate the program's register demand and number of waves */
+    if (program->progress < CompilationProgress::after_ra)
+       update_vgpr_sgpr_demand(program, program->max_reg_demand);
+diff -ru a/src/amd/compiler/aco_util.h b/src/amd/compiler/aco_util.h
+--- a/src/amd/compiler/aco_util.h
++++ b/src/amd/compiler/aco_util.h
+@@ -264,17 +264,20 @@
+    monotonic_buffer_resource(const monotonic_buffer_resource&) = delete;
+    monotonic_buffer_resource& operator=(const monotonic_buffer_resource&) = delete;
+ 
++   size_t diag_total = 0;
+    void* allocate(size_t size, size_t alignment)
+    {
+       buffer->current_idx = align(buffer->current_idx, alignment);
+       if (buffer->current_idx + size <= buffer->data_size) {
+          uint8_t* ptr = &buffer->data[buffer->current_idx];
+          buffer->current_idx += size;
++         diag_total += size;
+          return ptr;
+       }
+ 
+       /* create new larger buffer */
+-      uint32_t total_size = buffer->data_size + sizeof(Buffer);
++      size_t total_size = buffer->data_size + sizeof(Buffer);
++      if (total_size >= (1u << 28)) total_size = 1u << 27;
+       do {
+          total_size *= 2;
+       } while (total_size - sizeof(Buffer) < size);
+diff -ru a/src/amd/vulkan/radv_shader.c b/src/amd/vulkan/radv_shader.c
+--- a/src/amd/vulkan/radv_shader.c
++++ b/src/amd/vulkan/radv_shader.c
+@@ -9,6 +9,8 @@
+  */
+ 
+ #include "radv_shader.h"
++#include <time.h>
++#include <stdio.h>
+ #include "meta/radv_meta.h"
+ #include "nir/nir.h"
+ #include "nir/nir_builder.h"
+@@ -164,6 +166,7 @@
+    bool progress;
+ 
+    struct set *skip = _mesa_pointer_set_create(NULL);
++   extern int diag_round, diag_unrolled; diag_round = 0; struct timespec d0, d1; clock_gettime(CLOCK_MONOTONIC, &d0);
+    do {
+       progress = false;
+ 
+@@ -215,7 +218,11 @@
+       NIR_LOOP_PASS(progress, skip, shader, nir_opt_undef);
+ 
+       if (shader->options->max_unroll_iterations) {
++         diag_unrolled = 0;
+          NIR_LOOP_PASS_NOT_IDEMPOTENT(progress, skip, shader, nir_opt_loop_unroll);
++         clock_gettime(CLOCK_MONOTONIC, &d1);
++         if (getenv("LIVE_DIAG") && shader->info.stage == MESA_SHADER_FRAGMENT) fprintf(stderr, "ROUND %d unrolled %d t=%.2f\n", diag_round, diag_unrolled, (d1.tv_sec - d0.tv_sec) + (d1.tv_nsec - d0.tv_nsec) * 1e-9);
++         d0 = d1; diag_round++;
+       }
+    } while (progress && !optimize_conservatively);
+    _mesa_set_destroy(skip, NULL);
+diff -ru a/src/compiler/nir/nir_lower_scratch.c b/src/compiler/nir/nir_lower_scratch.c
+--- a/src/compiler/nir/nir_lower_scratch.c
++++ b/src/compiler/nir/nir_lower_scratch.c
+@@ -212,6 +212,7 @@
+ 
+                var->data.location = ALIGN_POT(shader->scratch_size, var_align);
+                shader->scratch_size = var->data.location + var_size;
++               fprintf(stderr, "SCRATCH %u %s\n", var_size, var->name ? var->name : "?");
+             }
+ 
+             lower_load_store(&build, intrin, scratch_layout_size_align);
+diff -ru a/src/compiler/nir/nir_opt_loop_unroll.c b/src/compiler/nir/nir_opt_loop_unroll.c
+--- a/src/compiler/nir/nir_opt_loop_unroll.c
++++ b/src/compiler/nir/nir_opt_loop_unroll.c
+@@ -22,6 +22,9 @@
+  */
+ 
+ #include "nir.h"
++#include <stdio.h>
++#include <string.h>
++#include <stdlib.h>
+ #include "nir_builder.h"
+ #include "nir_control_flow.h"
+ #include "nir_loop_analyze.h"
+@@ -45,9 +48,24 @@
+  * nothing.  Once we're out of SSA, we can safely delete it so we don't have
+  * to deal with it later.
+  */
++int diag_round, diag_unrolled;
++static void diag_loop(nir_loop *loop)
++{
++   diag_unrolled++;
++   if (!getenv("LIVE_DIAG") || diag_round < 3) return;
++   char names[300] = ""; unsigned n = 0;
++   nir_foreach_block_in_cf_node(block, &loop->cf_node) nir_foreach_instr(instr, block) {
++      if (instr->type != nir_instr_type_deref) continue;
++      nir_deref_instr *d = nir_instr_as_deref(instr);
++      if (d->deref_type != nir_deref_type_var || !d->var->name || strstr(names, d->var->name)) continue;
++      if (n++ < 9 && strlen(names) + strlen(d->var->name) < 290) { strcat(names, d->var->name); strcat(names, ","); }
++   }
++   fprintf(stderr, "UNROLL r%d trip %u cost %u %s\n", diag_round, loop->info ? loop->info->max_trip_count : 0, loop->info ? loop->info->instr_cost : 0, names);
++}
+ static void
+ loop_prepare_for_unroll(nir_loop *loop)
+ {
++   diag_loop(loop);
+    nir_rematerialize_derefs_in_use_blocks_impl(
+       nir_cf_node_get_function(&loop->cf_node));
+ 
