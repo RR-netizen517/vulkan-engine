@@ -641,7 +641,12 @@ without adding new frame-pass stages or descriptor bindings:
   \code{SkeletonPose}, maps 24 grouped activations to the existing muscle
   channels, and publishes through the unchanged 192\,B body record and
   212-word sidecar; the locomotion validation scene adds four analytic ground
-  lanes as ordinary box objects.
+  lanes as ordinary box objects. The Human Character Studio controller also
+  publishes movable interaction props (and validation furniture fallbacks) as
+  additional analytic `DynamicSdfBodyGpu` records (`kBox`, `kSphere`,
+  `kCapsule`, `kRoundedBox`) in the same dynamic SDF list, with object
+  transform tracks updating their baked transforms without changing the 192 B
+  record or shader layouts.
 \end{itemize}
 
 \section{Composite, overlays and presentation}

@@ -1,0 +1,529 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{seqsplit}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  columns=fullflexible,xleftmargin=0.4em,xrightmargin=0.4em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fpath}[1]{\texttt{\expandafter\seqsplit\expandafter{\detokenize{#1}}}}
+\newcommand{\degree}{^\circ}
+\setlist[itemize]{leftmargin=1.4em}
+\setlength{\emergencystretch}{3em}
+\sloppy
+\graphicspath{{../captures/contact_sheets/}{../captures/}{./}}
+
+\title{Vulkan Engine --- Human-Environment Interaction, Physical Contact,
+Grasp, Object Manipulation and Full-Body Coordination Upgrade}
+\author{Henrique Lopes Rocha\\\url{https://hdlopesrocha.github.io/}}
+\date{28 December 2026}
+
+\hypersetup{pdfauthor={Henrique Lopes Rocha},pdftitle={Vulkan Engine -- Human-Environment Interaction, Physical Contact, Grasp, Object Manipulation and Full-Body Coordination Upgrade}}
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Objective, preserved architecture and scope}
+\label{sec:objective}
+
+This upgrade adds a complete, deterministic, production-quality
+human-environment interaction layer on top of the existing multilayer analytic
+SDF character, 133-bone calibrated skeleton, 36 granular regions, 15 tissue
+layers, 230-muscle explicit-route catalogue, 46 tendons, 64 fascia/ligament
+structures, 212-word v2 skin GPU sidecar, biomechanical solver, facial/hand/foot
+anatomy, procedural locomotion/balance/IK runtime and Animation Studio. The
+character can now reach with either/both hands and coordinated torso/shoulder
+girdle, form eight contact-aware grasp families with thumb opposition, pick up,
+lift, carry (one/two hands), transfer between hands, place on a support, push,
+pull, drag, inspect, open/close articulated hinges, lean on a wall, sit/stand on
+a chair, kneel/recover, rest a hand on a table, carry over uneven ground, and
+coordinate independent tool/workpiece targets while degrading gracefully on
+unreachable targets, conflicts, blocked objects and collisions.
+
+Every committed system, layout and golden contract is preserved:
+\begin{itemize}
+\item the analytic SDF architecture has no FEM, no separate physics engine, no
+  mesh reconstruction/marching cubes/surface nets/dual contouring/QEF and no
+  unrelated skinning renderer;
+\item \code{DynamicSdfBodyGpu} remains 192 bytes, character primitives remain
+  112 bytes, the v2 skin sidecar remains 212 \code{vec4} words and the frozen
+  water SPIR-V SHA-256 remains
+  \code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1};
+\item the legacy 150-track \code{HumanWalkAnimation}, 87-view/185-frame anatomy
+  validation project, 18-sequence locomotion validation project and existing
+  anatomy/biomechanics/facial/hand/foot/nail tests are unchanged in contract;
+\item temporary knob changes are persistent profile fields, and the new layer is
+  strictly opt-in (disabled unless the Studio enables the runtime); no wall
+  clock, RNG, GPU state or per-frame allocation participates in the fixed step.
+\end{itemize}
+
+The implementation lives primarily in
+\fpath{src/world/characters/CharacterInteraction*},
+\fpath{CharacterContact*}, \fpath{CharacterGraspFamily.*},
+\fpath{HumanEnvironmentInteractionValidationProject.*}, with persistent controls
+in \fpath{src/core/character/CharacterInteractionProfile.*}, analytic geometry
+extensions in \fpath{src/geometry/physics/SdfLocalGeometry.*/SdfGeometryLibrary.*},
+Studio/widget/channel integration in \fpath{src/app/controllers/}
+and \fpath{src/ui/widgets/}, and the scene
+\fpath{assets/scenes/human-environment-interaction-validation.vkscene}.
+
+\section{Architecture and data flow}
+\label{sec:architecture}
+
+The interaction pipeline is a layer of plain copyable data and pure
+deterministic functions over the existing pose/SDF pipeline:
+\begin{enumerate}
+\item \textbf{Persistent controls:} \code{CharacterInteractionProfile} in
+  \code{CharacterAnatomyProfile::interaction} (eight sanitized fields,
+  JSON block \code{interaction}, legacy migration defaults, content hash).
+\item \textbf{Intent:} \code{CharacterInteractionIntent} embeds the full
+  \code{CharacterLocomotionIntent} and adds targets (primary/left/right),
+  per-hand/two-handed flags, grasp family, action, contact/grasp/release
+  flags, direct reach point, strength/mass scales and environmental contact id.
+\item \textbf{Environment and objects:} immutable
+  \code{CharacterInteractionObject} definitions with generic
+  \code{CharacterInteractionAffordance} metadata and shared analytic
+  \code{SdfGeometryLibrary} geometries; copyable
+  \code{CharacterInteractionObjectState} runtime transforms/velocities/hinge/
+  ownership; \code{CharacterInteractionEnvironment} parsing/scene queries.
+\item \textbf{Fixed state:} \code{CharacterInteractionState} stores clock/
+  steps, object states, hand blends/phases/assignments/elbow poles,
+  manipulation/environmental blends, compensation/balance/load/grip fields,
+  seat/wall anchors and counters. It contains no pointer, clock, RNG or GPU
+  handle and is copied for lookahead/seek/replay.
+\item \textbf{Controller:} \code{CharacterInteractionController} consumes the
+  base locomotion pose/sample, updates state deterministically and evaluates a
+  combined pose/sample through the same \code{evaluateState()} used by
+  \code{evaluatePose()}. `step()` first applies state updates/object dynamics
+  and then evaluates both preliminary and final pose/sample for contacts,
+  whole-body compensation and diagnostics.
+\item \textbf{Runtime:} \code{CharacterInteractionRuntime} owns both
+  \code{CharacterLocomotionController} and
+  \code{CharacterInteractionController} under one 120\,Hz accumulator with
+  one-step lookahead, interpolation, pause, \code{advanceTo},
+  forward/backward \code{seekTo}, \code{stepOnce}, context synchronization and
+  balance impulse hooks.
+\item \textbf{Presentation/export:} \code{CharacterInteractionSample} feeds
+  Studio diagnostics, animation channels, validation project tracks, tests and
+  the benchmark. The existing anatomy builder/deformer/GPU word path consumes
+  the resulting \code{SkeletonPose} and 24 grouped activation channels
+  unchanged.
+\end{enumerate}
+
+\section{Unified contact system, ownership and filtering}
+\label{sec:contacts}
+
+\code{CharacterContactPoint} is the single record for hands, palms, fingertips,
+forearms, feet, knees, pelvis, torso, head, ground, seat and wall contacts:
+target id, digit, world position/normal, penetration, probe radius, phase,
+weight, priority, intentional flag and validity. Contact lifecycle follows
+deterministic \code{None -> Approaching -> Touching -> Maintaining -> Releasing
+-> None} with a fixed 0.16\,s touch-to-maintaining timer; release blends decay
+with the profile's \code{releaseSmoothing}. Contacts are partitioned into
+intentional interactions, finger contacts, environmental contacts and ground
+contacts; non-intentional body probes are tracked separately through
+\code{maxInvalidPenetration}.
+
+Ownership is explicit and inspectable: \code{heldObjectId},
+\code{heldByHands} bitmask (bit 0 left, bit 1 right), transfer donor/receiver
+state/blend/completion, place support id/target, articulated hinge ownership
+and object state hand bits. Object collision groups/masks
+(character/environment/dynamic/held) filter broad-phase pairs and ray/support
+queries; AABB broad-phase rejection always precedes analytic signed-distance
+or closest-surface narrow-phase evaluation. Body probes for torso, pelvis,
+head, forearms and knees detect non-target collisions and push the pelvis
+smoothly along the contact normal rather than teleporting body parts.
+
+\section{Procedural reach and whole-body coordination}
+\label{sec:reach}
+
+Reach begins with open hand pre-shape and a smooth reach/contact/grasp blend.
+The controller computes a target palm frame from the target's analytic surface
+(center-grasp framing for graspable objects or facing-surface/top-surface
+probes for pushes, leans, hand rest and large furniture), then applies
+whole-body assistance:
+\begin{itemize}
+\item torso yaw/pitch and pelvis drop/shift when a target exceeds a comfortable
+  arm fraction, modulated by \code{torsoAssist} and \code{reachScale};
+\item shoulder translation, clavicle elevation/protraction and scapula
+  rotation toward the focus;
+\item neck/head yaw/pitch gaze toward the active hand focus;
+\item targets far beyond the reachable arm+torso envelope are excluded from
+  torso assistance so an unreachable coordinated hand cannot distort the
+  posture of the reachable hand.
+\end{itemize}
+Arm placement uses analytic shared-hinge two-bone IK
+(\code{CharacterLocomotionIk::solveArm}) with a deterministic 12-sample
+elbow-pole swivel search. Each candidate is scored by predicted forearm frame,
+wrist joint-limit-clamped hand orientation error, shoulder/elbow limit
+violation, natural elbow pole prior and continuity with the previous pole. The
+best pole solves shoulder/elbow/wrist; palm penetration against the target is
+corrected by shifting the wrist along the outward normal and re-solving (five
+attempts plus a final resolve). A reach target is flagged unreachable only when
+the final corrected target remains out of reach after the interaction weight is
+established; finite fallback preserves joint limits and never moves the root.
+The condyloid wrist keeps X $\pm60^\circ$ flexion/extension and Z
+$\pm35^\circ$ deviation while local Y is widened to $\pm170^\circ$ to represent
+forearm pronation/supination (coupled to radius/ulna by the existing
+biomechanical solver); \code{JointConstraint::clampRotation()} uses a
+swing-twist clamp around local Y so this wide twist does not suffer Euler gimbal
+limits.
+
+\section{Grasp families and contact-aware digit closure}
+\label{sec:grasp}
+
+Eight concrete grasp families are implemented with distinct thumb opposition,
+proximal/distal thumb flexion, four-finger proximal/middle/distal flexion and
+spread angles: \code{PowerGrasp}, \code{PrecisionPinch}, \code{TripodPinch},
+\code{LateralPinch}, \code{CylindricalGrasp}, \code{SphericalGrasp},
+\code{HookGrasp} and \code{FlatHand}. \code{Auto} resolves an object's
+preferred family when authored, otherwise \code{PowerGrasp}; role/geometry
+defaults supply preferred families (handles/tools cylindrical, containers/
+heavy power, etc.). Flat-hand contact (push/lean/table rest) uses palm contact
+without attaching.
+
+For each hand and digit, existing skeleton finger/thumb bone chains are posed
+through an open/hyperextended pre-shape with the thumb abducted and opposed
+only during closure. Probes from the proximal phalanx onward (excluding
+metacarpal/palm) evaluate the target's analytic signed distance; each probe
+subtracts a digit capsule radius. If full closure penetrates beyond tolerance
+($\max(0.8\,\text{mm}, 0.35\times\text{contactMargin})$), a deterministic
+seven-step binary search finds the largest non-penetrating closure scale, so
+each digit stops on the surface while non-contacting digits may continue to
+close. If the completely open pre-shape itself would penetrate, the arm loop
+computes the deepest open-digit sample, retracts the wrist along that sample's
+outward surface normal and re-solves, guaranteeing the binary search starts
+from a feasible open configuration. Final palm penetration is corrected with
+its own outward wrist shift. Thumb opposition is reported from actual thumb
+closure. Grip force combines load weight and closure/grip-strength effort;
+grip stability and one-hand/two-hand capacity (two-hand multiplier $2.2\times$)
+decide whether an object is attached or refused gracefully.
+
+\section{Object affordances and manipulation}
+\label{sec:manipulation}
+
+\code{CharacterInteractionAffordance} stores mass, COM, friction, compliance,
+max push force, max grip mass, graspability/preferred family, handle local/
+axis/radius/length, attachment point, sit/lean/hand-rest/stable-rest flags and
+hinge point/axis/min/max. Scene metadata overrides derived defaults; geometry
+shapes carry analytic bounds, gradients, surface samples and material classes
+including the newly extended cylinder, capsule and rounded-box local SDFs
+(CPU analytic interaction shapes; GPU dynamic record layouts are unchanged).
+
+\paragraph{Pick, lift, carry, transfer, place and inspect.}
+Grasp readiness requires grasp blend, reached hand and either palm contact or
+own-finger contacts. Attachment snapshots the object transform and blends
+smoothly to a chest-relative carry pose; lift/carry springs raise and hold it.
+Held mass enters combined COM, load, grip force, trunk pitch/roll, pelvis
+shift/drop, braced stance and activation compensation. A sudden mass change
+raises \code{massChanged} and resets smoothed effective mass; over-capacity
+attempts are refused without attachment. Transfer interpolates donor/receiver
+offsets while both hands contact the object and switches ownership only after
+receiver reach/closure success; object motion per step remains bounded (no
+teleport). Place queries the highest support beneath the held object (table or
+ground), lowers/aligns it smoothly, detaches on completion with
+\code{onSupport} and zero environment penetration. Inspect raises the object to
+a face-level offset and rotates it smoothly with deterministic inspect time.
+
+\paragraph{Push, pull, drag and blocked failure.}
+Hand contact targets the character-facing surface at a comfortable height.
+Object dynamics integrate deterministic force against friction
+($\text{friction}\times\text{mass}\times9.81\times0.52$): strength-scaled
+push/pull/drag effort accelerates above friction, speed is capped, surface
+distance is clamped to reach, and analytic sample-point collisions resolve
+against static environment objects. Insufficient effort sets
+\code{objectBlocked}=true with no motion; pushing stops at walls/other bodies;
+pulling enforces minimum separation. Staggered braced foot stance, centroid
+feedback and trunk pitch/twist keep the combined COM inside support while
+leaning into the push/pull.
+
+\paragraph{Articulated objects.}
+Hinged objects expose point/axis/min/max metadata; Open/Close actions drive
+the angle with a strength-scaled deterministic spring, update hinge velocity
+and transform the geometry/orientation about the hinge point while excluding
+the object from movable-prop attachment.
+
+\section{Whole-body load, balance and muscle response}
+\label{sec:balance}
+
+The controller combines body COM with every held object's COM weighted by
+effective mass (object mass $\times$ profile mass scale $\times$ intent mass
+scale), constructs a convex support polygon from rounded foot sole patches,
+adds chair-seat corners plus planted feet while seated, and both knee contact
+patches while kneeling, then reports support area/centre and signed balance
+margin. A smoothed pelvis balance shift pulls COM toward the support centre with
+a bounded cap; static load, leaning, sitting, push/pull and kneeling brace
+postures have positive margins in tests, while dynamic walking legitimately
+allows instantaneous single-support COM outside the polygon (quantified in the
+benchmark matrix). Trunk pitch/roll compensation, pelvis drop/shift, braced
+staggered stance, grip force/stability, interaction effort and 24 grouped
+activation channels (quadriceps, hamstrings, calf/soleus, gluteals, deltoids,
+biceps/triceps, core, erector spinae, trapezius, latissimus, pectoralis,
+diaphragm, thenar) respond to reach, load, grip closure, crouch, brace and
+push/pull. Activations flow into the existing anatomy deformer/muscle
+visualization channels unchanged.
+
+\section{Environmental contacts and reusable coordinated actions}
+\label{sec:environment}
+
+Sit/stand finds the nearest/linked \code{canSit} seat via support height,
+tracks seat contact/normal/object id and adjusts pelvis offset through the seat
+spring while \code{sitBlend} ramps; Stand clears seat contact without moving
+the root. Lean probes a \code{canLean} wall on its character-facing vertical
+surface, places both flat palms on the wall with trunk pitch/roll and braced
+stance, and reports chest/wall contact; release decays contact. Kneel maps the
+action onto the locomotion kneel intent while interaction adds knee support and
+blend accounting; recovery returns to standing. Hand rest places a flat palm on
+a table/chair top with open-finger clearance and records palm contact. Squat
+remains a locomotion posture intent with planted feet and positive support
+margin. Uneven-ground carry combines analytic terrain foot contact with held
+load compensation.
+
+All high-level actions are reusable from intent, Studio buttons/widget and
+Animation Studio tracks: None, Reach, Touch, Grasp, Lift, Carry, Transfer,
+Place, Push, Pull, Lean, Sit, Stand, Kneel, Release, Open, Close, Inspect and
+Drag. Direct world reach points work without an object. Independent left/right
+target ids support coordinated tool+workpiece work; conflicting valid targets
+under two-handed intent set \code{targetConflict} and keep the primary right
+hand; one unreachable hand falls back while the other completes reachable work
+without distorting torso assistance.
+
+\section{Deterministic runtime, Studio and Animation Studio}
+\label{sec:integration}
+
+\code{CharacterInteractionRuntime} advances exactly at 120\,Hz independent of
+render delta (tested with 30\,Hz vs 144\,Hz deltas), exposes a one-step
+lookahead and alpha interpolation, freezes on pause, and reproduces identical
+pose/sample/object transforms on repeated replay and \code{seekTo}. No
+per-frame dynamic allocation is performed in the hot fixed step; broad-phase
+rejection precedes narrow-phase SDF queries.
+
+\code{HumanCharacterStudioController} owns the runtime, parses the active scene
+document's static objects and \code{sceneConfiguration.interaction.objects},
+publishes movable interaction props as existing \code{DynamicSdfBodyGpu}
+analytic bodies (\code{kBox}/\code{kSphere}/\code{kCapsule}/\code{kRoundedBox})
+alongside the combined character field, applies \code{Character.Interaction.*}
+channels and per-object override tracks, and reports interaction diagnostics.
+The 21st widget section \emph{Human Interaction} exposes profile sliders/reset,
+enable/pause/reset/seek, target object/role selector, action/grasp-family
+combos, hand/two-handed/contact/grasp/release/environmental flags,
+strength/mass overrides, direct reach target, quick action buttons and live
+contact/grasp/load/penetration/manipulation/balance/fallback diagnostics.
+\code{AnimationPropertyRegistry} gains 26 \code{Character.Interaction.*}
+channels plus dynamic \code{Character.Interaction.Object.<id>.Position/Rotation}
+tracks. Validation playback sets \code{Character.Interaction.Enabled=false} so
+the runtime does not overwrite baked skeletal/object animation.
+
+\section{Validation project and twelve demonstrations}
+\label{sec:validation-project}
+
+\code{HumanEnvironmentInteractionValidationProject} builds twelve
+demonstrations in four tracking views (three-quarter, side, front, rear; 48
+sequences, 30\,FPS, 120\,Hz fixed-step source) on
+\fpath{assets/scenes/human-environment-interaction-validation.vkscene}:
+\begin{enumerate}
+\item Pick and lift a small box from the table and carry it.
+\item Precision pinch of a small sphere.
+\item Power grasp of a large box.
+\item Lift and carry a medium box with one hand (turn/walk).
+\item Two-hand heavy floor-box carry from a low plinth.
+\item Hand-to-hand transfer from right to left.
+\item Push and pull a heavy crate against a stop wall.
+\item Place an object back on the table.
+\item Sit on a chair and stand up.
+\item Lean against a wall and release.
+\item Kneel and recover to standing.
+\item Walk over uneven ground carrying a box.
+\end{enumerate}
+The scene authors static table/pedestal, chair seat/back/legs, lean wall, push
+stop wall and two low plinths with fine octree tile sizes (0.05\,m, simplifier
+0.02) and nine dynamic props (box/sphere/boxes, cylinder tool, vertical handle
+weight, heavy floor box, push crate, carry box). Each sequence bakes root
+rotation/position, all 132 non-root bone rotations, 24 grouped muscle
+activations, pelvis offset/breathing, camera/environment tracks, playback
+metadata and per-dynamic-object transform tracks with station offsets.
+\code{appendInteractionTracks()} and \code{sequenceStillTimes()} are public and
+covered by tests; the project saves/loads as \code{.vkanim} with deterministic
+rebuild.
+
+\section{Automated tests and measurements}
+\label{sec:tests}
+
+\paragraph{CPU contract suites.}
+\fpath{scripts/test_human_interaction.sh} compiles and runs
+\fpath{tests/human_interaction_test.cpp} (\textbf{251 checks}) and
+\fpath{tests/human_interaction_studio_test.cpp} (\textbf{26 checks}). The
+main suite covers profile JSON/hash/migration, all key/display tables, analytic
+cylinder/capsule/rounded-box SDFs, environment parsing/translation/raycast/
+support, runtime frame-rate independence/interpolation/pause/seek/replay/
+\code{stepOnce}, two-hand reach with shoulder-girdle/clavicle/scapula/head
+contribution and joint limits, torso-assist profile effect, unreachable
+fallback, target conflict, all eight grasp families (penetration bounds,
+thumb opposition, contact counts, family closure differences), pick/carry
+continuity, two-hand heavy load, mass scaling/sudden-change detection/
+over-capacity refusal, transfer overlap/ownership/continuity, place support,
+inspect rotation, push/pull travel, drag, low-strength blocked refusal,
+articulated hinge open/close, hand rest, wall lean, sit/stand, kneel/recover,
+squat, uneven carry, tool+workpiece coordination, mixed unreachable fallback,
+collision degradation, and the 48-sequence validation project (ordered finite
+tracks, 132 bones, 24 muscles, dynamic object motion, four distinct views,
+station offsets, still times, deterministic writer, opt-out, invalid input
+rejection, JSON round-trip). The Studio suite covers scene environment
+parsing, nine dynamic prop bodies with SDF type mapping and bounds, initial
+transforms, runtime reach update/diagnostics, pause/reset/seek, interaction
+intent property channels and current values, per-object override tracks
+rebuilding dynamic bodies, ignored-property counter and clear/reconfigure.
+
+\paragraph{Deterministic benchmark.}
+\fpath{scripts/bench_human_interaction.sh}
+(\fpath{tests/human_interaction_benchmark.cpp}, 9 runs at \code{-O2},
+host-load sensitive; deterministic counters exact; evidence
+\fpath{logs/human-environment-interaction-upgrade/measurement/benchmark.json}
+and \fpath{.log}):
+\begin{table}[h]
+\centering
+\small
+\caption{9-run median interaction measurements on the RADV test host.}
+\begin{tabularx}{\linewidth}{lrrY}
+\toprule
+Measurement & Median & p95 & Scope \\
+\midrule
+Controller step pick/carry & 0.540\,ms & 0.544\,ms & direct interaction step \\
+Controller step push/pull & 0.894\,ms & 0.896\,ms & direct interaction step \\
+Controller step sit/kneel/lean & 0.338\,ms & 0.340\,ms & direct interaction step \\
+Runtime advance 60\,Hz & 2.223\,ms & -- & two fixed steps + lookahead \\
+Runtime seek 1.5\,s & 133.0\,ms & -- & deterministic replay \\
+Pose/contact evaluation & 0.237\,ms & 0.241\,ms & pure evaluatePose \\
+Object SDF / closest & 0.024 / 0.135\,$\mu$s & -- & analytic object queries \\
+Raycast / support query & 0.881 / 1.091\,$\mu$s & -- & environment broad/narrow \\
+Arm IK solve & 17.44\,$\mu$s & -- & shared-hinge two-bone \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Deterministic benchmark interactions report maximum finger penetration
+1.4\,mm, maximum palm penetration 0.3\,mm, zero object-environment/invalid
+penetration, zero settled reach error, zero unreachable frames across
+carry/push/uneven/lean scenarios, 0.0000\,m replay difference and 5.00\,MB peak
+RSS. Interaction costs are deterministic CPU work; GPU frame time remains
+dominated by the existing Maximum-quality octree raymarch/shading path, since
+no new pipeline, shader layout or dynamic-SDF record size is introduced.
+
+\section{Maximum-quality visual validation and observations}
+\label{sec:captures}
+
+Visual validation was rendered in Maximum graphics quality on the validation
+scene. The 48-sequence project was captured as one representative still per
+sequence (48 stills across 12 demos $\times$ four views, 480$\times$270,
+30\,FPS timeline) in a single proce
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figure_demos.png}
+\caption{Maximum-quality four-view interaction captures (three-quarter, side,
+front, rear) for representative demonstrations: pick small object, two-hand
+carry, hand-to-hand transfer, push/pull, chair sit/stand and wall lean.
+Static table/pedestal, chair, walls and plinths are authored scene objects;
+movable props are rendered through the interaction controller's analytic
+dynamic SDF bodies.}
+\label{fig:interaction-demos}
+\end{figure}
+
+\paragraph{Observed visual behaviour.}
+All 48 stills (12 demos $\times$ four views) rendered with manifests and a
+validation-clean Maximum-mode log. Table/pedestal, chair (seat/back/legs),
+lean wall, push stop wall and low plinths are visible, and moving props
+(boxes, sphere, cylinder tool/handle, heavy crate/box, carry box) render as
+analytic bodies. The pick, precision-pinch and power-grasp rows show the
+character reaching to the table surface and lifting; the one-hand carry row
+keeps the box near the right side while turning/walking; the two-hand carry
+row clearly shows both forearms supporting the box at the waist in front,
+side, front and rear views; the transfer row shows both hands converging at
+center; the sit/stand row shows a seated posture on the modelled chair with
+feet on the ground; wall lean shows the side-view lean with both palms against
+the wall and braced feet; kneel shows a grounded knee and recovery; and uneven
+carry shows walking with the held load. Push/pull shows a braced, crouched
+character pushing the crate against the stop wall; the front view used a
+clear front-left framing to avoid looking through the stop wall. The main
+visual imperfections are inherited from the studio-validation presentation:
+textured stone boxes for furniture, bare skin mannequin, small props at
+480$\times$270, and a coarse cloud sky; no black frames, frozen rest poses,
+inverted limbs or missing props were observed.
+%CAPTURE_FIGURE%
+
+\section{Limitations and rejected alternatives}
+\label{sec:limitations}
+\begin{itemize}
+\item \textbf{Analytic approximations, not general physics.} Digit closure uses
+  capsule-chain probes and binary search on the SDF surface, not a complete
+  multi-contact manifold/friction-cone solver; object dynamics uses
+  deterministic analytic force/friction/support/sample-point collision
+  resolution, not a general rigid-body constraint solver; there is no FEM or
+  soft-body tissue simulation.
+\item \textbf{Throwing.} Throwing was deliberately not implemented because the
+  existing wall-destruction rigid-body world is wall-specific and is not
+  coupled to general scene objects; adding a disconnected throwing simulation
+  would violate the single-physics-contract requirement. Release/place/drop
+  behavior uses the same analytic support/collision integration.
+\item \textbf{Wrist/finger limits.} Condyloid wrist limits (X $\pm60^\circ$, Z
+  $\pm35^\circ$, Y $\pm170^\circ$ pronation) clamp extreme hand orientations;
+  pole search minimizes orientation error and collision correction keeps
+  hand/finger penetration bounded rather than guaranteeing exact alignment for
+  every extreme reach. Fingers are procedural articulation with contact-aware
+  stops, not dexterous force-closure IK.
+\item \textbf{Static scene rendering.} The validation scene authors furniture
+  with fine octree tiles so it renders in the local scene builder; the Studio
+  additionally publishes movable interaction props (and table/chair/wall
+  plinths) through analytic dynamic SDF bodies for deterministic offline
+  validation. The old coarse ground slab in the source human-character scene
+  cannot resolve thin furniture, which motivated the fine tile sizes.
+\item \textbf{Visual validation scope.} The 48 stills capture action-peak
+  frames for every demo/view; the complete 48-sequence MP4/full-frame render is
+  available through the same autotest without \code{VULKAN_HUMAN_INTERACTION_STILLS}
+  but was not run to full length in this session due to debug-build startup
+  and per-frame cost; one complete 2.3\,s / 69-frame sequence
+  (\code{precision_pinch_three_quarter}) plus the 48 representative stills
+  verified the complete offline render path and validation cleanliness. Balance margins during dynamic walking can
+  be negative instantaneously in single support; static holds/leans/sits/
+  pushes are quantified as positive in the tests.
+\item \textbf{Rejected alternatives.} A separate physics engine/FEM, mesh
+  reconstruction/marching cubes/dual contouring/QEF, a new skinning renderer,
+  or a disconnected throwing system were rejected to preserve deterministic
+  CPU/GPU parity, the analytic SDF architecture and all layout/golden
+  contracts. Legacy gait and validation projects were retained untouched
+  instead of replacing them.
+\end{itemize}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+The upgrade delivers a complete deterministic human-environment interaction
+and contact system inside the existing analytic SDF character architecture:
+persistent controls, a unified contact/ownership model, generic affordances and
+analytic interaction geometry, procedural whole-body reach with pole-search IK
+and collision correction, eight contact-aware grasp families with thumb
+opposition, pick/carry/transfer/place/inspect/push/pull/drag/articulated
+manipulation, environmental lean/sit/stand/kneel/hand-rest/squat/uneven carry,
+mass-aware balance and muscle compensation, graceful conflict/unreachable/
+blocked/collision handling, a fixed-step runtime with interpolation/pause/seek/
+replay, Studio controls/dynamic prop rendering/diagnostics/channels, a
+12-demo four-view validation project and 277 automated checks with deterministic
+benchmark and Maximum-quality capture evidence. The debug build is warning-free
+and all preserved contracts remain intact.
+
+\end{document}

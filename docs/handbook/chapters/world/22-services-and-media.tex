@@ -773,7 +773,7 @@ keeps static octree bounce rays while skipping combined character self-bounce.
 \code{CharacterAnatomyDeformer} caches deformed primitives per granular region
 with incremental dirty-region rebuilds, pose, contraction, breathing,
 heartbeat, sway, facial/digit/jaw motion and measured diagnostics; the studio
-widget keeps 19 non-tabbed sections (including Surface \& Morphology and Biomechanics \& Movement), with
+widget keeps 21 non-tabbed sections (including Surface \& Morphology, Biomechanics \& Movement and Human Interaction), with
 the Skin Editor extended in place with grouped global sliders for the new
 detail controls, regional thickness and detail-multiplier sliders, an
 inspection-mode combo (Shaded Skin plus the seven skin modes) and a channel
@@ -892,7 +892,7 @@ morphology/continuity contracts),
 \fpath{tests/human_character_test.cpp} (\textbf{1,738 checks}),
 \fpath{tests/human_anatomy_validation_test.cpp} (\textbf{819 checks}),
 \fpath{tests/human_locomotion_test.cpp} (\textbf{205 checks}) and
-\fpath{tests/scene_document_test.cpp} (\textbf{408 checks}), all
+\fpath{tests/scene_document_test.cpp} (\textbf{417 checks}), all
 zero failures. Honest limits: the anatomy is a procedural parametric
 approximation (not an anthropometric/cadaveric dataset), deformation is
 kinematic contraction/shortening plus rigid skin/fat attachment with
@@ -969,7 +969,7 @@ tracking camera and daylight environment tracks. CPU coverage:
 \fpath{tests/human_locomotion_test.cpp} (205 checks),
 \fpath{tests/human_character_test.cpp} (1,738 checks including 27 project
 checks), existing 1,884-check anatomy/819-check validation suites and updated
-408-check scene library; Maximum-mode captures and CPU measurements live under
+417-check scene library; Maximum-mode captures and CPU measurements live under
 \fpath{logs/human-locomotion-animation-upgrade/} (9-run medians: 0.104\,ms
 controller fixed step, 0.100\,ms pose/IK/balance/activation evaluation,
 0.626\,ms full 60\,Hz update cycle, 61.7\,ms deterministic 2.5\,s seek,
@@ -978,6 +978,45 @@ $4.4\times10^{-7}$\,m maximum IK residual, zero measured sole penetration). The 
 deterministic kinematic approximation (no physical contact/friction solver,
 FEM or dynamic foot-placement re-planning); limits are documented in the
 report.
+
+
+\paragraph{Human-environment interaction, contact and manipulation.}
+The opt-in interaction layer (report
+\fpath{docs/human_environment_interaction_upgrade.tex}) extends the same
+character/anatomy/dynamic-SDF pipeline without FEM, a separate physics engine,
+mesh reconstruction or layout changes. Persistent
+\code{CharacterInteractionProfile} lives in
+\code{CharacterAnatomyProfile::interaction}; \code{CharacterInteractionIntent}
+embeds locomotion intent and target/action/grasp/hand/reach/strength/mass/
+environmental controls; \code{CharacterInteractionEnvironment} reuses
+\code{SdfGeometryLibrary}/\code{SdfCollisionDetector} with extended analytic
+cylinder, capsule and rounded-box shapes for scene furniture, walls, plinths
+and dynamic props; and the central \code{CharacterInteractionController}
+coordinates torso/pelvis/shoulder-girdle reach assist, a 12-sample elbow-pole
+swivel search over analytic two-bone arm IK, contact-aware per-digit closure
+(open pre-shape clearance, binary-search non-penetrating closure stop on the
+SDF surface, thumb opposition) across the eight concrete grasp families
+(power, precision/tripod/lateral pinch, cylindrical, spherical, hook,
+flat-hand), palm/body collision correction, pick/lift/carry/transfer/place/
+inspect, mass-aware trunk/brace/support compensation, push/pull/drag with
+deterministic force/friction/support/blocked/stop behavior, articulated hinges,
+sit/stand/lean/kneel/hand-rest and unified contact/target/ownership records.
+\code{CharacterInteractionRuntime} owns both locomotion and interaction
+controllers under one 120 Hz fixed-step accumulator with lookahead,
+interpolation, pause, seek and replay. Studio gains a 21st \emph{Human
+Interaction} section, parses the active scene's interaction objects, emits
+dynamic prop \code{DynamicSdfBodyGpu} records alongside the character body and
+handles \code{Character.Interaction.*} plus per-object
+\code{Character.Interaction.Object.<id>.Position/Rotation} tracks. The
+validation project bakes 12 demos in four camera views (48 sequences) with
+static table/chair/wall/plinth stations and dynamic prop tracks. CPU coverage:
+\fpath{tests/human_interaction_test.cpp} (251 checks) and
+\fpath{tests/human_interaction_studio_test.cpp} (26 checks); benchmark
+evidence under \fpath{logs/human-environment-interaction-upgrade/measurement/};
+Maximum-mode stills/captures under
+\fpath{logs/human-environment-interaction-upgrade/renders/}. The layer remains
+a deterministic analytic approximation (probe-based digit closure, point/SDF
+object dynamics, no throwing or general rigid-body constraint solver).
 
 \label{sec:animation-studio-offline}
 

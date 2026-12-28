@@ -748,6 +748,29 @@ readback/encode elapsed time (about 1.2--1.5\,s per 960$\times$540 PNG
 frame on the RADV test host, dominated by GPU completion/readback, not the
 locomotion CPU update).
 
+\section{Human-environment interaction benchmark}
+\label{sec:perf-interaction}
+
+The interaction/contact/manipulation layer is measured by
+\fpath{scripts/bench_human_interaction.sh}
+(\fpath{tests/human_interaction_benchmark.cpp}, 9 runs at \code{-O2},
+host-load sensitive; deterministic counters exact) with JSON/log evidence under
+\fpath{logs/human-environment-interaction-upgrade/measurement/}. On the RADV
+test host the medians are: interaction controller fixed step 0.540\,ms
+pick/carry (p95 0.544\,ms), 0.894\,ms push/pull (p95 0.896\,ms) and
+0.338\,ms sit/kneel/lean (p95 0.340\,ms); 60\,Hz runtime advance (two fixed
+steps + one-step lookahead) 2.223\,ms/update; deterministic 1.5\,s seek
+133.0\,ms; pure pose/contact/metrics evaluation 0.237\,ms (p95
+0.241\,ms); object SDF evaluation 0.024\,$\mu$s, closest-surface 0.135\,$\mu$s,
+environment raycast 0.881\,$\mu$s, support query 1.091\,$\mu$s and arm IK
+17.44\,$\mu$s. Deterministic interactions show 1.4\,mm maximum finger
+penetration, 0.3\,mm maximum palm penetration, zero object-environment/invalid
+penetration, zero settled reach error, zero unreachable frames across the
+benchmark carry/push/uneven/lean scenarios, 0.0000\,m replay difference and
+5.00\,MB peak RSS. The per-step cost includes analytic SDF contacts for all
+environment objects without per-frame dynamic allocation; GPU frame cost is
+governed by the existing Maximum octree raymarch path.
+
 \section{Measurement pitfalls and reproducibility checklist}
 
 \begin{pitfallbox}[Frequently misread measurements]
