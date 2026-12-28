@@ -44,6 +44,7 @@ SETTINGS_DOC_SRCS="$(find src/core/settings/document -name '*.cpp' | sort) src/w
 g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party \
     tests/human_character_test.cpp \
     src/core/character/*.cpp \
+    src/core/voice/*.cpp \
     src/geometry/character/*.cpp \
     src/world/characters/*.cpp \
     src/geometry/physics/SdfLocalGeometry.cpp \

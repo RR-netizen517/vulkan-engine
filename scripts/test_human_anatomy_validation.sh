@@ -19,6 +19,7 @@ ANIMATION_SRCS="$(find src/core/animation -name '*.cpp' ! -name 'MatrixSphereRai
 g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party \
     tests/human_anatomy_validation_test.cpp \
     src/core/character/*.cpp \
+    src/core/voice/*.cpp \
     src/world/characters/HumanAnatomyValidationProject.cpp \
     src/world/scenes/document/SceneDocumentCamera.cpp \
     src/world/scenes/document/SceneDocumentLight.cpp \

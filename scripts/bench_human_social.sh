@@ -11,6 +11,7 @@ BIN="${TMPDIR:-/tmp}/human_social_benchmark"
 g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party \
     tests/human_social_benchmark.cpp \
     src/core/character/*.cpp \
+    src/core/voice/*.cpp \
     src/geometry/physics/SdfLocalGeometry.cpp \
     src/geometry/physics/SdfGeometryLibrary.cpp \
     src/geometry/physics/SdfCollisionDetector.cpp \

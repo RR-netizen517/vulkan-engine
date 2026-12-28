@@ -59,6 +59,13 @@ CORE_SRCS=(
     src/core/animation/AnimationCpuSceneHost.cpp
     src/core/animation/AnimationLogicalCheckpoint.cpp
     src/core/animation/AnimationCommandRuntime.cpp
+    src/core/voice/VoiceExpression.cpp
+    src/core/voice/SpeechTimingJson.cpp
+    src/core/voice/SpeechClipEventType.cpp
+    src/core/voice/SpeechTiming.cpp
+    src/core/voice/Phoneme.cpp
+    src/core/voice/Viseme.cpp
+    src/core/voice/SpeechAlignmentSource.cpp
     src/core/settings/SdfWallDestructionSettings.cpp
     src/core/settings/SdfMasonryWallDestructionSettings.cpp
     src/core/settings/MatrixSphereSettings.cpp

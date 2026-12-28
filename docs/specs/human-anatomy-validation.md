@@ -649,3 +649,16 @@ views (48 sequences) with primary `Character.*` and additional
 `Character.Social.Participant.<n>.*` tracks; see
 `docs/specs/human-social-interaction.md` and
 `docs/human_social_interaction_upgrade.tex`.
+
+
+## Related voice/speech validation
+
+The dedicated voice/speech validation scene
+`assets/scenes/human-voice-speech-validation.vkscene` (`sceneType`
+`human-voice-speech-validation`) reuses the same `human-character` builder/
+controller and adds four explicitly voiced participants (English and European
+Portuguese), pronunciation entries, dialogue and synchronized events.
+`HumanVoiceSpeechValidationProject` bakes 12 demonstrations × 4 close-up/medium
+views (48 sequences) with baked facial action/speech/tongue tracks; see
+`docs/specs/human-voice-and-speech.md` and
+`docs/human_voice_and_speech_upgrade.tex`.

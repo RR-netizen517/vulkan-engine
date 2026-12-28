@@ -14,6 +14,7 @@ OUT="${TMPDIR:-/tmp}/human_anatomy_test"
 g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party \
     tests/human_anatomy_test.cpp \
     src/core/character/*.cpp \
+    src/core/voice/*.cpp \
     src/geometry/character/*.cpp \
     src/world/characters/CharacterInstance.cpp \
     src/world/characters/CharacterGait.cpp \

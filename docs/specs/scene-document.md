@@ -650,9 +650,9 @@ glyphs, shadow maps, topology or GPU state.
 ## Tests
 
 - `tests/scene_document_test.cpp` / `scripts/test_scene_documents.sh` (426
-  checks, 0 failures): built-in library discovery (36 documents, including
+  checks, 0 failures): built-in library discovery (37 documents, including
   `volumetric-sunlight`, `surface-water-weather`, `water-environments`,
-  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `human-environment-interaction-validation`, `human-social-interaction-validation`, `madeira-river-cinematic`,
+  `tree-lab-validation`, `human-anatomy-validation`, `human-locomotion-validation`, `human-environment-interaction-validation`, `human-social-interaction-validation`, `human-voice-speech-validation`, `madeira-river-cinematic`,
   `matrix-sphere`, `wall-destruction`, `real-brick-wall-destruction` and the
   `.vkgeo` georeferences), schema/flag/
   camera/light/layer/terrain checks, deterministic canonical round-trip and
@@ -660,7 +660,7 @@ glyphs, shadow maps, topology or GPU state.
   missing-field rejection, forbidden-state/light/layer/camera/asset validation,
   portable/referenced export and asset availability, and the Open World
   terrain configuration codec. Weather document/profile coupling is covered by
-  `tests/weather_document_test.cpp` / `scripts/test_weather_documents.sh` (894
+  `tests/weather_document_test.cpp` / `scripts/test_weather_documents.sh` (895
   checks) and `tests/climate_simulation_test.cpp` /
   `scripts/test_climate_simulation.sh` (119 checks). Water environment,
   painted river, stadium pitch, Madeira cinematic, Tree Lab validation and
@@ -744,3 +744,12 @@ relationships, speech cues and events) plus a static discussion plinth topic
 object. It is consumed by `CharacterSocialRuntime` and
 `HumanSocialInteractionValidationProject`; see
 `docs/specs/human-social-interaction.md`.
+
+
+`human-voice-speech-validation.vkscene` uses `sceneType
+human-voice-speech-validation` with the `human-character` scene kind and a
+`sceneConfiguration.voice` block (provider, cache directory, conversation
+settings, four explicitly voiced participants with English/European Portuguese
+profiles, dialogue lines and synchronized events). It is consumed by
+`CharacterSpeechRuntime` and `HumanVoiceSpeechValidationProject`; see
+`docs/specs/human-voice-and-speech.md`.

@@ -11,6 +11,7 @@ BIN="${TMPDIR:-/tmp}/human_locomotion_benchmark"
 g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party \
     tests/human_locomotion_benchmark.cpp \
     src/core/character/*.cpp \
+    src/core/voice/*.cpp \
     src/geometry/character/*.cpp \
     src/world/characters/CharacterLocomotionController.cpp \
     src/world/characters/CharacterLocomotionRuntime.cpp \

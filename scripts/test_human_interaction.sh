@@ -45,6 +45,13 @@ CORE_ANIM_SRCS=(
     src/core/animation/AnimationCpuSceneHost.cpp
     src/core/animation/AnimationLogicalCheckpoint.cpp
     src/core/animation/AnimationCommandRuntime.cpp
+    src/core/voice/VoiceExpression.cpp
+    src/core/voice/SpeechTimingJson.cpp
+    src/core/voice/SpeechClipEventType.cpp
+    src/core/voice/SpeechTiming.cpp
+    src/core/voice/Phoneme.cpp
+    src/core/voice/Viseme.cpp
+    src/core/voice/SpeechAlignmentSource.cpp
 )
 WORLD_CHARACTER_SRCS=(
     src/world/characters/CharacterInstance.cpp
@@ -74,6 +81,7 @@ WORLD_CHARACTER_SRCS=(
 MAPFILE="$BUILD_DIR/sources.txt"
 {
     ls src/core/character/*.cpp
+    ls src/core/voice/*.cpp
     ls src/geometry/character/*.cpp
     ls src/geometry/physics/SdfLocalGeometry.cpp
     ls src/geometry/physics/SdfGeometryLibrary.cpp
@@ -84,6 +92,7 @@ MAPFILE="$BUILD_DIR/sources.txt"
     ls src/geometry/physics/SdfBrickWallSdf.cpp
     printf '%s\n' "${WORLD_CHARACTER_SRCS[@]}"
     ls src/world/characters/CharacterSocial*.cpp
+    printf '%s\n' src/world/characters/CharacterSpeechRuntime.cpp
     printf '%s\n' "${CORE_ANIM_SRCS[@]}"
     ls src/core/settings/document/*.cpp
     printf '%s\n' \

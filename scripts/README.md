@@ -134,3 +134,9 @@ Run `VULKAN_ANIMATION_AUTOTEST=football_stadium VULKAN_ANIMATION_OUTPUT=<absolut
 
 - `scripts/test_human_social.sh` — CPU contract tests for the multi-character social interaction, nonverbal communication, gaze, gesture, facial expression, conversation, group, physical greeting, event reaction and deterministic replay upgrade (`tests/human_social_test.cpp` 320 checks + `tests/human_social_studio_test.cpp` 73 checks); logs under `logs/human-social-interaction-upgrade/tests/`.
 - `scripts/bench_human_social.sh` — 9-run CPU benchmark for 2/4/8/16 participants, 60 Hz advance, authoring refresh, seek, handshake step, contact/penetration metrics, deterministic counts and RSS; writes `logs/human-social-interaction-upgrade/measurement/benchmark.{json,log}`.
+
+
+## Human voice and speech runners
+
+- `scripts/test_human_voice.sh` — CPU contract tests for voice profiles, normalization, pronunciation, phoneme/viseme/lip-sync, synthesis/cache, playback, vocal expression, breathing, conversation, recognition/microphone opt-in/capture, deterministic playback and validation project (`human_voice_test` 246 + `human_voice_studio_test` 79 checks); logs under `logs/human-voice-and-speech-upgrade/tests/`.
+- `scripts/bench_human_voice.sh` — 9-run CPU benchmark for synthesis/cache latency, multi-participant step/advance scaling, profile/pose application, playback start, determinism and RSS; writes `logs/human-voice-and-speech-upgrade/measurement/benchmark.{json,log}`.
