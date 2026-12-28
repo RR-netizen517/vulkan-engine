@@ -106,11 +106,45 @@ float rmRefineField(int mode, uint node, vec3 ro, vec3 rd, int material,
     }
 }
 
-float rmRefineCrossing(uint node, vec3 ro, vec3 rd, int material, bool waterRoot,
-                       float t0, float f0, float t1, float f1, float eps,
-                       out float residual, out int iters) {
-    return rmRefineField(1, node, ro, rd, material, waterRoot,
-                         t0, f0, t1, f1, eps, residual, iters);
+// The same crossing refinement as a resumable state, for a march that feeds
+// refinement samples through its own field call site.
+struct RmCrossingState {
+    float lo;
+    float flo;
+    float hi;
+    float fhi;
+    float fieldEps;
+    int step;
+    bool done;
+};
+
+RmCrossingState rmCrossingInit(float t0, float f0, float t1, float f1,
+                               float eps) {
+    return RmCrossingState(t0, f0, t1, f1, max(eps * 0.05, 1.0e-6), 0, false);
+}
+
+// Next sample position; `finalSample` marks the accepted midpoint.
+float rmCrossingSample(RmCrossingState s, out bool finalSample) {
+    finalSample = s.done || s.step >= RM_REFINE_STEPS ||
+                  s.hi - s.lo <= s.fieldEps;
+    float sampleT = 0.5 * (s.lo + s.hi);
+    float den = s.fhi - s.flo;
+    if (!finalSample && s.step >= 2 && abs(den) > 1.0e-12) {
+        float secant = s.hi - s.fhi * (s.hi - s.lo) / den;
+        if (secant > s.lo && secant < s.hi) sampleT = secant;
+    }
+    return sampleT;
+}
+
+void rmCrossingUpdate(inout RmCrossingState s, float sampleT, float f) {
+    if (isnan(f)) {
+        s.done = true;
+        return;
+    }
+    if (f > 0.0) { s.lo = sampleT; s.flo = f; }
+    else { s.hi = sampleT; s.fhi = f; }
+    ++s.step;
+    if (abs(f) <= s.fieldEps) s.done = true;
 }
 
 #endif // RAYMARCHREFINE_GLSL

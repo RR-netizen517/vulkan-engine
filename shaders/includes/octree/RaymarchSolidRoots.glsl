@@ -92,37 +92,53 @@ bool rmMarchSolidRoots(vec3 ro, vec3 rd, int stepBudget,
         // Incremental hierarchy state for this root: the previous sample's
         // node is reused as the descent root while the ray remains inside it.
         uint lastNode = RM_INVALID_NODE;
-        for (int iter = 0; iter < budget && t < t1; ++iter) {
-            rvmStatStep();
-            vec3 p = ro + rd * t;
-            bool nonSurface;
-            uint node;
-            if (unified && lastNode != RM_INVALID_NODE &&
-                rmNodeContains(lastNode, p)) {
-                node = rmNodeIsLeaf(lastNode)
-                           ? lastNode
-                           : rmDescendFrom(lastNode, p, nonSurface);
+        uint node = RM_INVALID_NODE;
+        int material = RAYMARCH_DISCARD_BRUSH;
+        float nodeSize = 0.0;
+        int iter = 0;
+        // Crossing refinement (the mode 1 algorithm of rmRefineField()) runs as
+        // a state of this loop, outside the step budget, so march and
+        // refinement samples share one static rmFieldExLip() call site.
+        bool refining = false;
+        RmCrossingState cs;
+        float marchD = 0.0, marchLip = 1.0, marchClearance = 0.0;
+        while (true) {
+            float sampleT = t;
+            bool finalSample = false;
+            if (refining) {
+                sampleT = rmCrossingSample(cs, finalSample);
+                if (!finalSample) rmCount(RM_COUNTER_BISECT_EVALS);
             } else {
-                node = rmFindNodeAtImpl(rmRoots[r].node, p, nonSurface);
+                if (iter >= budget || !(t < t1)) break;
+                ++iter;
+                rvmStatStep();
+                vec3 p = ro + rd * t;
+                bool nonSurface;
+                if (unified && lastNode != RM_INVALID_NODE &&
+                    rmNodeContains(lastNode, p)) {
+                    node = rmNodeIsLeaf(lastNode)
+                               ? lastNode
+                               : rmDescendFrom(lastNode, p, nonSurface);
+                } else {
+                    node = rmFindNodeAtImpl(rmRoots[r].node, p, nonSurface);
+                }
+                if (node == RM_INVALID_NODE) break;
+                lastNode = node;
+                material = rmCachedBrush(node);
+                nodeSize = rmNodeSize(node);
             }
-            if (node == RM_INVALID_NODE) break;
-            lastNode = node;
-            int material = rmCachedBrush(node);
-            float nodeSize = rmNodeSize(node);
             float baseD, maxDisp;
             float lip, clearance;
             bool csgField;
-            float d = rmFieldExLip(node, p, material, false, baseD, maxDisp,
-                                   csgField, lip, clearance);
-            if (isnan(d)) { d = 1.0; lip = 1.0; clearance = 0.0; }
-            float eps = rmHitEpsilon(nodeSize, t);
-
-            if (havePrev && prevD > 0.0 && d <= eps) {
-                float residual;
-                int refineIters;
-                float tHit = rmRefineCrossing(node, ro, rd, material, false,
-                                              prevT, prevD, t, d, eps,
-                                              residual, refineIters);
+            float d = rmFieldExLip(node, ro + rd * sampleT, material, false,
+                                   baseD, maxDisp, csgField, lip, clearance);
+            if (refining) {
+                if (!finalSample) {
+                    rmCrossingUpdate(cs, sampleT, d);
+                    continue;
+                }
+                refining = false;
+                const float tHit = sampleT;
                 float normalEps = clamp(rmPixelWorldSize(tHit) * 0.5,
                                         nodeSize * 2.0e-4, nodeSize * 0.05);
                 vec3 cBase, cNormal;
@@ -141,9 +157,20 @@ bool rmMarchSolidRoots(vec3 ro, vec3 rd, int stepBudget,
                     break;
                 }
                 prevT = t;
-                prevD = d;
-                t += rmRejectStepConservative(clearance, lip, t);
+                prevD = marchD;
+                t += rmRejectStepConservative(marchClearance, marchLip, t);
                 havePrev = true;
+                continue;
+            }
+            if (isnan(d)) { d = 1.0; lip = 1.0; clearance = 0.0; }
+            float eps = rmHitEpsilon(nodeSize, t);
+
+            if (havePrev && prevD > 0.0 && d <= eps) {
+                cs = rmCrossingInit(prevT, prevD, t, d, eps);
+                marchD = d;
+                marchLip = lip;
+                marchClearance = clearance;
+                refining = true;
                 continue;
             }
 
@@ -153,7 +180,8 @@ bool rmMarchSolidRoots(vec3 ro, vec3 rd, int stepBudget,
                                  max(rmNodeLipBound(node), 1.0e-6);
                 if (confined > stepLen) stepLen = confined;
             }
-            stepLen = rmClampToMaterialCell(material, node, p, rd, t, stepLen);
+            stepLen = rmClampToMaterialCell(material, node, ro + rd * t,
+                                            rd, t, stepLen);
             float tNext = min(t + stepLen, t1);
             if (!(tNext > t))
                 tNext = min(t + max(1.0e-7 * max(1.0, abs(t)), 1.0e-9), t1);
