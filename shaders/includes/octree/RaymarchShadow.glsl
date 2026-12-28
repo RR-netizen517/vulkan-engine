@@ -102,333 +102,345 @@ bool rmShadowMarchRoot(uint root, vec3 ro, vec3 rd, vec3 invRd, float tMax,
     float scClear = 0.0;
     bool scCsg = false;
 
-    for (int iter = 0; iter < RM_SHADOW_STEPS; ++iter) {
-        if (iter >= stepBudget) break;
-        ++rmDebugShadowSteps;
-        rvmStatStep();
-        if (t >= tMax) return false;
-        if (t >= nodeExit) {
-            if (depth == 0) return false;
-            --depth;
-            node = stackNode[depth];
-            nodeExit = stackExit[depth];
-            continue;
-        }
-
-        vec3 p = ro + rd * t;
-        float nodeSize = rmNodeSize(node);
-        // Per-ray distance bound: the root interval was clipped to tMax above
-        // and every child interval is min()'d with its parent's, so `nodeExit`
-        // -- and therefore the next step -- never reaches past the shadow
-        // distance. A cell that starts beyond tMax is never entered (the
-        // `t >= tMax` test at the loop head), so occluders past the bound are
-        // simply outside the ray.
-        float cellExit = nodeExit;
-        const bool coarser = nodeSize > lodCell + lodTol;
-        const bool finer = nodeSize < lodCell - lodTol;
-
-        // Fixed-LOD descent: only the inherited cell size decides whether the
-        // traversal may enter a child. There is deliberately no `t`-dependent
-        // term here.
-        bool descend = !rmNodeIsLeaf(node) && coarser;
-        if (descend) {
-            vec3 mn = rmNodeMin(node);
-            float nudge, tn, childSize;
-            vec3 pn, childMin;
-            int slot;
-            rmChildCellAt(mn, nodeSize, t, ro, rd, nudge, tn, pn,
-                          childSize, childMin, slot);
-            float c1;
-            if (rmChildCellExit(
-                    pn, childMin, childSize, rd, invRd,
-                    (pc.flags & RM_FLAG_FAST_CHILD_EXIT) != 0u, c1)) {
-                cellExit = min(nodeExit, tn + c1);
-            } else {
-                t = min(t + nudge, nodeExit);
+    // Each step samples the field at t and, when that sample does not end the
+    // step, again at the conservative next position (`ahead`). Both run through
+    // one rmFieldExLip() call site directly in this loop: the NIR inliner
+    // expands a callee per static site, and RADV's liveness analysis revisits a
+    // block once more per enclosing loop, so an inner two-sample loop around
+    // the evaluator is expensive to compile.
+    int iter = 0;
+    bool ahead = false;
+    int material = RAYMARCH_DISCARD_BRUSH;
+    float fieldT = t;
+    float nearField = -1.0;
+    while (true) {
+        vec3 p = vec3(0.0);
+        float cellExit = 0.0;
+        float eps = 0.0;
+        bool coarser = false;
+        if (!ahead) {
+            if (iter >= RM_SHADOW_STEPS || iter >= stepBudget) break;
+            ++iter;
+            ++rmDebugShadowSteps;
+            rvmStatStep();
+            if (t >= tMax) return false;
+            if (t >= nodeExit) {
+                if (depth == 0) return false;
+                --depth;
+                node = stackNode[depth];
+                nodeExit = stackExit[depth];
                 continue;
             }
 
-            if (childSize < lodCell - lodTol) {
-                // The root's hierarchy cannot represent the inherited cell size
-                // (different layer root / mixed level). Do not refine
-                // independently; sample this node and flag the missing LOD.
-                rmShadowDebugMissingLod = 1;
-            } else {
-                int child = rmNodeChild(node, slot);
-                if (child >= 0) {
-                    if (depth < RM_MAX_STACK) {
-                        stackNode[depth] = node;
-                        stackExit[depth] = nodeExit;
-                        ++depth;
-                        node = uint(child);
-                        nodeExit = cellExit;
-                        continue;
-                    }
-                    // Stack exhausted: keep the parent's field for this child
-                    // interval (flagged, as in the primary march).
-                    rmShadowDebugMissingLod = 1;
-                } else if (rmNodeChildPruned(node, slot)) {
-                    // Pruned surface child: the primary march samples the
-                    // parent's trilinear field over this interval. Same sample,
-                    // same explicit flag.
+            p = ro + rd * t;
+            float nodeSize = rmNodeSize(node);
+            // Per-ray distance bound: the root interval was clipped to tMax above
+            // and every child interval is min()'d with its parent's, so `nodeExit`
+            // -- and therefore the next step -- never reaches past the shadow
+            // distance. A cell that starts beyond tMax is never entered (the
+            // `t >= tMax` test at the loop head), so occluders past the bound are
+            // simply outside the ray.
+            cellExit = nodeExit;
+            coarser = nodeSize > lodCell + lodTol;
+            const bool finer = nodeSize < lodCell - lodTol;
+
+            // Fixed-LOD descent: only the inherited cell size decides whether the
+            // traversal may enter a child. There is deliberately no `t`-dependent
+            // term here.
+            bool descend = !rmNodeIsLeaf(node) && coarser;
+            if (descend) {
+                vec3 mn = rmNodeMin(node);
+                float nudge, tn, childSize;
+                vec3 pn, childMin;
+                int slot;
+                rmChildCellAt(mn, nodeSize, t, ro, rd, nudge, tn, pn,
+                              childSize, childMin, slot);
+                float c1;
+                if (rmChildCellExit(
+                        pn, childMin, childSize, rd, invRd,
+                        (pc.flags & RM_FLAG_FAST_CHILD_EXIT) != 0u, c1)) {
+                    cellExit = min(nodeExit, tn + c1);
+                } else {
+                    t = min(t + nudge, nodeExit);
+                    continue;
+                }
+
+                if (childSize < lodCell - lodTol) {
+                    // The root's hierarchy cannot represent the inherited cell size
+                    // (different layer root / mixed level). Do not refine
+                    // independently; sample this node and flag the missing LOD.
                     rmShadowDebugMissingLod = 1;
                 } else {
-                    int childType = rmNodeChildType(node, slot);
-                    if (childType != RM_TYPE_SURFACE) {
-                        int brush = rmCachedBrush(node);
-                        const bool shadowExact =
-                            (pc.flags & RM_FLAG_SHADOW_EXACT) != 0u;
-                        bool displaced = shadowExact
-                            ? (brushIsValid(brush) && rmDisplacementActive(brush))
-                            : (snowActive() ||
-                               (brushIsValid(brush) && rmDisplacementActive(brush)));
-                        // A confined secondary-SDF CSG (intersection or
-                        // subtraction) cannot cross the primary isosurface from
-                        // outside: max(base, secondary) and max(base, -secondary)
-                        // both keep base's positive sign when base > 0. An
-                        // all-outside (Empty) child therefore holds no caster
-                        // even though the material is "displaced", and it may be
-                        // skipped exactly. Without this, every shadow ray leaving
-                        // the surface fell back to the parent's coarse trilinear
-                        // field, whose interpolation error could dip negative
-                        // just outside the visible surface and produce
-                        // pixel-scale false self-shadowing on the noise-pattern
-                        // CSG scenes.
-                        bool emptySkip = childType == RM_TYPE_EMPTY &&
-                            brushIsValid(brush) && rmCsgConfinedToBase(brush);
-                        bool displacedSkip = false;
-                        float shadowDispBound = 0.0;
-                        if (displaced && !emptySkip && brushIsValid(brush) &&
-                            !rmSecondaryCsgActive(brush)) {
-                            if (shadowExact) {
-                                shadowDispBound =
-                                    rmDisplacementBoundForMaterial(brush);
-                                displacedSkip = rmCanSkipDisplacedChild(
-                                    node, childType, childMin, childSize,
-                                    shadowDispBound, 0.0);
-                            } else {
-                                shadowDispBound =
-                                    rmDisplacementBoundForMaterial(brush) +
-                                    (snowActive() ? snowHeightBound() : 0.0);
-                                displacedSkip = rmCanSkipDisplacedChild(
-                                    node, childType, childMin, childSize,
-                                    shadowDispBound, 0.0);
-                            }
-                        }
-                        if (!displaced || emptySkip || displacedSkip) {
-                            if (childType == RM_TYPE_SOLID) {
-                                // The unbumped field is entirely inside this
-                                // child (the primary march skips it because no
-                                // isosurface can cross it). Entering it means the
-                                // ray has already crossed the visible surface.
-                                occlT = t;
-                                return true;
-                            }
-                            // Empty: no isosurface can cross. Skip exactly.
-                            t = max(cellExit, t + nudge);
-                            if (rmTransportIntervalMerge()) {
-                                // Bounded sibling skip coalescing as in the
-                                // primary march. Non-displaced empty cells are
-                                // always exact; displaced empty cells must also
-                                // pass the same conservative skip test.
-                                const int mergeBudget =
-                                    int(min(pc.transportMediumSteps, 8u));
-                                for (int merge = 0; merge < mergeBudget; ++merge) {
-                                    if (t >= nodeExit || t >= tMax) break;
-                                    float tm = t + nudge;
-                                    if (tm >= nodeExit) break;
-                                    vec3 pm = ro + rd * tm;
-                                    vec3 localM = (pm - mn) / max(nodeSize, 1.0e-8);
-                                    ivec3 cellM = clamp(ivec3(floor(localM * 2.0)),
-                                                        ivec3(0), ivec3(1));
-                                    int slotM = cellM.x * 4 + cellM.y * 2 + cellM.z;
-                                    int childM = rmNodeChild(node, slotM);
-                                    if (childM >= 0 || rmNodeChildPruned(node, slotM)) break;
-                                    int childTypeM = rmNodeChildType(node, slotM);
-                                    if (childTypeM != RM_TYPE_EMPTY) break;
-                                    vec3 childMinM = mn + vec3(cellM) * childSize;
-                                    if (displaced) {
-                                        bool emptySkipM = brushIsValid(brush) &&
-                                            rmCsgConfinedToBase(brush);
-                                        bool displacedSkipM = false;
-                                        if (!emptySkipM && brushIsValid(brush) &&
-                                            !rmSecondaryCsgActive(brush)) {
-                                            displacedSkipM = rmCanSkipDisplacedChild(
-                                                node, childTypeM, childMinM,
-                                                childSize, shadowDispBound, 0.0);
-                                        }
-                                        if (!emptySkipM && !displacedSkipM) break;
-                                    }
-                                    float c1m;
-                                    if (!rmChildCellExit(
-                                            pm, childMinM, childSize, rd, invRd,
-                                            (pc.flags & RM_FLAG_FAST_CHILD_EXIT) != 0u,
-                                            c1m))
-                                        break;
-                                    t = max(min(nodeExit, tm + c1m), tm);
-                                }
-                            }
+                    int child = rmNodeChild(node, slot);
+                    if (child >= 0) {
+                        if (depth < RM_MAX_STACK) {
+                            stackNode[depth] = node;
+                            stackExit[depth] = nodeExit;
+                            ++depth;
+                            node = uint(child);
+                            nodeExit = cellExit;
                             continue;
                         }
-                        // Displacement can move the surface across the border,
-                        // exactly as in the primary march: keep sampling the
-                        // parent field. Coarser than the inherited LOD by one
-                        // level; flag it explicitly.
+                        // Stack exhausted: keep the parent's field for this child
+                        // interval (flagged, as in the primary march).
+                        rmShadowDebugMissingLod = 1;
+                    } else if (rmNodeChildPruned(node, slot)) {
+                        // Pruned surface child: the primary march samples the
+                        // parent's trilinear field over this interval. Same sample,
+                        // same explicit flag.
                         rmShadowDebugMissingLod = 1;
                     } else {
-                        // Surface child without a stored record (table cap or
-                        // missing index): the primary fallback samples the
-                        // parent field. Same explicit fallback.
-                        rmShadowDebugMissingLod = 1;
-                    }
-                }
-            }
-        }
-
-        if (coarser || finer) {
-            // Reached a leaf above the inherited LOD, a pruned/non-surface
-            // fallback, or a cross-layer level mismatch. The flag makes this
-            // visible to the debug views; the sample still uses the only field
-            // that exists in the region.
-            rmShadowDebugMissingLod = 1;
-            rmShadowDebugLodMismatch = 1;
-        }
-
-        int material = rmCachedBrush(node);
-        // Tolerance follows the cell actually sampled (the inherited LOD in
-        // the normal case, the explicit fallback cell in a missing-LOD region).
-        float eps = max(nodeSize * 2.0e-3, 1.0e-4);
-        float fieldT = t;
-        bool outerContinue = false;
-        float nearField = -1.0;
-        // One rmFieldExLip() call site covers both the current sample and the
-        // next step sample. The NIR inliner expands a callee per static site,
-        // so the previous two sites duplicated the complete field evaluator.
-        for (int samplePhase = 0; samplePhase < 2; ++samplePhase) {
-            float baseD;
-            float maxDisp;
-            float lip;
-            float clearance;
-            bool csgD;
-            float d;
-            if (samplePhase == 0 && node == scNode && t == scT) {
-                // Exact reuse: same node, same parameter, same field expression.
-                d = scD;
-                baseD = scBase;
-                maxDisp = scMax;
-                lip = scLip;
-                clearance = scClear;
-                csgD = scCsg;
-            } else {
-                d = rmFieldExLip(node, ro + rd * fieldT, material, false,
-                                 baseD, maxDisp, csgD, lip, clearance);
-            }
-            if (samplePhase == 0) {
-                if (isnan(d)) {
-                    d = 1.0;
-                    lip = 1.0;
-                    clearance = 0.0;
-                } // defensive
-                if (d <= 0.0) {
-                    // A lifted origin can still sample inside the receiver's
-                    // own cell: the trilinear reconstruction is not a distance
-                    // field and can be negative over a broad patch at the
-                    // inherited LOD. Near the origin, skip the whole owning
-                    // cell instead of re-testing inside the same false-negative
-                    // region; only a negative sample beyond that first cell
-                    // counts as an occluder.
-                    if (t <= biasDist * 1.5) {
-                        float tAdvance = min(cellExit,
-                                             t + max(biasDist * 2.0, nodeSize));
-                        if (tAdvance > t) {
-                            t = tAdvance;
-                            outerContinue = true;
-                            break;
+                        int childType = rmNodeChildType(node, slot);
+                        if (childType != RM_TYPE_SURFACE) {
+                            int brush = rmCachedBrush(node);
+                            const bool shadowExact =
+                                (pc.flags & RM_FLAG_SHADOW_EXACT) != 0u;
+                            bool displaced = shadowExact
+                                ? (brushIsValid(brush) && rmDisplacementActive(brush))
+                                : (snowActive() ||
+                                   (brushIsValid(brush) && rmDisplacementActive(brush)));
+                            // A confined secondary-SDF CSG (intersection or
+                            // subtraction) cannot cross the primary isosurface from
+                            // outside: max(base, secondary) and max(base, -secondary)
+                            // both keep base's positive sign when base > 0. An
+                            // all-outside (Empty) child therefore holds no caster
+                            // even though the material is "displaced", and it may be
+                            // skipped exactly. Without this, every shadow ray leaving
+                            // the surface fell back to the parent's coarse trilinear
+                            // field, whose interpolation error could dip negative
+                            // just outside the visible surface and produce
+                            // pixel-scale false self-shadowing on the noise-pattern
+                            // CSG scenes.
+                            bool emptySkip = childType == RM_TYPE_EMPTY &&
+                                brushIsValid(brush) && rmCsgConfinedToBase(brush);
+                            bool displacedSkip = false;
+                            float shadowDispBound = 0.0;
+                            if (displaced && !emptySkip && brushIsValid(brush) &&
+                                !rmSecondaryCsgActive(brush)) {
+                                if (shadowExact) {
+                                    shadowDispBound =
+                                        rmDisplacementBoundForMaterial(brush);
+                                    displacedSkip = rmCanSkipDisplacedChild(
+                                        node, childType, childMin, childSize,
+                                        shadowDispBound, 0.0);
+                                } else {
+                                    shadowDispBound =
+                                        rmDisplacementBoundForMaterial(brush) +
+                                        (snowActive() ? snowHeightBound() : 0.0);
+                                    displacedSkip = rmCanSkipDisplacedChild(
+                                        node, childType, childMin, childSize,
+                                        shadowDispBound, 0.0);
+                                }
+                            }
+                            if (!displaced || emptySkip || displacedSkip) {
+                                if (childType == RM_TYPE_SOLID) {
+                                    // The unbumped field is entirely inside this
+                                    // child (the primary march skips it because no
+                                    // isosurface can cross it). Entering it means the
+                                    // ray has already crossed the visible surface.
+                                    occlT = t;
+                                    return true;
+                                }
+                                // Empty: no isosurface can cross. Skip exactly.
+                                t = max(cellExit, t + nudge);
+                                if (rmTransportIntervalMerge()) {
+                                    // Bounded sibling skip coalescing as in the
+                                    // primary march. Non-displaced empty cells are
+                                    // always exact; displaced empty cells must also
+                                    // pass the same conservative skip test.
+                                    const int mergeBudget =
+                                        int(min(pc.transportMediumSteps, 8u));
+                                    for (int merge = 0; merge < mergeBudget; ++merge) {
+                                        if (t >= nodeExit || t >= tMax) break;
+                                        float tm = t + nudge;
+                                        if (tm >= nodeExit) break;
+                                        vec3 pm = ro + rd * tm;
+                                        vec3 localM = (pm - mn) / max(nodeSize, 1.0e-8);
+                                        ivec3 cellM = clamp(ivec3(floor(localM * 2.0)),
+                                                            ivec3(0), ivec3(1));
+                                        int slotM = cellM.x * 4 + cellM.y * 2 + cellM.z;
+                                        int childM = rmNodeChild(node, slotM);
+                                        if (childM >= 0 || rmNodeChildPruned(node, slotM)) break;
+                                        int childTypeM = rmNodeChildType(node, slotM);
+                                        if (childTypeM != RM_TYPE_EMPTY) break;
+                                        vec3 childMinM = mn + vec3(cellM) * childSize;
+                                        if (displaced) {
+                                            bool emptySkipM = brushIsValid(brush) &&
+                                                rmCsgConfinedToBase(brush);
+                                            bool displacedSkipM = false;
+                                            if (!emptySkipM && brushIsValid(brush) &&
+                                                !rmSecondaryCsgActive(brush)) {
+                                                displacedSkipM = rmCanSkipDisplacedChild(
+                                                    node, childTypeM, childMinM,
+                                                    childSize, shadowDispBound, 0.0);
+                                            }
+                                            if (!emptySkipM && !displacedSkipM) break;
+                                        }
+                                        float c1m;
+                                        if (!rmChildCellExit(
+                                                pm, childMinM, childSize, rd, invRd,
+                                                (pc.flags & RM_FLAG_FAST_CHILD_EXIT) != 0u,
+                                                c1m))
+                                            break;
+                                        t = max(min(nodeExit, tm + c1m), tm);
+                                    }
+                                }
+                                continue;
+                            }
+                            // Displacement can move the surface across the border,
+                            // exactly as in the primary march: keep sampling the
+                            // parent field. Coarser than the inherited LOD by one
+                            // level; flag it explicitly.
+                            rmShadowDebugMissingLod = 1;
+                        } else {
+                            // Surface child without a stored record (table cap or
+                            // missing index): the primary fallback samples the
+                            // parent field. Same explicit fallback.
+                            rmShadowDebugMissingLod = 1;
                         }
                     }
-                    occlT = t;
-                    return true;
                 }
-                // Conservative stepping approaches a smooth zero set
-                // asymptotically (dt = eta * d / L < d / |slope|), so a shadow
-                // ray that truly enters a solid approaches the surface without
-                // ever sampling a negative value. A sample in the cell-scaled
-                // acceptance band is therefore tested by the next step: if
-                // the field keeps decreasing the ray is converging on a front
-                // crossing (occluded); if it increases the ray is leaving the
-                // surface (receiver or grazing miss). This uses only the field
-                // values, so displaced/CSG fields behave like the base field.
-                nearField = (d <= eps && t > biasDist * 1.5) ? d : -1.0;
-                // Occlusion is proven by the field sign above, the converging
-                // acceptance band below, or a sign change at the next sample.
-                // Soft-shadow penumbra estimate (IQ-style): the closest
-                // approach of the ray to the field bounds the visibility.
-                if (softness > 0.0 &&
-                    t > max(biasDist * 4.0, eps * 4.0)) {
-                    visibility = min(visibility,
-                                     softness * d / max(t, 1.0e-4));
-                }
-                // Conservative step, identical to the primary march's field
-                // rule: eta * clearance / lip from rmFieldExLip.
-                float stepLen =
-                    RM_STEP_ETA * clearance / max(lip, 1.0e-6);
-                if (csgD && baseD > 0.0 && rmCsgConfinedToBase(material)) {
-                    float confined = RM_STEP_ETA * baseD /
-                                     max(rmNodeLipBound(node), 1.0e-6);
-                    if (confined > stepLen) stepLen = confined;
-                }
-                stepLen = rmClampToMaterialCell(material, node, p, rd, t,
-                                                stepLen);
-                float safeSpan = stepLen;
-                if (!coarser && !isnan(safeSpan) && !isinf(safeSpan) &&
-                    t + safeSpan >= t1)
-                    return false;
-
-                float tNext = min(t + stepLen, cellExit);
-                if (!(tNext > t)) {
-                    float tAdvance = min(
-                        t + max(1.0e-7 * max(1.0, abs(t)), 1.0e-9), nodeExit);
-                    if (!(tAdvance > t)) return false;
-                    t = tAdvance;
-                    outerContinue = true;
-                    break;
-                }
-                fieldT = tNext;
-            } else {
-                if (isnan(d)) {
-                    d = -1.0;
-                } else {
-                    scNode = node;
-                    scT = fieldT;
-                    scD = d;
-                    scBase = baseD;
-                    scMax = maxDisp;
-                    scLip = lip;
-                    scClear = clearance;
-                    scCsg = csgD;
-                }
-                // Any sign change or inside sample occludes. The shadow does
-                // not need the primary's exact crossing position.
-                if (d <= 0.0) {
-                    if (fieldT <= biasDist * 1.5) {
-                        t = fieldT;
-                        outerContinue = true;
-                        break;
-                    }
-                    occlT = fieldT;
-                    return true;
-                }
-                // Converging acceptance band: the sample was already within
-                // the primary hit epsilon and the field decreased over the
-                // conservative step, so the ray is entering the front face.
-                if (nearField >= 0.0 && d < nearField) {
-                    occlT = fieldT;
-                    return true;
-                }
-                t = fieldT;
             }
+
+            if (coarser || finer) {
+                // Reached a leaf above the inherited LOD, a pruned/non-surface
+                // fallback, or a cross-layer level mismatch. The flag makes this
+                // visible to the debug views; the sample still uses the only field
+                // that exists in the region.
+                rmShadowDebugMissingLod = 1;
+                rmShadowDebugLodMismatch = 1;
+            }
+
+            material = rmCachedBrush(node);
+            // Tolerance follows the cell actually sampled (the inherited LOD in
+            // the normal case, the explicit fallback cell in a missing-LOD region).
+            eps = max(nodeSize * 2.0e-3, 1.0e-4);
+            fieldT = t;
+            nearField = -1.0;
         }
-        if (outerContinue) continue;
+
+        float baseD;
+        float maxDisp;
+        float lip;
+        float clearance;
+        bool csgD;
+        float d;
+        if (!ahead && node == scNode && t == scT) {
+            // Exact reuse: same node, same parameter, same field expression.
+            d = scD;
+            baseD = scBase;
+            maxDisp = scMax;
+            lip = scLip;
+            clearance = scClear;
+            csgD = scCsg;
+        } else {
+            d = rmFieldExLip(node, ro + rd * fieldT, material, false,
+                             baseD, maxDisp, csgD, lip, clearance);
+        }
+        if (!ahead) {
+            if (isnan(d)) {
+                d = 1.0;
+                lip = 1.0;
+                clearance = 0.0;
+            } // defensive
+            if (d <= 0.0) {
+                // A lifted origin can still sample inside the receiver's
+                // own cell: the trilinear reconstruction is not a distance
+                // field and can be negative over a broad patch at the
+                // inherited LOD. Near the origin, skip the whole owning
+                // cell instead of re-testing inside the same false-negative
+                // region; only a negative sample beyond that first cell
+                // counts as an occluder.
+                if (t <= biasDist * 1.5) {
+                    float tAdvance = min(cellExit,
+                                         t + max(biasDist * 2.0,
+                                                 rmNodeSize(node)));
+                    if (tAdvance > t) {
+                        t = tAdvance;
+                        continue;
+                    }
+                }
+                occlT = t;
+                return true;
+            }
+            // Conservative stepping approaches a smooth zero set
+            // asymptotically (dt = eta * d / L < d / |slope|), so a shadow
+            // ray that truly enters a solid approaches the surface without
+            // ever sampling a negative value. A sample in the cell-scaled
+            // acceptance band is therefore tested by the next step: if
+            // the field keeps decreasing the ray is converging on a front
+            // crossing (occluded); if it increases the ray is leaving the
+            // surface (receiver or grazing miss). This uses only the field
+            // values, so displaced/CSG fields behave like the base field.
+            nearField = (d <= eps && t > biasDist * 1.5) ? d : -1.0;
+            // Occlusion is proven by the field sign above, the converging
+            // acceptance band below, or a sign change at the next sample.
+            // Soft-shadow penumbra estimate (IQ-style): the closest
+            // approach of the ray to the field bounds the visibility.
+            if (softness > 0.0 &&
+                t > max(biasDist * 4.0, eps * 4.0)) {
+                visibility = min(visibility,
+                                 softness * d / max(t, 1.0e-4));
+            }
+            // Conservative step, identical to the primary march's field
+            // rule: eta * clearance / lip from rmFieldExLip.
+            float stepLen =
+                RM_STEP_ETA * clearance / max(lip, 1.0e-6);
+            if (csgD && baseD > 0.0 && rmCsgConfinedToBase(material)) {
+                float confined = RM_STEP_ETA * baseD /
+                                 max(rmNodeLipBound(node), 1.0e-6);
+                if (confined > stepLen) stepLen = confined;
+            }
+            stepLen = rmClampToMaterialCell(material, node, p, rd, t,
+                                            stepLen);
+            float safeSpan = stepLen;
+            if (!coarser && !isnan(safeSpan) && !isinf(safeSpan) &&
+                t + safeSpan >= t1)
+                return false;
+
+            float tNext = min(t + stepLen, cellExit);
+            if (!(tNext > t)) {
+                float tAdvance = min(
+                    t + max(1.0e-7 * max(1.0, abs(t)), 1.0e-9), nodeExit);
+                if (!(tAdvance > t)) return false;
+                t = tAdvance;
+                continue;
+            }
+            fieldT = tNext;
+            ahead = true;
+        } else {
+            ahead = false;
+            if (isnan(d)) {
+                d = -1.0;
+            } else {
+                scNode = node;
+                scT = fieldT;
+                scD = d;
+                scBase = baseD;
+                scMax = maxDisp;
+                scLip = lip;
+                scClear = clearance;
+                scCsg = csgD;
+            }
+            // Any sign change or inside sample occludes. The shadow does
+            // not need the primary's exact crossing position.
+            if (d <= 0.0) {
+                if (fieldT <= biasDist * 1.5) {
+                    t = fieldT;
+                    continue;
+                }
+                occlT = fieldT;
+                return true;
+            }
+            // Converging acceptance band: the sample was already within
+            // the primary hit epsilon and the field decreased over the
+            // conservative step, so the ray is entering the front face.
+            if (nearField >= 0.0 && d < nearField) {
+                occlT = fieldT;
+                return true;
+            }
+            t = fieldT;
+        }
     }
     return false;
 }
