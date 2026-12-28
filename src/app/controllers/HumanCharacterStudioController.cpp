@@ -28,6 +28,7 @@
 #include "src/core/character/CharacterBoneId.hpp"
 #include "src/core/character/PosePresetCatalogue.hpp"
 #include "src/core/io/DocumentJson.hpp"
+#include "src/core/voice/ScriptedDialogueController.hpp"
 #include "src/geometry/character/CharacterAnatomyBuilder.hpp"
 #include "src/geometry/character/CharacterGeometryTemplate.hpp"
 #include "src/world/characters/CharacterPropertyChannels.hpp"
@@ -519,7 +520,30 @@ uint64_t faceHash(const FacialParameters& face) {
     mix(face.blinkRight);
     mix(face.jawOpen);
     mix(face.speak);
+    mix(face.speechLipContact);
+    mix(face.speechLabiodental);
+    mix(face.speechTongueHeight);
+    mix(face.speechTongueTip);
+    mix(face.speechTongueRetract);
+    mix(face.speechTongueExtension);
+    mix(face.speechTeethVisible);
     return h;
+}
+
+CharacterVoiceProfile defaultSpeechVoice(size_t index,
+                                         const std::string& name) {
+    CharacterVoiceProfile profile;
+    profile.id = "voice." + std::to_string(index + 1u);
+    profile.name = name.empty()
+        ? "Voice " + std::to_string(index + 1u) : name;
+    profile.voiceIdentity = "voice-" + std::to_string(index + 1u);
+    static const float kDefaultPitch[4] = {120.0f, 168.0f, 146.0f, 192.0f};
+    profile.basePitchHz = kDefaultPitch[index % 4u];
+    profile.language = "en";
+    profile.accent = "neutral";
+    profile.provider = "builtin";
+    profile.sanitize();
+    return profile;
 }
 
 }  // namespace
@@ -579,6 +603,13 @@ void HumanCharacterStudioController::clear() {
     socialEvents_.clear();
     socialPlaybackMeta_.clear();
     socialEnabled_ = false;
+    if (speechAudioBackend_) speechAudioBackend_->stopAll();
+    speechRuntime_.clear();
+    speechRecognition_ = SpeechRecognitionService{};
+    speechVoiceProfiles_.clear();
+    speechSceneDialogue_.clear();
+    speechEnabled_ = false;
+    speechSceneConfigured_ = false;
 }
 
 bool HumanCharacterStudioController::configure(const SceneDocument* document) {
@@ -653,6 +684,7 @@ bool HumanCharacterStudioController::configure(const SceneDocument* document) {
     leftEyeBlink_ = editProfile_.face.blinkLeft;
     rightEyeBlink_ = editProfile_.face.blinkRight;
     configureSocial(document);
+    configureSpeech(document);
     configured_ = true;
     poseDirty_ = true;
     profileDirty_ = true;
@@ -805,6 +837,179 @@ void HumanCharacterStudioController::configureSocial(
     }
 }
 
+void HumanCharacterStudioController::configureSpeech(
+    const SceneDocument* document) {
+    speechVoiceProfiles_.clear();
+    speechSceneDialogue_.clear();
+    speechSceneConfigured_ = false;
+    speechEnabled_ = false;
+    if (!configured_ && !socialRuntime_.configured()) {
+        // configure() calls this before configured_ is set; social runtime is
+        // already configured at this point.
+    }
+    std::vector<CharacterSpeechParticipantConfig> parsed;
+    std::vector<DialogueLine> dialogue;
+    if (document) {
+        std::string error;
+        CharacterSpeechRuntime::parseSceneConfiguration(
+            &document->sceneConfiguration, parsed, dialogue, &error);
+        if (!error.empty()) {
+            std::cerr << "[HumanCharacter] voice configuration: " << error
+                      << std::endl;
+        }
+    }
+    const geojson::Value* block = nullptr;
+    if (document) {
+        block = document->configObject("voice");
+        if (!block) block = document->configObject("speech");
+    }
+    if (block && block->isObject()) {
+        speechSceneConfigured_ = true;
+        std::string provider;
+        if (documentJsonReadString(*block, "provider", provider) &&
+            !provider.empty())
+            speechProvider_ = provider;
+        std::string cacheDir;
+        if (documentJsonReadString(*block, "cacheDirectory", cacheDir) &&
+            !cacheDir.empty())
+            speechCacheDirectory_ = cacheDir;
+    }
+    if (speechCacheDirectory_.empty())
+        speechCacheDirectory_ = "logs/human-voice-and-speech-upgrade/cache";
+    const size_t totalCharacters = 1u + socialCharacters_.size();
+    std::vector<CharacterSpeechParticipantConfig> speechParticipants;
+    speechParticipants.reserve(totalCharacters);
+    for (size_t i = 0; i < totalCharacters; ++i) {
+        CharacterSpeechParticipantConfig cfg;
+        if (i < socialParticipantConfigs_.size()) {
+            cfg.id = socialParticipantConfigs_[i].id;
+            cfg.name = socialParticipantConfigs_[i].name;
+            cfg.active = socialParticipantConfigs_[i].active;
+            cfg.position = socialParticipantConfigs_[i].initialPosition;
+            cfg.yawDeg = socialParticipantConfigs_[i].initialYawDeg;
+        } else {
+            cfg.id = static_cast<uint32_t>(i + 1u);
+            cfg.name = "Participant " + std::to_string(i + 1u);
+        }
+        bool found = false;
+        for (const CharacterSpeechParticipantConfig& p : parsed) {
+            if (p.id == cfg.id) {
+                cfg.voice = p.voice;
+                found = true;
+                break;
+            }
+        }
+        if (!found) cfg.voice = defaultSpeechVoice(i, cfg.name);
+        cfg.sanitize();
+        speechParticipants.push_back(std::move(cfg));
+        speechVoiceProfiles_.push_back(cfg.voice);
+    }
+    speechSceneDialogue_ = dialogue;
+    speechRuntime_.configure(1.0 / 120.0);
+    if (!speechRuntime_.reset(character_.skeleton(), editProfile_,
+                              speechParticipants)) {
+        std::cerr << "[HumanCharacter] speech runtime reset failed"
+                  << std::endl;
+        return;
+    }
+    speechRuntime_.setSynthesisCacheDirectory(speechCacheDirectory_);
+    speechRuntime_.setProvider(speechProvider_);
+    speechRuntime_.setAudioBackend(speechAudioBackend_);
+    speechRuntime_.setSocialRuntime(&socialRuntime_);
+    auto scripted = std::make_shared<ScriptedDialogueController>();
+    scripted->loadScript(dialogue);
+    speechRuntime_.setDialogueController(scripted);
+    if (block && block->isObject()) {
+        bool flag = false;
+        if (documentJsonReadBool(*block, "conversationEnabled", flag))
+            speechRuntime_.setConversationEnabled(flag);
+        if (documentJsonReadBool(*block, "allowOverlap", flag))
+            speechRuntime_.setAllowOverlap(flag);
+        if (documentJsonReadBool(*block, "backchannelEnabled", flag))
+            speechRuntime_.setBackchannelEnabled(flag);
+        double number = 0.0;
+        if (documentJsonReadNumber(*block, "turnDuration", number))
+            speechRuntime_.setTurnDuration(number);
+    }
+    speechEnabled_ = speechSceneConfigured_;
+    if (speechEnabled_) {
+        speechRuntime_.setSocialRuntime(&socialRuntime_);
+        applySpeechToCharacters();
+    }
+}
+
+void HumanCharacterStudioController::applySpeechToCharacters() {
+    if (!speechRuntime_.configured()) return;
+    const uint32_t count = speechRuntime_.participantCount();
+    for (uint32_t i = 0; i < count; ++i) {
+        CharacterAnatomyProfile base;
+        SkeletonPose pose;
+        if (socialRuntime_.configured() && i < socialRuntime_.participantCount()) {
+            base = socialRuntime_.participantProfile(i);
+            pose = socialRuntime_.participantPose(i);
+        } else if (i == 0u) {
+            base = character_.definition().anatomy;
+            pose = character_.pose();
+        } else if (i - 1u < socialCharacters_.size()) {
+            base = socialCharacters_[i - 1u].anatomyProfile();
+            pose = socialCharacters_[i - 1u].pose();
+        } else {
+            continue;
+        }
+        CharacterAnatomyProfile target = base;
+        speechRuntime_.applyToProfile(i, target);
+        speechRuntime_.applyToPose(i, pose);
+        const uint64_t hash = faceHash(target.face);
+        const bool faceChanged =
+            i >= socialFaceHashes_.size() || socialFaceHashes_[i] != hash;
+        if (i == 0u) {
+            character_.pose() = pose;
+            if (faceChanged) {
+                editProfile_.face = target.face;
+                editProfile_.social = base.social;
+                editProfile_.sanitize();
+                std::string error;
+                character_.setAnatomyProfile(editProfile_, &error,
+                                             facialRegionMask());
+                if (i < socialFaceHashes_.size())
+                    socialFaceHashes_[i] = hash;
+            }
+        } else if (i - 1u < socialCharacters_.size()) {
+            CharacterInstance& inst = socialCharacters_[i - 1u];
+            inst.pose() = pose;
+            if (faceChanged && i - 1u < socialEditProfiles_.size()) {
+                socialEditProfiles_[i - 1u].face = target.face;
+                socialEditProfiles_[i - 1u].social = base.social;
+                socialEditProfiles_[i - 1u].sanitize();
+                std::string error;
+                inst.setAnatomyProfile(socialEditProfiles_[i - 1u], &error,
+                                       facialRegionMask());
+                if (i < socialFaceHashes_.size())
+                    socialFaceHashes_[i] = hash;
+            }
+        }
+    }
+    poseDirty_ = true;
+    profileDirty_ = true;
+    bodiesDirty_ = true;
+}
+
+void HumanCharacterStudioController::updateSpeechPositions() {
+    if (!speechRuntime_.configured()) return;
+    const uint32_t count = speechRuntime_.participantCount();
+    for (uint32_t i = 0; i < count; ++i) {
+        glm::vec3 root(0.0f);
+        if (socialRuntime_.configured() && i < socialRuntime_.participantCount())
+            root = socialRuntime_.participantPose(i).rootPosition;
+        else if (i == 0u)
+            root = character_.pose().rootPosition;
+        else if (i - 1u < socialCharacters_.size())
+            root = socialCharacters_[i - 1u].pose().rootPosition;
+        speechRuntime_.setParticipantPosition(
+            speechRuntime_.participantId(i), root + glm::vec3(0.0f, 1.55f, 0.0f));
+    }
+}
+
 void HumanCharacterStudioController::applySocialRuntimeToCharacters() {
     if (!socialRuntime_.configured()) return;
     const uint32_t count = socialRuntime_.participantCount();
@@ -847,6 +1052,8 @@ void HumanCharacterStudioController::applySocialRuntimeToCharacters() {
             socialCharacterActive_[i] = sample.active;
         }
     }
+    if (speechEnabled_ && speechRuntime_.configured())
+        applySpeechToCharacters();
     poseDirty_ = true;
     profileDirty_ = true;
     bodiesDirty_ = true;
@@ -862,8 +1069,11 @@ void HumanCharacterStudioController::refreshSocialPose() {
         if (i + 1u < socialCharacterActive_.size() &&
             !socialCharacterActive_[i + 1u])
             continue;
+        const float breath = speechEnabled_ && speechRuntime_.configured()
+            ? speechRuntime_.breath(static_cast<uint32_t>(i + 1u))
+            : -1.0f;
         socialCharacters_[i].updateAnatomy(nullptr, sceneTimeSeconds_,
-                                           -1.0f, false);
+                                           breath, false);
     }
     rebuildBodies();
     poseDirty_ = false;
@@ -1172,12 +1382,405 @@ bool HumanCharacterStudioController::removeLastSocialParticipant() {
     return true;
 }
 
+bool HumanCharacterStudioController::setSpeechEnabled(bool enabled) {
+    if (!configured_ || !speechRuntime_.configured()) {
+        speechEnabled_ = false;
+        return false;
+    }
+    if (enabled == speechEnabled_) return true;
+    speechEnabled_ = enabled;
+    if (enabled) {
+        speechRuntime_.setPaused(false);
+        updateSpeechPositions();
+        applySpeechToCharacters();
+        refreshSocialPose();
+    } else {
+        speechRuntime_.stopConversation();
+        applySocialRuntimeToCharacters();
+        refreshSocialPose();
+    }
+    return true;
+}
+
+void HumanCharacterStudioController::setSpeechPaused(bool paused) {
+    if (speechRuntime_.configured()) speechRuntime_.setPaused(paused);
+}
+
+bool HumanCharacterStudioController::resetSpeech() {
+    if (!configured_ || !speechRuntime_.configured()) return false;
+    std::vector<CharacterSpeechParticipantConfig> participants;
+    const uint32_t count = speechRuntime_.participantCount();
+    for (uint32_t i = 0; i < count; ++i) {
+        CharacterSpeechParticipantConfig cfg;
+        cfg.id = speechRuntime_.participantId(i);
+        if (i < socialParticipantConfigs_.size()) {
+            cfg.name = socialParticipantConfigs_[i].name;
+            cfg.active = socialParticipantConfigs_[i].active;
+            cfg.position = socialParticipantConfigs_[i].initialPosition;
+            cfg.yawDeg = socialParticipantConfigs_[i].initialYawDeg;
+        } else {
+            cfg.name = "Participant " + std::to_string(i + 1u);
+        }
+        cfg.voice = i < speechVoiceProfiles_.size()
+            ? speechVoiceProfiles_[i] : speechRuntime_.voiceProfile(i);
+        cfg.sanitize();
+        participants.push_back(std::move(cfg));
+    }
+    if (!speechRuntime_.reset(character_.skeleton(), editProfile_,
+                              participants))
+        return false;
+    speechRuntime_.setSynthesisCacheDirectory(speechCacheDirectory_);
+    speechRuntime_.setProvider(speechProvider_);
+    speechRuntime_.setAudioBackend(speechAudioBackend_);
+    speechRuntime_.setSocialRuntime(&socialRuntime_);
+    auto scripted = std::make_shared<ScriptedDialogueController>();
+    scripted->loadScript(speechSceneDialogue_);
+    speechRuntime_.setDialogueController(scripted);
+    speechRuntime_.setPaused(false);
+    updateSpeechPositions();
+    if (speechEnabled_) applySpeechToCharacters();
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::seekSpeech(double animationTimeSeconds) {
+    if (!configured_ || !speechRuntime_.configured()) return false;
+    if (!speechRuntime_.seekTo(animationTimeSeconds)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    refreshSocialPose();
+    return true;
+}
+
+void HumanCharacterStudioController::setSpeechAudioBackend(
+    SpeechAudioBackend* backend) {
+    speechAudioBackend_ = backend;
+    if (speechRuntime_.configured())
+        speechRuntime_.setAudioBackend(backend);
+}
+
+void HumanCharacterStudioController::setSpeechCacheDirectory(
+    const std::string& directory) {
+    speechCacheDirectory_ = directory;
+    if (speechRuntime_.configured())
+        speechRuntime_.setSynthesisCacheDirectory(directory);
+}
+
+void HumanCharacterStudioController::setSpeechProvider(const std::string& name) {
+    speechProvider_ = name;
+    if (speechRuntime_.configured()) speechRuntime_.setProvider(name);
+}
+
+std::string HumanCharacterStudioController::speechProvider() const {
+    return speechRuntime_.configured() ? speechRuntime_.provider()
+                                       : speechProvider_;
+}
+
+std::vector<std::string>
+HumanCharacterStudioController::speechProviderNames() const {
+    return speechRuntime_.configured() ? speechRuntime_.providerNames()
+                                       : std::vector<std::string>{};
+}
+
+void HumanCharacterStudioController::setSpeechListener(
+    const glm::vec3& position, const glm::vec3& forward,
+    const glm::vec3& up) {
+    if (speechRuntime_.configured())
+        speechRuntime_.setListener(position, forward, up);
+}
+
+const CharacterVoiceProfile&
+HumanCharacterStudioController::speechVoiceProfile(size_t index) const {
+    static const CharacterVoiceProfile fallback;
+    if (speechRuntime_.configured() && index < speechRuntime_.participantCount())
+        return speechRuntime_.voiceProfile(static_cast<uint32_t>(index));
+    return fallback;
+}
+
+bool HumanCharacterStudioController::setSpeechVoiceProfile(
+    size_t index, const CharacterVoiceProfile& profile) {
+    if (!configured_ || !speechRuntime_.configured() ||
+        index >= speechRuntime_.participantCount())
+        return false;
+    CharacterVoiceProfile safe = profile;
+    safe.sanitize();
+    if (!safe.valid()) return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(index));
+    if (!speechRuntime_.setVoiceProfile(id, safe)) return false;
+    if (index < speechVoiceProfiles_.size())
+        speechVoiceProfiles_[index] = safe;
+    else
+        speechVoiceProfiles_.push_back(safe);
+    return true;
+}
+
+const CharacterSpeechSample& HumanCharacterStudioController::speechSample(
+    size_t index) const {
+    static const CharacterSpeechSample empty;
+    if (speechRuntime_.configured() && index < speechRuntime_.participantCount())
+        return speechRuntime_.sample(static_cast<uint32_t>(index));
+    return empty;
+}
+
+const CharacterSpeechState& HumanCharacterStudioController::speechState(
+    size_t index) const {
+    static const CharacterSpeechState empty;
+    if (speechRuntime_.configured() && index < speechRuntime_.participantCount())
+        return speechRuntime_.state(static_cast<uint32_t>(index));
+    return empty;
+}
+
+const CharacterSpeechUtterance* HumanCharacterStudioController::speechUtterance(
+    uint64_t id) const {
+    return speechRuntime_.configured() ? speechRuntime_.utterance(id)
+                                       : nullptr;
+}
+
+uint64_t HumanCharacterStudioController::submitSpeech(
+    size_t participantIndex, const std::string& text,
+    VoiceExpression expression, float rateScale, float pitchScale,
+    float volume, double startTime, bool interrupt,
+    const std::vector<SpeechClipEvent>& events) {
+    if (!configured_ || !speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return 0u;
+    if (!speechEnabled_) setSpeechEnabled(true);
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    return speechRuntime_.submitSpeech(id, text, expression, rateScale,
+                                       pitchScale, volume, startTime,
+                                       interrupt, events);
+}
+
+bool HumanCharacterStudioController::submitDialogueLine(
+    const DialogueLine& line) {
+    if (!configured_ || !speechRuntime_.configured()) return false;
+    if (!speechEnabled_) setSpeechEnabled(true);
+    return speechRuntime_.submitDialogueLine(line);
+}
+
+bool HumanCharacterStudioController::submitDialogueText(
+    size_t participantIndex, const std::string& text,
+    VoiceExpression expression) {
+    if (!configured_ || !speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    if (!speechEnabled_) setSpeechEnabled(true);
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    return speechRuntime_.submitDialogueText(id, text, expression);
+}
+
+bool HumanCharacterStudioController::submitRecognitionResult(
+    const SpeechRecognitionResult& result) {
+    if (!configured_ || !speechRuntime_.configured()) return false;
+    if (!speechEnabled_) setSpeechEnabled(true);
+    return speechRuntime_.submitRecognitionResult(result);
+}
+
+bool HumanCharacterStudioController::waitForSpeechSynthesis(
+    uint64_t utteranceId, std::string* error) {
+    if (!speechRuntime_.configured()) return false;
+    const bool ok = speechRuntime_.waitForUtterance(utteranceId, error);
+    if (ok && speechEnabled_) applySpeechToCharacters();
+    return ok;
+}
+
+bool HumanCharacterStudioController::synthesizePendingSpeech(
+    std::string* error) {
+    if (!speechRuntime_.configured()) return false;
+    const bool ok = speechRuntime_.synthesizePendingNow(error);
+    if (ok && speechEnabled_) applySpeechToCharacters();
+    return ok;
+}
+
+bool HumanCharacterStudioController::interruptSpeech(size_t participantIndex,
+                                                     bool resumeAfter) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.interruptSpeech(id, resumeAfter)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+bool HumanCharacterStudioController::pauseSpeech(size_t participantIndex) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.pauseSpeech(id)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+bool HumanCharacterStudioController::resumeSpeech(size_t participantIndex) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.resumeSpeech(id)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+bool HumanCharacterStudioController::stopSpeech(size_t participantIndex) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.stopSpeech(id)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+bool HumanCharacterStudioController::setSpeechExpression(
+    size_t participantIndex, VoiceExpression expression) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.setExpression(id, expression)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+bool HumanCharacterStudioController::triggerVocalization(
+    size_t participantIndex, VocalizationType type) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.triggerVocalization(id, type)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+bool HumanCharacterStudioController::triggerSpeechEvent(
+    size_t participantIndex, const SpeechClipEvent& event) {
+    if (!speechRuntime_.configured() ||
+        participantIndex >= speechRuntime_.participantCount())
+        return false;
+    const uint32_t id = speechRuntime_.participantId(
+        static_cast<uint32_t>(participantIndex));
+    if (!speechRuntime_.triggerDialogueEvent(id, event)) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    return true;
+}
+
+void HumanCharacterStudioController::setSpeechConversationEnabled(bool enabled) {
+    if (speechRuntime_.configured())
+        speechRuntime_.setConversationEnabled(enabled);
+}
+
+void HumanCharacterStudioController::setSpeechAllowOverlap(bool allow) {
+    if (speechRuntime_.configured()) speechRuntime_.setAllowOverlap(allow);
+}
+
+void HumanCharacterStudioController::setSpeechBackchannelEnabled(bool enabled) {
+    if (speechRuntime_.configured())
+        speechRuntime_.setBackchannelEnabled(enabled);
+}
+
+void HumanCharacterStudioController::setSpeechTurnDuration(double seconds) {
+    if (speechRuntime_.configured()) speechRuntime_.setTurnDuration(seconds);
+}
+
+bool HumanCharacterStudioController::startSpeechConversation(uint32_t speakerId) {
+    if (!speechRuntime_.configured()) return false;
+    if (!speechEnabled_) setSpeechEnabled(true);
+    if (!speechRuntime_.startConversation(speakerId)) return false;
+    refreshSocialPose();
+    return true;
+}
+
+bool HumanCharacterStudioController::stopSpeechConversation() {
+    if (!speechRuntime_.configured()) return false;
+    if (!speechRuntime_.stopConversation()) return false;
+    if (speechEnabled_) applySpeechToCharacters();
+    refreshSocialPose();
+    return true;
+}
+
+void HumanCharacterStudioController::setMicrophoneEnabled(bool enabled) {
+    speechRecognition_.setMicrophoneEnabled(enabled);
+}
+
+bool HumanCharacterStudioController::startSpeechListening(
+    const std::string& language, std::string* error) {
+    if (!speechRecognition_.startListening(language, error)) return false;
+    if (speechMicrophoneCapture_ && speechMicrophoneCapture_->available()) {
+        if (!speechMicrophoneCapture_->start(48000)) {
+            if (error) *error = "microphone capture failed to start";
+            speechRecognition_.stopListening();
+            return false;
+        }
+    }
+    return true;
+}
+
+void HumanCharacterStudioController::stopSpeechListening() {
+    speechRecognition_.stopListening();
+    if (speechMicrophoneCapture_) speechMicrophoneCapture_->stop();
+}
+
+void HumanCharacterStudioController::pollSpeechCapture() {
+    if (!speechMicrophoneCapture_ || !speechRecognition_.listening() ||
+        !speechMicrophoneCapture_->capturing())
+        return;
+    std::vector<float> samples;
+    int sampleRate = 48000;
+    if (speechMicrophoneCapture_->read(samples, sampleRate) &&
+        !samples.empty()) {
+        std::string error;
+        speechRecognition_.feedAudio(samples.data(), samples.size(),
+                                     sampleRate, &error);
+    }
+}
+
+bool HumanCharacterStudioController::feedSpeechRecognitionAudio(
+    const float* pcm, size_t sampleCount, int sampleRate, std::string* error) {
+    return speechRecognition_.feedAudio(pcm, sampleCount, sampleRate, error);
+}
+
+bool HumanCharacterStudioController::pollSpeechRecognition(
+    SpeechRecognitionResult& out) {
+    return speechRecognition_.poll(out);
+}
+
+void HumanCharacterStudioController::setSpeechRecognitionProvider(
+    const std::string& name) {
+    speechRecognition_.setProvider(name);
+}
+
+std::string HumanCharacterStudioController::speechRecognitionProvider() const {
+    return speechRecognition_.providerName();
+}
+
+std::vector<std::string>
+HumanCharacterStudioController::speechRecognitionProviderNames() const {
+    return speechRecognition_.providerNames();
+}
+
 float HumanCharacterStudioController::breathingArgument() const {
+    if (speechEnabled_ && speechRuntime_.configured() &&
+        speechRuntime_.sample(0u).active)
+        return clamp01(speechRuntime_.breath(0u));
     return breathingDriven_ ? clamp01(breathing_) : -1.0f;
 }
 
 float HumanCharacterStudioController::breathing() const {
     if (!configured_) return 0.0f;
+    if (speechEnabled_ && speechRuntime_.configured() &&
+        speechRuntime_.sample(0u).active)
+        return clamp01(speechRuntime_.breath(0u));
     if (breathingDriven_) return clamp01(breathing_);
     const CharacterAnatomyProfile& profile = character_.anatomyProfile();
     if (!profile.microMotionEnabled) return 0.0f;
@@ -1520,6 +2123,20 @@ void HumanCharacterStudioController::applyAnimationValues(
     float explicitJaw = 0.0f;
     float explicitBlinkLeft = 0.0f;
     float explicitBlinkRight = 0.0f;
+    bool speechLipContactSet = false;
+    bool speechLabiodentalSet = false;
+    bool speechTongueHeightSet = false;
+    bool speechTongueTipSet = false;
+    bool speechTongueRetractSet = false;
+    bool speechTongueExtensionSet = false;
+    bool speechTeethVisibleSet = false;
+    float speechLipContact = 0.0f;
+    float speechLabiodental = 0.0f;
+    float speechTongueHeight = 0.0f;
+    float speechTongueTip = 0.0f;
+    float speechTongueRetract = 0.0f;
+    float speechTongueExtension = 0.0f;
+    float speechTeethVisible = 0.0f;
     bool locEnabledSet = false;
     bool locEnabled = locomotionEnabled_;
     bool locPausedSet = false;
@@ -1533,6 +2150,12 @@ void HumanCharacterStudioController::applyAnimationValues(
     bool socialEnabledValue = socialEnabled_;
     bool socialPausedSet = false;
     bool socialPausedValue = socialRuntime_.paused();
+    bool speechEnabledSet = false;
+    bool speechEnabledValue = speechEnabled_;
+    bool speechPausedSet = false;
+    bool speechPausedValue = speechRuntime_.paused();
+    bool speechConversationSet = false;
+    bool speechConversationValue = speechRuntime_.conversationEnabled();
     for (const auto& [id, value] : values) {
         if (id.rfind("Character.", 0) != 0) continue;
         const std::string suffix = id.substr(10);
@@ -1695,6 +2318,30 @@ void HumanCharacterStudioController::applyAnimationValues(
                 }
             } else {
                 ++diagnostics_.ignoredPropertyCount;
+            }
+        } else if (suffix.rfind("Face.Speech.", 0) == 0) {
+            const std::string key = suffix.substr(strlen("Face.Speech."));
+            const float v = clamp01(value.component(0));
+            if (key == "LipContact") { speechLipContact = v; speechLipContactSet = true; }
+            else if (key == "Labiodental") { speechLabiodental = v; speechLabiodentalSet = true; }
+            else if (key == "Tongue.Height") { speechTongueHeight = v; speechTongueHeightSet = true; }
+            else if (key == "Tongue.Tip") { speechTongueTip = v; speechTongueTipSet = true; }
+            else if (key == "Tongue.Retract") { speechTongueRetract = v; speechTongueRetractSet = true; }
+            else if (key == "Tongue.Extension") { speechTongueExtension = v; speechTongueExtensionSet = true; }
+            else if (key == "TeethVisible") { speechTeethVisible = v; speechTeethVisibleSet = true; }
+            else ++diagnostics_.ignoredPropertyCount;
+        } else if (suffix.rfind("Speech.", 0) == 0) {
+            const std::string key = suffix.substr(7);
+            socialPlaybackMeta_[suffix] = value;
+            if (key == "Enabled") {
+                speechEnabledSet = true;
+                speechEnabledValue = value.boolValue();
+            } else if (key == "Paused") {
+                speechPausedSet = true;
+                speechPausedValue = value.boolValue();
+            } else if (key == "ConversationEnabled") {
+                speechConversationSet = true;
+                speechConversationValue = value.boolValue();
             }
         } else if (suffix.rfind("LeftHand.Gesture.", 0) == 0 ||
                    suffix.rfind("RightHand.Gesture.", 0) == 0) {
@@ -1987,6 +2634,11 @@ void HumanCharacterStudioController::applyAnimationValues(
         bool gazeSet = false;
         float jaw = 0.0f, bl = 0.0f, br = 0.0f;
         float gazeYaw = 0.0f, gazePitch = 0.0f;
+        bool spLipSet = false, spLabioSet = false, spTHSet = false,
+             spTTSet = false, spTRSet = false, spTESet = false,
+             spTeethSet = false;
+        float spLip = 0.0f, spLabio = 0.0f, spTH = 0.0f, spTT = 0.0f,
+              spTR = 0.0f, spTE = 0.0f, spTeeth = 0.0f;
         for (const auto& [id, value] : values) {
             if (id.rfind(prefix, 0) != 0) continue;
             const std::string sub = id.substr(prefix.size());
@@ -2029,9 +2681,23 @@ void HumanCharacterStudioController::applyAnimationValues(
             } else if (sub == "Jaw.Open") {
                 jaw = clamp01(value.component(0));
                 jawSet = true;
+            } else if (sub.rfind("Speech.", 0) == 0) {
+                const std::string key = sub.substr(7);
+                const float v = clamp01(value.component(0));
+                if (key == "LipContact") { spLip = v; spLipSet = true; }
+                else if (key == "Labiodental") { spLabio = v; spLabioSet = true; }
+                else if (key == "Tongue.Height") { spTH = v; spTHSet = true; }
+                else if (key == "Tongue.Tip") { spTT = v; spTTSet = true; }
+                else if (key == "Tongue.Retract") { spTR = v; spTRSet = true; }
+                else if (key == "Tongue.Extension") { spTE = v; spTESet = true; }
+                else if (key == "TeethVisible") { spTeeth = v; spTeethSet = true; }
+                else socialPlaybackMeta_["Social.Participant." +
+                    std::to_string(totalIndex) + ".Face.Speech." + key] = value;
             }
         }
-        if (hasE || hasA || jawSet || blSet || brSet || gazeSet) {
+        if (hasE || hasA || jawSet || blSet || brSet || gazeSet ||
+            spLipSet || spLabioSet || spTHSet || spTTSet || spTRSet ||
+            spTESet || spTeethSet) {
             FacialParameters& face = socialEditProfiles_[si].face;
             if (hasE || hasA) face.resetExpressions();
             for (size_t i = 0; i < ew.size(); ++i)
@@ -2049,6 +2715,13 @@ void HumanCharacterStudioController::applyAnimationValues(
                 face.gazeYawDeg = gazeYaw;
                 face.gazePitchDeg = gazePitch;
             }
+            if (spLipSet) face.speechLipContact = spLip;
+            if (spLabioSet) face.speechLabiodental = spLabio;
+            if (spTHSet) face.speechTongueHeight = spTH;
+            if (spTTSet) face.speechTongueTip = spTT;
+            if (spTRSet) face.speechTongueRetract = spTR;
+            if (spTESet) face.speechTongueExtension = spTE;
+            if (spTeethSet) face.speechTeethVisible = spTeeth;
             face.sanitize();
             profileChanged = true;
             dirtyMask |= facialRegionMask();
@@ -2093,6 +2766,19 @@ void HumanCharacterStudioController::applyAnimationValues(
             facialDirty |= characterRegionBit(CharacterRegion::RightEye);
         dirtyMask |= facialDirty;
     }
+    if (speechLipContactSet) editProfile_.face.speechLipContact = speechLipContact;
+    if (speechLabiodentalSet) editProfile_.face.speechLabiodental = speechLabiodental;
+    if (speechTongueHeightSet) editProfile_.face.speechTongueHeight = speechTongueHeight;
+    if (speechTongueTipSet) editProfile_.face.speechTongueTip = speechTongueTip;
+    if (speechTongueRetractSet) editProfile_.face.speechTongueRetract = speechTongueRetract;
+    if (speechTongueExtensionSet) editProfile_.face.speechTongueExtension = speechTongueExtension;
+    if (speechTeethVisibleSet) editProfile_.face.speechTeethVisible = speechTeethVisible;
+    if (speechLipContactSet || speechLabiodentalSet || speechTongueHeightSet ||
+        speechTongueTipSet || speechTongueRetractSet ||
+        speechTongueExtensionSet || speechTeethVisibleSet) {
+        profileChanged = true;
+        dirtyMask |= facialRegionMask();
+    }
     // Choose the dominant gesture weight per hand.
     for (int side = 0; side < 2; ++side) {
         if (!gestureChanged[side]) continue;
@@ -2136,6 +2822,10 @@ void HumanCharacterStudioController::applyAnimationValues(
     if (locPausedSet) setLocomotionPaused(locPaused);
     if (socialEnabledSet) setSocialEnabled(socialEnabledValue);
     if (socialPausedSet) setSocialPaused(socialPausedValue);
+    if (speechEnabledSet) setSpeechEnabled(speechEnabledValue);
+    if (speechPausedSet) setSpeechPaused(speechPausedValue);
+    if (speechConversationSet)
+        setSpeechConversationEnabled(speechConversationValue);
     if (interactionOverridesChanged) bodiesDirty_ = true;
     if (changedPose) {
         character_.skeleton().clampPose(pose);
@@ -2167,6 +2857,27 @@ void HumanCharacterStudioController::applyAnimationValues(
             } else {
                 bodiesDirty_ = true;
             }
+        }
+    }
+    if (speechLipContactSet || speechLabiodentalSet || speechTongueHeightSet ||
+        speechTongueTipSet || speechTongueRetractSet ||
+        speechTongueExtensionSet || speechTeethVisibleSet) {
+        if (speechLipContactSet) editProfile_.face.speechLipContact = speechLipContact;
+        if (speechLabiodentalSet) editProfile_.face.speechLabiodental = speechLabiodental;
+        if (speechTongueHeightSet) editProfile_.face.speechTongueHeight = speechTongueHeight;
+        if (speechTongueTipSet) editProfile_.face.speechTongueTip = speechTongueTip;
+        if (speechTongueRetractSet) editProfile_.face.speechTongueRetract = speechTongueRetract;
+        if (speechTongueExtensionSet) editProfile_.face.speechTongueExtension = speechTongueExtension;
+        if (speechTeethVisibleSet) editProfile_.face.speechTeethVisible = speechTeethVisible;
+        editProfile_.face.sanitize();
+        std::string speechError;
+        if (!character_.setAnatomyProfile(editProfile_, &speechError,
+                                          facialRegionMask())) {
+            std::cerr << "[HumanCharacter] speech animation anatomy edit failed: "
+                      << speechError << std::endl;
+        } else {
+            profileDirty_ = true;
+            bodiesDirty_ = true;
         }
     }
     (void)pulseBody;
@@ -2238,9 +2949,16 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
             }
         }
     }
+    if (speechEnabled_ && speechRuntime_.configured() &&
+        !speechRuntime_.paused()) {
+        if (frameDelta > 1.0e-7f) speechRuntime_.advance(frameDelta);
+        updateSpeechPositions();
+        applySpeechToCharacters();
+    }
+    pollSpeechCapture();
     const bool timeChanged =
         std::abs(sceneTimeSeconds - lastUpdateTime_) > 1.0e-6f;
-    if (socialEnabled_ && timeChanged) bodiesDirty_ = true;
+    if ((socialEnabled_ || speechEnabled_) && timeChanged) bodiesDirty_ = true;
     if (poseDirty_ || profileDirty_ || activationDirty_ || bodiesDirty_ ||
         timeChanged) {
         const bool hadGeometryDirty =
@@ -2251,8 +2969,11 @@ void HumanCharacterStudioController::update(float sceneTimeSeconds) {
             if (i + 1u < socialCharacterActive_.size() &&
                 !socialCharacterActive_[i + 1u])
                 continue;
+            const float breath = speechEnabled_ && speechRuntime_.configured()
+                ? speechRuntime_.breath(static_cast<uint32_t>(i + 1u))
+                : -1.0f;
             socialCharacters_[i].updateAnatomy(nullptr, sceneTimeSeconds,
-                                               -1.0f, false);
+                                               breath, false);
         }
         const uint64_t version =
             character_.anatomyDeformer().diagnostics().version;
@@ -2722,6 +3443,108 @@ bool HumanCharacterStudioController::currentPropertyValue(
             suffix.substr(strlen("Face.Action.")), valid);
         if (valid) {
             out = AnimationValue::fromFloat(profile.face.facialAction(action));
+            return true;
+        }
+    }
+    if (suffix.rfind("Face.Speech.", 0) == 0) {
+        const std::string key = suffix.substr(strlen("Face.Speech."));
+        if (key == "LipContact") {
+            out = AnimationValue::fromFloat(profile.face.speechLipContact);
+            return true;
+        }
+        if (key == "Labiodental") {
+            out = AnimationValue::fromFloat(profile.face.speechLabiodental);
+            return true;
+        }
+        if (key == "Tongue.Height") {
+            out = AnimationValue::fromFloat(profile.face.speechTongueHeight);
+            return true;
+        }
+        if (key == "Tongue.Tip") {
+            out = AnimationValue::fromFloat(profile.face.speechTongueTip);
+            return true;
+        }
+        if (key == "Tongue.Retract") {
+            out = AnimationValue::fromFloat(profile.face.speechTongueRetract);
+            return true;
+        }
+        if (key == "Tongue.Extension") {
+            out = AnimationValue::fromFloat(profile.face.speechTongueExtension);
+            return true;
+        }
+        if (key == "TeethVisible") {
+            out = AnimationValue::fromFloat(profile.face.speechTeethVisible);
+            return true;
+        }
+    }
+    if (suffix.rfind("Speech.", 0) == 0) {
+        const std::string key = suffix.substr(7);
+        const CharacterSpeechSample& s = speechSample(0u);
+        if (key == "Enabled") {
+            out = AnimationValue::fromBool(speechEnabled_);
+            return true;
+        }
+        if (key == "Paused") {
+            out = AnimationValue::fromBool(speechRuntime_.paused());
+            return true;
+        }
+        if (key == "Speaking") {
+            out = AnimationValue::fromBool(s.speaking);
+            return true;
+        }
+        if (key == "Listening") {
+            out = AnimationValue::fromBool(s.listening);
+            return true;
+        }
+        if (key == "Expression") {
+            out = AnimationValue::fromInt(static_cast<int>(s.expression));
+            return true;
+        }
+        if (key == "Phoneme") {
+            out = AnimationValue::fromInt(static_cast<int>(s.phoneme));
+            return true;
+        }
+        if (key == "Viseme") {
+            out = AnimationValue::fromInt(static_cast<int>(s.viseme));
+            return true;
+        }
+        if (key == "Breath") {
+            out = AnimationValue::fromFloat(s.breath);
+            return true;
+        }
+        if (key == "Vocalization") {
+            out = AnimationValue::fromInt(static_cast<int>(s.vocalization));
+            return true;
+        }
+        if (key == "PlaybackState") {
+            out = AnimationValue::fromInt(static_cast<int>(s.playbackState));
+            return true;
+        }
+        if (key == "AlignmentSource") {
+            out = AnimationValue::fromInt(static_cast<int>(s.alignmentSource));
+            return true;
+        }
+        if (key == "AlignmentConfidence") {
+            out = AnimationValue::fromFloat(s.alignmentConfidence);
+            return true;
+        }
+        if (key == "ActiveSpeakerId") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(speechRuntime_.activeSpeakerId()));
+            return true;
+        }
+        if (key == "ConversationEnabled") {
+            out = AnimationValue::fromBool(speechRuntime_.conversationEnabled());
+            return true;
+        }
+        if (key == "SpeakingCount") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(speechRuntime_.speakingCount()));
+            return true;
+        }
+        if (key == "ListeningCount") {
+            out = AnimationValue::fromInt(
+                static_cast<int>(speechRuntime_.listeningCount()));
             return true;
         }
     }
@@ -3377,6 +4200,51 @@ void HumanCharacterStudioController::updateDiagnostics() {
             diagnostics_.socialEyeContact = s.eyeContact;
             diagnostics_.socialPersonalSpaceDistance =
                 s.personalSpaceDistance;
+        }
+    }
+    diagnostics_.speechEnabled = speechEnabled_;
+    diagnostics_.speechParticipantCount =
+        speechRuntime_.configured() ? speechRuntime_.participantCount() : 0u;
+    diagnostics_.speechMicrophoneEnabled = speechRecognition_.microphoneEnabled();
+    diagnostics_.speechInputListening = speechRecognition_.listening();
+    diagnostics_.speechMicrophoneCapturing = speechMicrophoneCapturing();
+    diagnostics_.speechRecognitionPartials = speechRecognition_.partialCount();
+    diagnostics_.speechRecognitionFinals = speechRecognition_.finalCount();
+    if (speechRuntime_.configured()) {
+        diagnostics_.speechSpeakingCount = speechRuntime_.speakingCount();
+        diagnostics_.speechListeningCount = speechRuntime_.listeningCount();
+        diagnostics_.speechActiveSpeakerId = speechRuntime_.activeSpeakerId();
+        diagnostics_.speechSynthesisLatencyMs = static_cast<float>(
+            speechRuntime_.lastSynthesisLatencyMs());
+        diagnostics_.speechPlaybackLatencyMs = static_cast<float>(
+            speechRuntime_.lastPlaybackLatencyMs());
+        diagnostics_.speechCacheHits = speechRuntime_.cacheHits();
+        diagnostics_.speechCacheMisses = speechRuntime_.cacheMisses();
+        diagnostics_.speechPendingSynthesis =
+            speechRuntime_.pendingSynthesisCount();
+        diagnostics_.speechInterruptions = speechRuntime_.interruptionCount();
+        diagnostics_.speechBackchannels = speechRuntime_.backchannelCount();
+        diagnostics_.speechVocalizations = speechRuntime_.vocalizationCount();
+        diagnostics_.speechEvents = speechRuntime_.eventCount();
+        if (speechRuntime_.participantCount() > 0u) {
+            const CharacterSpeechSample& s = speechRuntime_.sample(0u);
+            diagnostics_.speechActiveUtteranceId = s.utteranceId;
+            diagnostics_.speechPhoneme = static_cast<uint32_t>(s.phoneme);
+            diagnostics_.speechViseme = static_cast<uint32_t>(s.viseme);
+            diagnostics_.speechExpression = static_cast<uint32_t>(s.expression);
+            diagnostics_.speechPlaybackState =
+                static_cast<uint32_t>(s.playbackState);
+            diagnostics_.speechAlignmentSource =
+                static_cast<uint32_t>(s.alignmentSource);
+            diagnostics_.speechAlignmentConfidence = s.alignmentConfidence;
+            diagnostics_.speechBreath = s.breath;
+            diagnostics_.speechVocalization =
+                static_cast<uint32_t>(s.vocalization);
+            diagnostics_.speechVocalizationBlend = s.vocalizationBlend;
+            diagnostics_.speechLipContact = s.articulation.lipContact;
+            diagnostics_.speechTongueHeight = s.articulation.tongueHeight;
+            diagnostics_.speechTongueTip = s.articulation.tongueTip;
+            diagnostics_.speechTongueExtension = s.articulation.tongueExtension;
         }
     }
 }

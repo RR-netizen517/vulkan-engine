@@ -20,7 +20,15 @@
 
 #include "src/app/MyApp.hpp"
 #include "src/app/controllers/AnimationAppSceneHost.hpp"
+#include "src/app/controllers/HumanCharacterStudioController.hpp"
 #include "src/core/animation/AnimationJson.hpp"
+#include "src/core/character/FacialAction.hpp"
+#include "src/core/voice/SpeechSynthesisRequest.hpp"
+#include "src/core/voice/SpeechSynthesisResult.hpp"
+#include "src/core/voice/VisemeMapper.hpp"
+#include "src/core/voice/VisemeTimeline.hpp"
+#include "src/core/voice/WavCodec.hpp"
+#include "src/world/characters/CharacterSpeechUtterance.hpp"
 #include "src/core/types/WaterSettings.hpp"
 #include "src/commands/animation/AnimationCommandFactory.hpp"
 #include "src/geometry/sdf/composition/BrushEntryJson.hpp"
@@ -2388,6 +2396,321 @@ void AnimationStudioController::refreshAudioWaveforms() {
             }
         }
     }
+}
+
+size_t AnimationStudioController::speechClipCount() const {
+    size_t count = 0;
+    for (const SpeechTrack& track : project_.speechTracks)
+        count += track.clips.size();
+    return count;
+}
+
+const SpeechClip* AnimationStudioController::speechClip(size_t index) const {
+    size_t current = 0;
+    for (const SpeechTrack& track : project_.speechTracks) {
+        for (const SpeechClip& clip : track.clips) {
+            if (current == index) return &clip;
+            ++current;
+        }
+    }
+    return nullptr;
+}
+
+bool AnimationStudioController::generateSpeechClip(
+    size_t participantIndex, const std::string& text,
+    VoiceExpression expression, double startTime, std::string* error) {
+    if (!app_) {
+        if (error) *error = "application host unavailable";
+        return false;
+    }
+    if (text.empty()) {
+        if (error) *error = "dialogue text is empty";
+        return false;
+    }
+    HumanCharacterStudioController& hc = app_->humanCharacterController_;
+    if (!hc.speechConfigured() ||
+        participantIndex >= hc.speechParticipantCount()) {
+        if (error) *error = "speech participant unavailable";
+        return false;
+    }
+    const CharacterVoiceProfile voice = hc.speechVoiceProfile(participantIndex);
+    const std::string cacheDir = "assets/animations/voice_cache";
+    std::error_code ec;
+    std::filesystem::create_directories(cacheDir, ec);
+    hc.speechRuntime().synthesisService().setCacheDirectory(cacheDir);
+    SpeechSynthesisRequest request;
+    request.text = text;
+    request.voice = voice;
+    request.expression = expression;
+    request.rateScale = 1.0f;
+    request.pitchScale = 1.0f;
+    request.volume = 1.0f;
+    request.provider = voice.provider;
+    request.useCache = true;
+    SpeechSynthesisResult result;
+    std::string synthError;
+    if (!hc.speechRuntime().synthesisService().synthesizeSync(
+            request, result, &synthError)) {
+        if (error) *error = synthError.empty() ? "speech synthesis failed"
+                                               : synthError;
+        return false;
+    }
+    if (result.audioPath.empty() && !result.pcm.empty()) {
+        const std::filesystem::path path =
+            std::filesystem::path(cacheDir) /
+            (result.cacheKey + ".wav");
+        std::string wavError;
+        if (WavCodec::writeMono16(path.string(), result.pcm,
+                                  result.sampleRate, &wavError))
+            result.audioPath = path.string();
+    }
+    SpeechClip clip;
+    clip.id = "speech_" + std::to_string(speechClipCount() + 1u);
+    clip.participantIndex = static_cast<uint32_t>(participantIndex);
+    clip.text = text;
+    clip.voiceProfileId = voice.id;
+    clip.language = voice.language;
+    clip.provider = result.provider;
+    clip.audioPath = result.audioPath;
+    clip.startTime = std::max(0.0, startTime);
+    clip.duration = result.durationSeconds;
+    clip.expression = expression;
+    clip.timing = result.timing;
+    clip.cacheHit = result.cached;
+    clip.synthesisLatencyMs = result.synthesisMs;
+    if (project_.speechTracks.empty()) {
+        SpeechTrack track;
+        track.name = "Speech";
+        project_.speechTracks.push_back(std::move(track));
+    }
+    project_.speechTracks[0].clips.push_back(clip);
+    if (!clip.audioPath.empty()) {
+        if (project_.audioTracks.empty()) {
+            AudioTrack track;
+            track.name = "Speech Audio";
+            project_.audioTracks.push_back(std::move(track));
+        }
+        AudioClip audio;
+        audio.name = std::filesystem::path(clip.audioPath).filename().string();
+        audio.path = clip.audioPath;
+        audio.startTime = clip.startTime;
+        audio.duration = clip.duration;
+        audio.trimEnd = clip.duration;
+        audio.volume = 1.0f;
+        if (AudioClipDecoder::ffmpegAvailable()) {
+            double duration = clip.duration;
+            std::vector<float> peaks;
+            std::string waveError;
+            if (AudioClipDecoder::extractWaveform(clip.audioPath, 256, peaks,
+                                                  duration, &waveError)) {
+                audio.waveformPeaks = std::move(peaks);
+                if (audio.duration <= 0.0) audio.duration = duration;
+                if (audio.trimEnd < 0.0 || audio.trimEnd > duration)
+                    audio.trimEnd = duration;
+            }
+        }
+        project_.audioTracks[0].clips.push_back(std::move(audio));
+        project_.assetManifest().ensure("speech." + clip.id, "audio",
+                                        clip.audioPath);
+    }
+    statusMessage_ = "Generated speech clip " + clip.id + " (" +
+                     std::to_string(clip.duration) + " s)";
+    return true;
+}
+
+bool AnimationStudioController::regenerateSpeechClip(
+    size_t clipIndex, const std::string& text, VoiceExpression expression,
+    double startTime, std::string* error) {
+    size_t current = 0;
+    SpeechClip* target = nullptr;
+    SpeechTrack* targetTrack = nullptr;
+    for (SpeechTrack& track : project_.speechTracks) {
+        for (SpeechClip& clip : track.clips) {
+            if (current == clipIndex) {
+                target = &clip;
+                targetTrack = &track;
+                break;
+            }
+            ++current;
+        }
+        if (target) break;
+    }
+    if (!target || !targetTrack) {
+        if (error) *error = "speech clip not found";
+        return false;
+    }
+    const uint32_t participantIndex = target->participantIndex;
+    const std::string oldAudio = target->audioPath;
+    const double oldStart = target->startTime;
+    targetTrack->clips.erase(
+        targetTrack->clips.begin() + static_cast<std::ptrdiff_t>(current));
+    for (AudioTrack& track : project_.audioTracks) {
+        track.clips.erase(
+            std::remove_if(track.clips.begin(), track.clips.end(),
+                           [&](const AudioClip& clip) {
+                               return clip.path == oldAudio &&
+                                      std::abs(clip.startTime - oldStart) < 1.0e-6;
+                           }),
+            track.clips.end());
+    }
+    return generateSpeechClip(participantIndex, text, expression, startTime,
+                              error);
+}
+
+bool AnimationStudioController::previewSpeechClip(size_t clipIndex,
+                                                  std::string* error) {
+    if (!app_) {
+        if (error) *error = "application host unavailable";
+        return false;
+    }
+    const SpeechClip* clip = speechClip(clipIndex);
+    if (!clip) {
+        if (error) *error = "speech clip not found";
+        return false;
+    }
+    HumanCharacterStudioController& hc = app_->humanCharacterController_;
+    if (!hc.speechConfigured() ||
+        clip->participantIndex >= hc.speechParticipantCount()) {
+        if (error) *error = "speech participant unavailable";
+        return false;
+    }
+    hc.setSpeechEnabled(true);
+    hc.setSpeechConversationEnabled(false);
+    CharacterSpeechUtterance utterance;
+    utterance.participantId = hc.speechRuntime().participantId(
+        clip->participantIndex);
+    utterance.text = clip->text;
+    utterance.language = clip->language;
+    utterance.voiceProfileId = clip->voiceProfileId;
+    utterance.provider = clip->provider;
+    utterance.audioPath = clip->audioPath;
+    utterance.expression = clip->expression;
+    utterance.timing = clip->timing;
+    utterance.events = clip->events;
+    utterance.startTime = 0.0;
+    utterance.durationSeconds = clip->duration;
+    utterance.prepared = true;
+    utterance.cacheHit = clip->cacheHit;
+    utterance.synthesisLatencyMs = clip->synthesisLatencyMs;
+    const uint64_t id = hc.speechRuntime().submitPreparedUtterance(utterance);
+    if (id == 0u) {
+        if (error) *error = "failed to queue speech preview";
+        return false;
+    }
+    statusMessage_ = "Previewing speech clip " + clip->id;
+    return true;
+}
+
+void AnimationStudioController::stopSpeechPreview() {
+    if (!app_) return;
+    app_->humanCharacterController_.stopSpeechConversation();
+}
+
+bool AnimationStudioController::bakeSpeechClipToActiveSequence(
+    size_t clipIndex, std::string* error) {
+    const SpeechClip* clip = speechClip(clipIndex);
+    if (!clip) {
+        if (error) *error = "speech clip not found";
+        return false;
+    }
+    if (project_.sequences.empty()) {
+        if (error) *error = "no active sequence";
+        return false;
+    }
+    AnimationSequence& sequence = project_.activeSequence();
+    const double fps = std::max(1.0, project_.frameRate());
+    const int frames = std::max(1, static_cast<int>(
+        std::ceil(clip->duration * fps)));
+    const std::string prefix = clip->participantIndex == 0u
+        ? std::string("Character.Face.")
+        : "Character.Social.Participant." +
+          std::to_string(clip->participantIndex) + ".Face.";
+    VisemeTimeline timeline;
+    timeline.setEvents(clip->timing.visemes);
+    auto ensure = [&](const std::string& id, const char* name) -> AnimationTrack& {
+        AnimationTrack& track = sequence.ensureTrack(id, InterpolationMode::Linear);
+        if (track.displayName.empty()) track.displayName = name;
+        return track;
+    };
+    const FacialAction actions[] = {
+        FacialAction::JawOpen, FacialAction::LipRound,
+        FacialAction::LipProtrude, FacialAction::MouthWiden,
+        FacialAction::LipCompress, FacialAction::UpperLipRaise,
+        FacialAction::LowerLipDepress, FacialAction::CheekRaiseLeft,
+        FacialAction::CheekRaiseRight, FacialAction::Speak};
+    std::array<AnimationTrack*, 10> actionTracks{};
+    for (size_t i = 0; i < actionTracks.size(); ++i) {
+        const std::string id = prefix + "Action." +
+            facialActionKey(actions[i]);
+        actionTracks[i] = &ensure(id, facialActionDisplayName(actions[i]));
+    }
+    AnimationTrack& lipContact = ensure(prefix + "Speech.LipContact", "Speech Lip Contact");
+    AnimationTrack& labiodental = ensure(prefix + "Speech.Labiodental", "Speech Labiodental");
+    AnimationTrack& tongueHeight = ensure(prefix + "Speech.Tongue.Height", "Tongue Height");
+    AnimationTrack& tongueTip = ensure(prefix + "Speech.Tongue.Tip", "Tongue Tip");
+    AnimationTrack& tongueRetract = ensure(prefix + "Speech.Tongue.Retract", "Tongue Retract");
+    AnimationTrack& tongueExtension = ensure(prefix + "Speech.Tongue.Extension", "Tongue Extension");
+    AnimationTrack& teethVisible = ensure(prefix + "Speech.TeethVisible", "Teeth Visible");
+    AnimationTrack& jaw = ensure(prefix + "Jaw.Open", "Jaw Open");
+    for (int f = 0; f <= frames; ++f) {
+        const double local = std::min(clip->duration,
+            static_cast<double>(f) / fps);
+        const double t = clip->startTime + local;
+        const VisemeTarget target = timeline.sample(local);
+        const float intensity = std::clamp(
+            target.intensity * clip->visemeIntensity, 0.0f, 1.0f);
+        const float values[10] = {
+            target.jawOpen * intensity,
+            target.lipRound * intensity,
+            target.lipProtrude * intensity,
+            target.lipSpread * intensity,
+            target.lipCompress * intensity,
+            target.upperLipRaise * intensity,
+            target.lowerLipDepress * intensity,
+            target.cheekRaise * intensity,
+            target.cheekRaise * intensity,
+            0.25f + 0.55f * intensity};
+        for (size_t i = 0; i < actionTracks.size(); ++i)
+            actionTracks[i]->addKeyframe(
+                t, AnimationValue::fromFloat(std::clamp(values[i], 0.0f, 1.0f)),
+                InterpolationMode::Linear);
+        lipContact.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.lipContact * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        labiodental.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.labiodental * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        tongueHeight.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.tongueHeight * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        tongueTip.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.tongueTip * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        tongueRetract.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.tongueRetract * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        tongueExtension.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.tongueExtension * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        teethVisible.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.teethVisible * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+        jaw.addKeyframe(t, AnimationValue::fromFloat(
+            std::clamp(target.jawOpen * intensity, 0.0f, 1.0f)),
+            InterpolationMode::Linear);
+    }
+    if (clip->participantIndex == 0u) {
+        AnimationTrack& enabled = sequence.ensureTrack(
+            "Character.Speech.Enabled", InterpolationMode::Constant);
+        enabled.displayName = "Speech Enabled";
+        enabled.addKeyframe(0.0, AnimationValue::fromBool(false),
+                            InterpolationMode::Constant);
+        enabled.addKeyframe(sequence.durationSeconds,
+                            AnimationValue::fromBool(false),
+                            InterpolationMode::Constant);
+    }
+    statusMessage_ = "Baked speech clip " + clip->id + " into sequence";
+    return true;
 }
 
 // ── Render settings / quality presets ───────────────────────────────────────

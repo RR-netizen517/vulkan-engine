@@ -96,6 +96,8 @@
 #include "src/ui/widgets/SdfCompressionWidget.hpp"
 #include "src/ui/widgets/OpenWorldTerrainWidget.hpp"
 #include "src/ui/widgets/HumanCharacterStudioWidget.hpp"
+#include "src/app/controllers/MiniaudioSpeechAudioBackend.hpp"
+#include "src/app/controllers/MiniaudioMicrophoneCapture.hpp"
 #include "src/render/mapping/SurfaceMappingManager.hpp"
 #include "src/world/weather/AuroraType.hpp"
 #include "src/world/weather/CloudSettings.hpp"
@@ -169,6 +171,7 @@
 #include "src/world/characters/HumanEnvironmentInteractionValidationProject.hpp"
 #include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/world/characters/HumanSocialInteractionValidationProject.hpp"
+#include "src/world/characters/HumanVoiceSpeechValidationProject.hpp"
 #include "src/app/controllers/ProceduralBiomeTextRuntime.hpp"
 #include "src/app/controllers/SdfVegetationSceneBuilder.hpp"
 #include "src/app/controllers/VegetationSampler.hpp"
@@ -612,6 +615,8 @@ public:
     std::shared_ptr<SettingsWidget> settingsWidget;
     std::shared_ptr<SdfCompressionWidget> sdfCompressionWidget;
     std::shared_ptr<HumanCharacterStudioWidget> humanCharacterStudioWidget;
+    std::unique_ptr<MiniaudioSpeechAudioBackend> speechAudioBackend_;
+    std::unique_ptr<MiniaudioMicrophoneCapture> speechMicrophoneCapture_;
     std::unique_ptr<SurfaceMappingManager> surfaceMappingManager_;
     std::shared_ptr<WeatherWidget> weatherWidget;
     std::shared_ptr<VolumetricLightingWidget> volumetricLightingWidget;
@@ -3241,6 +3246,13 @@ public:
                        kind == "human-social" || kind == "human_social") {
                 sceneManager_->requestGenerate(
                     HumanSocialInteractionValidationProject::kSceneTypeId, {});
+            } else if (kind == "human-voice-speech-validation" ||
+                       kind == "human_voice_speech_validation" ||
+                       kind == "human-voice-speech" ||
+                       kind == "human_voice_speech" ||
+                       kind == "human-voice" || kind == "human_voice") {
+                sceneManager_->requestGenerate(
+                    HumanVoiceSpeechValidationProject::kSceneTypeId, {});
             } else if (kind == "matrix-sphere" || kind == "matrix_sphere" ||
                        kind == "matrix") {
                 sceneManager_->requestGenerate(scene::kMatrixSphereType, {});
@@ -3585,6 +3597,11 @@ public:
         animationStudio_ = std::make_unique<AnimationStudioController>();
         animationStudio_->initialize(this);
         animationStudioWidget_ = std::make_shared<AnimationStudioWidget>(animationStudio_.get());
+        speechAudioBackend_ = std::make_unique<MiniaudioSpeechAudioBackend>();
+        speechMicrophoneCapture_ = std::make_unique<MiniaudioMicrophoneCapture>();
+        humanCharacterController_.setSpeechAudioBackend(speechAudioBackend_.get());
+        humanCharacterController_.setSpeechMicrophoneCapture(
+            speechMicrophoneCapture_.get());
         humanCharacterStudioWidget =
             std::make_shared<HumanCharacterStudioWidget>(&humanCharacterController_);
         humanCharacterStudioWidget->hide();
@@ -4027,6 +4044,11 @@ public:
             sceneManager_->requestGenerate(
                 HumanSocialInteractionValidationProject::kSceneTypeId, {});
             std::cout << "[MyApp::setup] Human Social Interaction Validation scene selected\n";
+        } else if (std::getenv("VULKAN_HUMAN_VOICE_SCENE") != nullptr ||
+                   std::getenv("VULKAN_HUMAN_SPEECH_SCENE") != nullptr) {
+            sceneManager_->requestGenerate(
+                HumanVoiceSpeechValidationProject::kSceneTypeId, {});
+            std::cout << "[MyApp::setup] Human Voice and Speech Validation scene selected\n";
         } else if (std::getenv("VULKAN_HUMAN_CHARACTER_SCENE") != nullptr) {
             sceneManager_->requestGenerate(scene::kHumanCharacterType, {});
             std::cout << "[MyApp::setup] Human Character scene selected\n";
@@ -4482,6 +4504,15 @@ public:
             }
         }
         if (!deterministicAnimationActive_) applyMusicSceneAudio();
+        if (speechAudioBackend_) {
+            speechAudioBackend_->setListener(camera.getPosition(),
+                                             camera.getForward(),
+                                             camera.getUp());
+            speechAudioBackend_->update(deltaTime);
+        }
+        humanCharacterController_.setSpeechListener(camera.getPosition(),
+                                                    camera.getForward(),
+                                                    camera.getUp());
 
         // ── Radial menu toggle and input ──
         if (radialMenuHandler) {

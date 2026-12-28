@@ -39,6 +39,7 @@ private:
     void renderLocomotionEditor();
     void renderInteractionEditor();
     void renderSocialEditor();
+    void renderVoiceEditor();
     void renderAnatomyExplorer();
     void renderValidationCameras();
     void renderDiagnostics();
@@ -71,4 +72,25 @@ private:
     bool socialShowRelationships_ = true;
     bool socialShowPersonalSpace_ = true;
     bool socialShowConstraints_ = true;
+
+    // Voice & speech editor state.
+    int selectedVoiceParticipant_ = 0;
+    int selectedVoiceExpression_ = 0;
+    int selectedVocalization_ = 0;
+    int selectedSpeechProvider_ = 0;
+    int selectedRecognitionProvider_ = 0;
+    int selectedSpeechListener_ = 0;
+    char speechText_[512] = "Hello, I am speaking clearly.";
+    char pronunciationWord_[64] = "";
+    char pronunciationPhonemes_[128] = "";
+    float speechRate_ = 1.0f;
+    float speechPitch_ = 1.0f;
+    float speechVolume_ = 1.0f;
+    float speechSeekTime_ = 0.0f;
+    float speechTurnDuration_ = 4.0f;
+    bool speechConversation_ = false;
+    bool speechAllowOverlap_ = false;
+    bool speechBackchannel_ = true;
+    std::string speechStatus_;
+    std::string speechTranscript_;
 };

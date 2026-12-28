@@ -111,3 +111,21 @@ overwrite recorded tracks. `update()` advances the social runtime when enabled
 and refreshes all active character deformers/bodies. `CharacterDiagnostics`
 includes social enabled/participant/contact/penetration/overlap/personal-space/
 gaze/event/phase/expression/gesture/attention/eye-contact fields.
+
+## Voice, speech and audio backend integration
+
+`HumanCharacterStudioController` owns a `CharacterSpeechRuntime` and
+`SpeechRecognitionService`, configures them from `sceneConfiguration.voice`
+(alias `speech`) or explicit default per-participant voice profiles, applies
+speech articulation/expression/breath/head movement over the social character
+profiles/poses, and exposes speech synthesis, caching, playback, authoring,
+conversation, recognition, microphone-capture and diagnostics APIs. It
+supports baked `Character.Face.Speech.*`, `Character.Speech.*` and
+`Character.Social.Participant.<n>.Face.Speech.*` channels.
+
+`MiniaudioSpeechAudioBackend` provides lazy 16-voice 3D playback with
+attenuation, listener pose, pause/resume/stop and graceful failure.
+`MiniaudioMicrophoneCapture` provides opt-in capture after explicit user
+enablement. `AnimationStudioController` implements speech clip generation,
+regeneration, preview, audio-track attachment and facial-track baking for the
+Speech & Dialogue editor. See `docs/specs/human-voice-and-speech.md`.

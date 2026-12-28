@@ -47,6 +47,19 @@
 #include "src/world/characters/CharacterSocialParticipantConfig.hpp"
 #include "src/world/characters/CharacterSocialRuntime.hpp"
 #include "src/world/characters/CharacterSocialSpeechCue.hpp"
+#include "src/core/voice/CharacterVoiceProfile.hpp"
+#include "src/core/voice/DialogueLine.hpp"
+#include "src/core/voice/SpeechAudioBackend.hpp"
+#include "src/core/voice/SpeechClipEvent.hpp"
+#include "src/core/voice/SpeechRecognitionResult.hpp"
+#include "src/core/voice/SpeechMicrophoneCapture.hpp"
+#include "src/core/voice/SpeechRecognitionService.hpp"
+#include "src/core/voice/VocalizationType.hpp"
+#include "src/core/voice/VoiceExpression.hpp"
+#include "src/world/characters/CharacterSpeechRuntime.hpp"
+#include "src/world/characters/CharacterSpeechSample.hpp"
+#include "src/world/characters/CharacterSpeechState.hpp"
+#include "src/world/characters/CharacterSpeechUtterance.hpp"
 
 class SceneDocument;
 
@@ -189,6 +202,110 @@ public:
     bool addSocialParticipant(const CharacterSocialParticipantConfig& config);
     bool removeLastSocialParticipant();
 
+    // Voice, speech, lip-synchronization and conversation runtime.
+    CharacterSpeechRuntime& speechRuntime() { return speechRuntime_; }
+    const CharacterSpeechRuntime& speechRuntime() const {
+        return speechRuntime_;
+    }
+    SpeechRecognitionService& speechRecognition() {
+        return speechRecognition_;
+    }
+    const SpeechRecognitionService& speechRecognition() const {
+        return speechRecognition_;
+    }
+    bool speechConfigured() const { return speechRuntime_.configured(); }
+    bool speechEnabled() const { return speechEnabled_; }
+    bool setSpeechEnabled(bool enabled);
+    bool speechPaused() const { return speechRuntime_.paused(); }
+    void setSpeechPaused(bool paused);
+    bool resetSpeech();
+    bool seekSpeech(double animationTimeSeconds);
+    void setSpeechAudioBackend(SpeechAudioBackend* backend);
+    SpeechAudioBackend* speechAudioBackend() const {
+        return speechAudioBackend_;
+    }
+    void setSpeechCacheDirectory(const std::string& directory);
+    const std::string& speechCacheDirectory() const {
+        return speechCacheDirectory_;
+    }
+    void setSpeechProvider(const std::string& name);
+    std::string speechProvider() const;
+    std::vector<std::string> speechProviderNames() const;
+    void setSpeechListener(const glm::vec3& position, const glm::vec3& forward,
+                           const glm::vec3& up);
+    uint32_t speechParticipantCount() const {
+        return speechRuntime_.configured()
+            ? speechRuntime_.participantCount() : 0u;
+    }
+    const CharacterVoiceProfile& speechVoiceProfile(size_t index) const;
+    bool setSpeechVoiceProfile(size_t index,
+                               const CharacterVoiceProfile& profile);
+    const CharacterSpeechSample& speechSample(size_t index) const;
+    const CharacterSpeechState& speechState(size_t index) const;
+    const CharacterSpeechUtterance* speechUtterance(uint64_t id) const;
+    const std::vector<CharacterSpeechUtterance>& speechUtterances() const {
+        return speechRuntime_.utterances();
+    }
+    uint64_t submitSpeech(size_t participantIndex, const std::string& text,
+                          VoiceExpression expression =
+                              VoiceExpression::Neutral,
+                          float rateScale = 1.0f, float pitchScale = 1.0f,
+                          float volume = 1.0f, double startTime = -1.0,
+                          bool interrupt = false,
+                          const std::vector<SpeechClipEvent>& events = {});
+    bool submitDialogueLine(const DialogueLine& line);
+    bool submitDialogueText(size_t participantIndex, const std::string& text,
+                            VoiceExpression expression =
+                                VoiceExpression::Neutral);
+    bool submitRecognitionResult(const SpeechRecognitionResult& result);
+    bool waitForSpeechSynthesis(uint64_t utteranceId,
+                                std::string* error = nullptr);
+    bool synthesizePendingSpeech(std::string* error = nullptr);
+    bool interruptSpeech(size_t participantIndex, bool resumeAfter = false);
+    bool pauseSpeech(size_t participantIndex);
+    bool resumeSpeech(size_t participantIndex);
+    bool stopSpeech(size_t participantIndex);
+    bool setSpeechExpression(size_t participantIndex,
+                             VoiceExpression expression);
+    bool triggerVocalization(size_t participantIndex, VocalizationType type);
+    bool triggerSpeechEvent(size_t participantIndex,
+                            const SpeechClipEvent& event);
+    void setSpeechConversationEnabled(bool enabled);
+    bool speechConversationEnabled() const {
+        return speechRuntime_.conversationEnabled();
+    }
+    void setSpeechAllowOverlap(bool allow);
+    void setSpeechBackchannelEnabled(bool enabled);
+    void setSpeechTurnDuration(double seconds);
+    bool startSpeechConversation(uint32_t speakerId = 0u);
+    bool stopSpeechConversation();
+    void setMicrophoneEnabled(bool enabled);
+    bool microphoneEnabled() const {
+        return speechRecognition_.microphoneEnabled();
+    }
+    void setSpeechMicrophoneCapture(SpeechMicrophoneCapture* capture) {
+        speechMicrophoneCapture_ = capture;
+    }
+    bool speechMicrophoneCaptureAvailable() const {
+        return speechMicrophoneCapture_ &&
+               speechMicrophoneCapture_->available();
+    }
+    bool speechMicrophoneCapturing() const {
+        return speechMicrophoneCapture_ &&
+               speechMicrophoneCapture_->capturing();
+    }
+    void pollSpeechCapture();
+    bool startSpeechListening(const std::string& language = "en",
+                              std::string* error = nullptr);
+    void stopSpeechListening();
+    bool feedSpeechRecognitionAudio(const float* pcm, size_t sampleCount,
+                                    int sampleRate,
+                                    std::string* error = nullptr);
+    bool pollSpeechRecognition(SpeechRecognitionResult& out);
+    void setSpeechRecognitionProvider(const std::string& name);
+    std::string speechRecognitionProvider() const;
+    std::vector<std::string> speechRecognitionProviderNames() const;
+
     // Applies Character.* timeline values (stable semantic property ids).
     void applyAnimationValues(
         const std::unordered_map<std::string, AnimationValue>& values);
@@ -267,7 +384,10 @@ private:
     void updateDiagnostics();
     void refreshAfterEdit();
     void configureSocial(const SceneDocument* document);
+    void configureSpeech(const SceneDocument* document);
     void applySocialRuntimeToCharacters();
+    void applySpeechToCharacters();
+    void updateSpeechPositions();
     void refreshSocialPose();
     void applySocialParticipantValues(uint32_t participantIndex,
                                       const std::string& suffix,
@@ -328,6 +448,18 @@ private:
     std::vector<CharacterSocialEvent> socialEvents_;
     std::unordered_map<std::string, AnimationValue> socialPlaybackMeta_;
     bool socialEnabled_ = false;
+
+    // Voice/speech runtime state.
+    CharacterSpeechRuntime speechRuntime_;
+    SpeechRecognitionService speechRecognition_;
+    SpeechAudioBackend* speechAudioBackend_ = nullptr;
+    SpeechMicrophoneCapture* speechMicrophoneCapture_ = nullptr;
+    std::string speechCacheDirectory_;
+    std::string speechProvider_ = "builtin";
+    std::vector<CharacterVoiceProfile> speechVoiceProfiles_;
+    std::vector<DialogueLine> speechSceneDialogue_;
+    bool speechEnabled_ = false;
+    bool speechSceneConfigured_ = false;
 
     MuscleActivationState activation_;
     std::unordered_map<std::string, float> activationChannelValues_;

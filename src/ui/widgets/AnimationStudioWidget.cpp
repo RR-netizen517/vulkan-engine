@@ -290,6 +290,7 @@ void AnimationStudioWidget::render() {
     renderCameraSection(locked);
     renderOverlaysSection(locked);
     renderAudioSection(locked);
+    renderSpeechSection(locked);
     renderExportSection(locked);
     renderRenderSection();
 
@@ -2124,6 +2125,244 @@ void AnimationStudioWidget::renderAudioSection(bool locked) {
             ImGui::PopID();
         }
         ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+}
+
+void AnimationStudioWidget::renderSpeechSection(bool locked) {
+    if (!ImGui::CollapsingHeader("Speech & Dialogue")) return;
+    ImGui::BeginDisabled(locked);
+    ImGui::TextDisabled("Author dialogue, synthesize speech, preview lip sync "
+                        "and bake reproducible facial tracks.");
+    ImGui::InputText("Dialogue text##speech", speechText_,
+                     sizeof(speechText_));
+    ImGui::InputInt("Participant index", &speechParticipant_);
+    speechParticipant_ = std::clamp(speechParticipant_, 0, 15);
+    speechExpression_ = std::clamp(
+        speechExpression_, 0, static_cast<int>(VoiceExpression::Count) - 1);
+    if (ImGui::BeginCombo(
+            "Vocal expression##speech",
+            voiceExpressionDisplayName(
+                static_cast<VoiceExpression>(speechExpression_)))) {
+        for (int i = 0; i < static_cast<int>(VoiceExpression::Count); ++i) {
+            const auto e = static_cast<VoiceExpression>(i);
+            if (ImGui::Selectable(voiceExpressionDisplayName(e),
+                                  i == speechExpression_))
+                speechExpression_ = i;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::DragFloat("Start time (s)##speech", &speechStartTime_, 0.05f,
+                     0.0f, 600.0f, "%.2f");
+    if (ImGui::Button("Generate Speech Clip")) {
+        std::string error;
+        if (controller_->generateSpeechClip(
+                static_cast<size_t>(speechParticipant_), speechText_,
+                static_cast<VoiceExpression>(speechExpression_),
+                speechStartTime_, &error)) {
+            speechStatus_ = "Speech clip generated";
+            selectedSpeechClip_ = static_cast<int>(
+                controller_->speechClipCount() > 0u
+                    ? controller_->speechClipCount() - 1u : 0u);
+        } else {
+            speechStatus_ = "Speech generation failed: " + error;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Preview Selected")) {
+        std::string error;
+        if (!controller_->previewSpeechClip(
+                static_cast<size_t>(selectedSpeechClip_), &error))
+            speechStatus_ = "Preview failed: " + error;
+        else
+            speechStatus_ = "Previewing speech clip";
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Stop Preview")) {
+        controller_->stopSpeechPreview();
+        speechStatus_ = "Preview stopped";
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Bake Facial Tracks")) {
+        std::string error;
+        if (!controller_->bakeSpeechClipToActiveSequence(
+                static_cast<size_t>(selectedSpeechClip_), &error))
+            speechStatus_ = "Bake failed: " + error;
+        else
+            speechStatus_ = "Baked speech facial tracks into active sequence";
+    }
+    if (!speechStatus_.empty())
+        ImGui::TextDisabled("%s", speechStatus_.c_str());
+
+    const size_t clipCount = controller_->speechClipCount();
+    if (clipCount == 0u) {
+        ImGui::TextDisabled("No speech clips yet.");
+        ImGui::EndDisabled();
+        return;
+    }
+    selectedSpeechClip_ = std::clamp(
+        selectedSpeechClip_, 0, static_cast<int>(clipCount) - 1);
+    const SpeechClip* selected = controller_->speechClip(
+        static_cast<size_t>(selectedSpeechClip_));
+    if (ImGui::BeginCombo("Speech clip",
+                          selected ? selected->id.c_str() : "None")) {
+        for (size_t i = 0; i < clipCount; ++i) {
+            const SpeechClip* clip = controller_->speechClip(i);
+            if (!clip) continue;
+            const std::string label = clip->id + " | " + clip->text +
+                " | " + std::to_string(clip->duration) + " s";
+            if (ImGui::Selectable(label.c_str(),
+                                  static_cast<int>(i) == selectedSpeechClip_))
+                selectedSpeechClip_ = static_cast<int>(i);
+        }
+        ImGui::EndCombo();
+    }
+    if (selected) {
+        ImGui::Text("Voice: %s  Language: %s  Provider: %s  Cache: %s",
+                    selected->voiceProfileId.c_str(),
+                    selected->language.c_str(),
+                    selected->provider.c_str(),
+                    selected->cacheHit ? "hit" : "miss");
+        ImGui::Text("Audio: %s", selected->audioPath.c_str());
+        ImGui::Text("Duration %.2f s  Phonemes %zu  Visemes %zu  Words %zu  "
+                    "Events %zu",
+                    selected->duration, selected->timing.phonemes.size(),
+                    selected->timing.visemes.size(),
+                    selected->timing.words.size(), selected->events.size());
+        ImGui::Text("Alignment: %s (confidence %.2f)",
+                    speechAlignmentSourceDisplayName(
+                        selected->timing.alignmentSource),
+                    selected->timing.confidence);
+        // Editable clip fields (project document is the source of truth).
+        SpeechClip* editable = nullptr;
+        size_t current = 0;
+        for (SpeechTrack& track : controller_->project().speechTracks) {
+            for (SpeechClip& clip : track.clips) {
+                if (current == static_cast<size_t>(selectedSpeechClip_)) {
+                    editable = &clip;
+                    break;
+                }
+                ++current;
+            }
+            if (editable) break;
+        }
+        if (editable) {
+            char editText[512];
+            std::snprintf(editText, sizeof(editText), "%s",
+                          editable->text.c_str());
+            if (ImGui::InputText("Edit dialogue##speech", editText,
+                                 sizeof(editText))) {
+                editable->text = editText;
+            }
+            inputDouble("Clip start time (s)##speech", editable->startTime,
+                        0.05, 0.0, 600.0, "%.2f");
+            ImGui::SliderFloat("Viseme intensity##speech",
+                               &editable->visemeIntensity, 0.0f, 1.5f,
+                               "%.2f");
+            if (ImGui::Button("Regenerate Edited Clip")) {
+                std::string error;
+                if (!controller_->regenerateSpeechClip(
+                        static_cast<size_t>(selectedSpeechClip_),
+                        editable->text, editable->expression,
+                        editable->startTime, &error))
+                    speechStatus_ = "Regenerate failed: " + error;
+                else
+                    speechStatus_ = "Speech clip regenerated";
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Apply Phoneme Offset")) {
+                for (PhonemeEvent& p : editable->timing.phonemes)
+                    p.startTime = std::max(0.0, p.startTime +
+                        static_cast<double>(speechPhonemeOffset_));
+                for (VisemeEvent& v : editable->timing.visemes)
+                    v.startTime = std::max(0.0, v.startTime +
+                        static_cast<double>(speechPhonemeOffset_));
+                for (WordTiming& w : editable->timing.words)
+                    w.startTime = std::max(0.0, w.startTime +
+                        static_cast<double>(speechPhonemeOffset_));
+                speechPhonemeOffset_ = 0.0f;
+                speechStatus_ = "Phoneme alignment offset applied";
+            }
+            ImGui::DragFloat("Phoneme timing offset (s)##speech",
+                             &speechPhonemeOffset_, 0.005f, -0.5f, 0.5f,
+                             "%.3f");
+            // Dialogue events (gesture/expression/attention/breath/
+            // vocalization) synchronized to the utterance timeline.
+            ImGui::SeparatorText("Dialogue events");
+            speechEventType_ = std::clamp(
+                speechEventType_, 0,
+                static_cast<int>(SpeechClipEventType::Count) - 1);
+            if (ImGui::BeginCombo(
+                    "Event type",
+                    speechClipEventTypeDisplayName(
+                        static_cast<SpeechClipEventType>(speechEventType_)))) {
+                for (int i = 0;
+                     i < static_cast<int>(SpeechClipEventType::Count); ++i) {
+                    const auto t = static_cast<SpeechClipEventType>(i);
+                    if (ImGui::Selectable(speechClipEventTypeDisplayName(t),
+                                          i == speechEventType_))
+                        speechEventType_ = i;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::InputText("Event key", speechEventKey_,
+                             sizeof(speechEventKey_));
+            ImGui::DragFloat("Event time (s)", &speechEventTime_, 0.02f,
+                             0.0f, 60.0f, "%.2f");
+            ImGui::DragFloat("Event value", &speechEventValue_, 0.05f,
+                             0.0f, 2.0f, "%.2f");
+            if (ImGui::Button("Add Event")) {
+                SpeechClipEvent ev;
+                ev.time = speechEventTime_;
+                ev.type = static_cast<SpeechClipEventType>(speechEventType_);
+                ev.key = speechEventKey_;
+                ev.value = speechEventValue_;
+                if (ev.valid()) {
+                    editable->events.push_back(ev);
+                    speechStatus_ = "Dialogue event added";
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Clear Events")) {
+                editable->events.clear();
+                speechStatus_ = "Dialogue events cleared";
+            }
+            for (size_t i = 0; i < editable->events.size(); ++i) {
+                const SpeechClipEvent& ev = editable->events[i];
+                ImGui::Text("%.2f s  %s  %s  %.2f",
+                            ev.time,
+                            speechClipEventTypeDisplayName(ev.type),
+                            ev.key.c_str(), ev.value);
+            }
+        }
+        // Viseme timeline preview.
+        const ImVec2 size(520.0f, 70.0f);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(origin,
+                            ImVec2(origin.x + size.x, origin.y + size.y),
+                            IM_COL32(18, 22, 28, 255));
+        draw->AddRect(origin,
+                      ImVec2(origin.x + size.x, origin.y + size.y),
+                      IM_COL32(80, 90, 105, 255));
+        if (selected->duration > 0.0) {
+            for (const VisemeEvent& ve : selected->timing.visemes) {
+                const float x0 = origin.x + static_cast<float>(
+                    ve.startTime / selected->duration) * size.x;
+                const float x1 = origin.x + static_cast<float>(
+                    (ve.startTime + ve.duration) / selected->duration) * size.x;
+                const ImU32 col = IM_COL32(
+                    80 + (static_cast<uint32_t>(ve.viseme) * 41u) % 150u,
+                    110 + (static_cast<uint32_t>(ve.viseme) * 59u) % 120u,
+                    150 + (static_cast<uint32_t>(ve.viseme) * 31u) % 100u,
+                    220);
+                draw->AddRectFilled(ImVec2(x0, origin.y + 6.0f),
+                                    ImVec2(std::max(x0 + 1.0f, x1),
+                                           origin.y + size.y - 6.0f),
+                                    col);
+            }
+        }
+        ImGui::Dummy(size);
     }
     ImGui::EndDisabled();
 }

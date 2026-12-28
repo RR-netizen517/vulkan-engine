@@ -48,6 +48,7 @@ private:
     void renderCameraSection(bool locked);
     void renderOverlaysSection(bool locked);
     void renderAudioSection(bool locked);
+    void renderSpeechSection(bool locked);
     void renderExportSection(bool locked);
     void renderRenderSection();
     void renderTimelineCanvas(AnimationSequence& seq, bool locked);
@@ -97,6 +98,17 @@ private:
     std::string simulationBlockBuffer_;
     bool simulationBufferLoaded_ = false;
     std::string audioPath_;
+    char speechText_[512] = "Hello, this is a synchronized speech clip.";
+    int speechParticipant_ = 0;
+    int speechExpression_ = 0;
+    float speechStartTime_ = 0.0f;
+    int selectedSpeechClip_ = 0;
+    float speechPhonemeOffset_ = 0.0f;
+    int speechEventType_ = 0;
+    char speechEventKey_[64] = "OpenHandExplain";
+    float speechEventTime_ = 0.0f;
+    float speechEventValue_ = 1.0f;
+    std::string speechStatus_;
     std::string propertyFilter_;
     std::string selectedPropertyId_;
     int categoryFilter_ = 0;

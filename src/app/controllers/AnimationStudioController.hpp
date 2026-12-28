@@ -17,7 +17,9 @@
 #include "src/core/animation/AnimationStudioRenderState.hpp"
 #include "src/core/animation/AnimationCommandRuntime.hpp"
 #include "src/core/animation/AnimationProject.hpp"
+#include "src/core/animation/SpeechClip.hpp"
 #include "src/core/animation/OverlayLayer.hpp"
+#include "src/core/voice/VoiceExpression.hpp"
 #include "src/geometry/sdf/types/SdfEffectConfig.hpp"
 #include "src/core/animation/AnimationPropertyRegistry.hpp"
 #include "src/app/controllers/AnimationEngineSnapshot.hpp"
@@ -120,6 +122,23 @@ public:
     // Audio import (waveform extraction through FFmpeg when available).
     bool importAudioFile(const std::string& path, std::string* error);
     void refreshAudioWaveforms();
+
+    // Speech authoring: synthesize a dialogue line into a SpeechClip + audio
+    // asset, preview it through the live speech runtime, and bake its facial
+    // articulation into the active sequence for deterministic playback.
+    bool generateSpeechClip(size_t participantIndex, const std::string& text,
+                            VoiceExpression expression, double startTime,
+                            std::string* error = nullptr) override;
+    bool regenerateSpeechClip(size_t clipIndex, const std::string& text,
+                              VoiceExpression expression, double startTime,
+                              std::string* error = nullptr) override;
+    bool previewSpeechClip(size_t clipIndex,
+                           std::string* error = nullptr) override;
+    void stopSpeechPreview() override;
+    bool bakeSpeechClipToActiveSequence(size_t clipIndex,
+                                        std::string* error = nullptr) override;
+    size_t speechClipCount() const override;
+    const SpeechClip* speechClip(size_t index) const override;
 
     // Offline rendering / encoding.
     bool startRender();

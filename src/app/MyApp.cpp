@@ -31,6 +31,7 @@
 #include "src/world/characters/HumanAnatomyValidationProject.hpp"
 #include "src/world/characters/HumanEnvironmentInteractionValidationProject.hpp"
 #include "src/world/characters/HumanSocialInteractionValidationProject.hpp"
+#include "src/world/characters/HumanVoiceSpeechValidationProject.hpp"
 #include "src/world/characters/HumanLocomotionValidationProject.hpp"
 #include "src/core/character/CharacterAnatomyValidation.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
@@ -3975,7 +3976,8 @@ bool MyApp::activeSceneIsHumanCharacter() const {
             type->id == HumanAnatomyValidationProject::kSceneTypeId ||
             type->id == HumanLocomotionValidationProject::kSceneTypeId ||
             type->id == HumanEnvironmentInteractionValidationProject::kSceneTypeId ||
-            type->id == HumanSocialInteractionValidationProject::kSceneTypeId);
+            type->id == HumanSocialInteractionValidationProject::kSceneTypeId ||
+            type->id == HumanVoiceSpeechValidationProject::kSceneTypeId);
 }
 
 bool MyApp::activeSceneHasHumanCharacter() const {
@@ -6635,6 +6637,8 @@ void MyApp::checkAnimationAutoTest() {
             wantedType = HumanEnvironmentInteractionValidationProject::kSceneTypeId;
         else if (HumanSocialInteractionValidationProject::isAutotestMode(mode))
             wantedType = HumanSocialInteractionValidationProject::kSceneTypeId;
+        else if (HumanVoiceSpeechValidationProject::isAutotestMode(mode))
+            wantedType = HumanVoiceSpeechValidationProject::kSceneTypeId;
         else if (mode == "human_walk" || mode == "human-walk" ||
                  mode == "human_character_walk" ||
                  mode == "human_character_walk_in_place" ||
@@ -6804,6 +6808,7 @@ void MyApp::startPendingAnimationAutoTest() {
          HumanLocomotionValidationProject::isAutotestMode(mode) ||
          HumanEnvironmentInteractionValidationProject::isAutotestMode(mode) ||
          HumanSocialInteractionValidationProject::isAutotestMode(mode) ||
+         HumanVoiceSpeechValidationProject::isAutotestMode(mode) ||
          MadeiraCinematicProject::isAutotestMode(mode) ||
          StadiumHumanWalkProject::isAutotestMode(mode))
             ? SettingsDocument::loadActive().animationOutputDirectory()
@@ -7555,6 +7560,166 @@ void MyApp::startPendingAnimationAutoTest() {
             : animationStudio_->startRenderAllSequences(false);
         if (!started) {
             std::cout << "[AnimationStudioTest] social validation start render failed: "
+                      << animationStudio_->lastErrorMessage() << std::endl;
+            animationAutoTestEnabled_ = false;
+            requestClose();
+        }
+        return;
+    }
+    if (HumanVoiceSpeechValidationProject::isAutotestMode(mode)) {
+        const uint32_t voiceW = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_WIDTH", 1280)));
+        const uint32_t voiceH = static_cast<uint32_t>(
+            std::max(16, envInt("VULKAN_ANIMATION_HEIGHT", 720)));
+        RenderSettings rs =
+            HumanVoiceSpeechValidationProject::defaultRenderSettings(outDir);
+        rs.width = voiceW;
+        rs.height = voiceH;
+        applyPreviewOverride(rs);
+        const std::string scenePath =
+            SettingsDocument::loadActive().documentPath(
+                SettingsDocumentKind::Scene,
+                HumanVoiceSpeechValidationProject::kSceneFileName);
+        animationStudio_->project() =
+            HumanVoiceSpeechValidationProject::buildProject(scenePath, rs);
+        AnimationProject& project = animationStudio_->project();
+        if (project.sequences.empty()) {
+            std::cout << "[AnimationStudioTest] voice validation project build failed\n";
+            animationAutoTestEnabled_ = false;
+            requestClose();
+            return;
+        }
+        int requestedSequence = -1;
+        const std::string sequenceKey =
+            envStr("VULKAN_HUMAN_VOICE_SEQUENCE", "");
+        if (!sequenceKey.empty()) {
+            const auto& keys =
+                HumanVoiceSpeechValidationProject::sequenceKeys();
+            for (size_t i = 0; i < keys.size(); ++i) {
+                if (keys[i] == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+                if (std::to_string(i) == sequenceKey) {
+                    requestedSequence = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (requestedSequence < 0) {
+                std::cout << "[AnimationStudioTest] unknown voice validation sequence: "
+                          << sequenceKey << std::endl;
+                animationAutoTestEnabled_ = false;
+                requestClose();
+                return;
+            }
+        }
+        if (requestedSequence >= 0)
+            project.activeSequenceIndex = requestedSequence;
+        else
+            project.activeSequenceIndex = 0;
+        animationStudio_->configureClockForActiveSequence();
+        animationStudio_->clock().setFrame(0);
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+        if (envInt("VULKAN_HUMAN_VOICE_STILLS", 0) != 0) {
+            const auto& stillTimes =
+                HumanVoiceSpeechValidationProject::sequenceStillTimes();
+            for (size_t i = 0; i < project.sequences.size(); ++i) {
+                RenderSettings& seqRs = project.sequences[i].renderSettings;
+                const int lastFrame = std::max(
+                    0, static_cast<int>(std::lround(
+                           project.sequences[i].durationSeconds *
+                           HumanVoiceSpeechValidationProject::kFrameRate)) - 1);
+                const double stillTime = i < stillTimes.size()
+                    ? stillTimes[i]
+                    : project.sequences[i].durationSeconds * 0.55;
+                const int frame = std::clamp(
+                    static_cast<int>(std::lround(
+                        stillTime *
+                        HumanVoiceSpeechValidationProject::kFrameRate)),
+                    0, lastFrame);
+                seqRs.outputMode = OutputMode::ImageSequence;
+                seqRs.frameRangeAll = false;
+                seqRs.frameStart = frame;
+                seqRs.frameEnd = frame;
+                seqRs.keepImageSequence = true;
+                seqRs.imageFormat = ImageFormat::Png;
+            }
+            std::cout << "[AnimationStudioTest] voice validation stills mode: "
+                      << project.sequences.size() << " single-frame captures"
+                      << std::endl;
+        }
+        if (requestedSequence >= 0 &&
+            envInt("VULKAN_HUMAN_VOICE_AUDIO", 0) != 0) {
+            const std::string audioSequenceKey =
+                HumanVoiceSpeechValidationProject::sequenceKeys()[
+                    static_cast<size_t>(requestedSequence)];
+            std::string demoKey = audioSequenceKey;
+            for (const char* suffix : {"_closeup_three_quarter",
+                                       "_closeup_front", "_medium_three_quarter",
+                                       "_medium_front"}) {
+                const size_t pos = demoKey.rfind(suffix);
+                if (pos != std::string::npos) {
+                    demoKey = demoKey.substr(0, pos);
+                    break;
+                }
+            }
+            project.audioTracks.clear();
+            AudioTrack audioTrack;
+            audioTrack.name = "Speech Audio";
+            for (const SpeechClip& clip : project.speechTracks.empty()
+                     ? std::vector<SpeechClip>{}
+                     : project.speechTracks[0].clips) {
+                if (clip.audioPath.empty() ||
+                    clip.id.rfind(demoKey + "_", 0) != 0)
+                    continue;
+                AudioClip audio;
+                audio.name = std::filesystem::path(clip.audioPath).filename().string();
+                audio.path = clip.audioPath;
+                audio.startTime = clip.startTime;
+                audio.duration = clip.duration;
+                audio.trimEnd = clip.duration;
+                audio.volume = 1.0f;
+                audioTrack.clips.push_back(std::move(audio));
+            }
+            if (!audioTrack.clips.empty())
+                project.audioTracks.push_back(std::move(audioTrack));
+            RenderSettings& seqRs =
+                project.sequences[static_cast<size_t>(requestedSequence)]
+                    .renderSettings;
+            seqRs.outputMode = OutputMode::Mp4;
+            seqRs.audioEnabled = true;
+            seqRs.keepImageSequence = false;
+            seqRs.videoPath = demoKey + "_with_audio.mp4";
+            std::cout << "[AnimationStudioTest] voice validation audio mode: "
+                      << audioTrack.clips.size() << " clip(s) for "
+                      << demoKey << std::endl;
+        }
+        const std::string projectPath =
+            outDir + "/" +
+            HumanVoiceSpeechValidationProject::kProjectFileName;
+        std::string saveErr;
+        if (!project.saveToFile(projectPath, &saveErr)) {
+            std::cout << "[AnimationStudioTest] voice validation save failed: "
+                      << saveErr << std::endl;
+        }
+        std::cout << "[AnimationStudioTest] saved voice validation project: "
+                  << projectPath << " sequences=" << project.sequences.size()
+                  << " sequence=\""
+                  << (requestedSequence >= 0
+                          ? HumanVoiceSpeechValidationProject::sequenceKeys()[
+                                static_cast<size_t>(requestedSequence)]
+                          : std::string("all"))
+                  << "\" fps="
+                  << HumanVoiceSpeechValidationProject::kFrameRate
+                  << std::endl;
+        animationAutoTestStarted_ = true;
+        animationAutoTestPendingStart_ = false;
+        const bool started = requestedSequence >= 0
+            ? animationStudio_->startRenderSequence(requestedSequence, false)
+            : animationStudio_->startRenderAllSequences(false);
+        if (!started) {
+            std::cout << "[AnimationStudioTest] voice validation start render failed: "
                       << animationStudio_->lastErrorMessage() << std::endl;
             animationAutoTestEnabled_ = false;
             requestClose();

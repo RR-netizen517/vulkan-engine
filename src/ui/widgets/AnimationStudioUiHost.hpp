@@ -15,6 +15,8 @@
 #include "src/core/animation/AnimationPropertyRegistry.hpp"
 #include "src/core/animation/AnimationStudioDiagnostics.hpp"
 #include "src/core/animation/AnimationValue.hpp"
+#include "src/core/animation/SpeechClip.hpp"
+#include "src/core/voice/VoiceExpression.hpp"
 
 // Narrow interface between the Animation Studio widget (UI layer) and the
 // application controller (app layer). The UI depends only on core animation
@@ -70,6 +72,40 @@ public:
                                       AnimationValue& out) const = 0;
     virtual int keyCurrentProperty(const std::string& propertyId, int64_t frame) = 0;
     virtual bool importAudioFile(const std::string& path, std::string* error) = 0;
+    virtual bool generateSpeechClip(size_t participantIndex,
+                                    const std::string& text,
+                                    VoiceExpression expression,
+                                    double startTime,
+                                    std::string* error = nullptr) {
+        (void)participantIndex; (void)text; (void)expression;
+        (void)startTime; (void)error;
+        return false;
+    }
+    virtual bool regenerateSpeechClip(size_t clipIndex,
+                                      const std::string& text,
+                                      VoiceExpression expression,
+                                      double startTime,
+                                      std::string* error = nullptr) {
+        (void)clipIndex; (void)text; (void)expression;
+        (void)startTime; (void)error;
+        return false;
+    }
+    virtual bool previewSpeechClip(size_t clipIndex,
+                                   std::string* error = nullptr) {
+        (void)clipIndex; (void)error;
+        return false;
+    }
+    virtual void stopSpeechPreview() {}
+    virtual bool bakeSpeechClipToActiveSequence(size_t clipIndex,
+                                                std::string* error = nullptr) {
+        (void)clipIndex; (void)error;
+        return false;
+    }
+    virtual size_t speechClipCount() const { return 0; }
+    virtual const SpeechClip* speechClip(size_t index) const {
+        (void)index;
+        return nullptr;
+    }
 
     virtual bool startRender() = 0;
     virtual bool startRenderSequence(int sequenceIndex, bool forceMp4 = true) = 0;

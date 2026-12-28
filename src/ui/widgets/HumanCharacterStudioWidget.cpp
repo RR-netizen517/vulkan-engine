@@ -43,6 +43,13 @@
 #include "src/world/characters/CharacterSocialIntent.hpp"
 #include "src/world/characters/CharacterSocialPhase.hpp"
 #include "src/world/characters/CharacterSocialRole.hpp"
+#include "src/core/voice/CharacterVoiceProfile.hpp"
+#include "src/core/voice/SpeechRecognitionResult.hpp"
+#include "src/core/voice/VocalizationType.hpp"
+#include "src/core/voice/VoiceExpression.hpp"
+#include "src/core/voice/VisemeMapper.hpp"
+#include "src/world/characters/CharacterSpeechSample.hpp"
+#include "src/world/characters/CharacterSpeechUtterance.hpp"
 
 namespace {
 
@@ -66,6 +73,7 @@ const char* kSections[] = {
     "Locomotion",
     "Human Interaction",
     "Social Interaction",
+    "Voice & Speech",
     "Anatomy Explorer",
     "Validation Cameras",
     "Character Diagnostics",
@@ -196,9 +204,10 @@ void HumanCharacterStudioWidget::render() {
         case 16: renderLocomotionEditor(); break;
         case 17: renderInteractionEditor(); break;
         case 18: renderSocialEditor(); break;
-        case 19: renderAnatomyExplorer(); break;
-        case 20: renderValidationCameras(); break;
-        case 21: renderDiagnostics(); break;
+        case 19: renderVoiceEditor(); break;
+        case 20: renderAnatomyExplorer(); break;
+        case 21: renderValidationCameras(); break;
+        case 22: renderDiagnostics(); break;
         default: renderDiagnostics(); break;
     }
 }
@@ -2456,6 +2465,474 @@ void HumanCharacterStudioWidget::renderSocialEditor() {
                 selectedSample.personalSpaceViolation,
                 selectedSample.blinkLeft, selectedSample.blinkRight,
                 selectedSample.gestureBlend);
+}
+
+void HumanCharacterStudioWidget::renderVoiceEditor() {
+    ImGui::TextDisabled("Per-character voice profiles, offline/external speech "
+                        "synthesis, phoneme-driven lip sync, vocal expression, "
+                        "breathing, conversation and speech input");
+    if (!controller_->speechConfigured()) {
+        ImGui::TextWrapped("Speech runtime is not configured for this scene.");
+        return;
+    }
+    bool enabled = controller_->speechEnabled();
+    if (ImGui::Checkbox("Enable Speech Runtime", &enabled))
+        controller_->setSpeechEnabled(enabled);
+    ImGui::SameLine();
+    bool paused = controller_->speechPaused();
+    if (ImGui::Checkbox("Pause##speech", &paused))
+        controller_->setSpeechPaused(paused);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset##speech")) {
+        speechSeekTime_ = 0.0f;
+        controller_->resetSpeech();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Seek##speech"))
+        controller_->seekSpeech(speechSeekTime_);
+    ImGui::DragFloat("Seek time (s)##speech", &speechSeekTime_, 0.01f, 0.0f,
+                     60.0f, "%.2f");
+
+    const uint32_t participantCount = controller_->speechParticipantCount();
+    if (participantCount == 0u) return;
+    selectedVoiceParticipant_ = std::clamp(
+        selectedVoiceParticipant_, 0,
+        static_cast<int>(participantCount) - 1);
+    selectedSpeechListener_ = std::clamp(
+        selectedSpeechListener_, 0,
+        static_cast<int>(participantCount) - 1);
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Voice profile",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        const CharacterVoiceProfile& current =
+            controller_->speechVoiceProfile(
+                static_cast<size_t>(selectedVoiceParticipant_));
+        const std::string participantLabel =
+            current.name + " (" + current.id + ")";
+        if (ImGui::BeginCombo("Voice participant",
+                              participantLabel.c_str())) {
+            for (uint32_t i = 0; i < participantCount; ++i) {
+                const CharacterVoiceProfile& p =
+                    controller_->speechVoiceProfile(i);
+                const std::string label = p.name + " (" + p.id + ")";
+                if (ImGui::Selectable(label.c_str(),
+                                      static_cast<int>(i) ==
+                                          selectedVoiceParticipant_))
+                    selectedVoiceParticipant_ = static_cast<int>(i);
+            }
+            ImGui::EndCombo();
+        }
+        CharacterVoiceProfile profile = current;
+        bool changed = false;
+        char idBuf[64], nameBuf[64], identityBuf[64], langBuf[32],
+            accentBuf[32], providerBuf[32];
+        std::snprintf(idBuf, sizeof(idBuf), "%s", profile.id.c_str());
+        std::snprintf(nameBuf, sizeof(nameBuf), "%s", profile.name.c_str());
+        std::snprintf(identityBuf, sizeof(identityBuf), "%s",
+                      profile.voiceIdentity.c_str());
+        std::snprintf(langBuf, sizeof(langBuf), "%s",
+                      profile.language.c_str());
+        std::snprintf(accentBuf, sizeof(accentBuf), "%s",
+                      profile.accent.c_str());
+        std::snprintf(providerBuf, sizeof(providerBuf), "%s",
+                      profile.provider.c_str());
+        if (ImGui::InputText("Voice id", idBuf, sizeof(idBuf))) {
+            profile.id = idBuf;
+            changed = true;
+        }
+        if (ImGui::InputText("Voice name", nameBuf, sizeof(nameBuf))) {
+            profile.name = nameBuf;
+            changed = true;
+        }
+        if (ImGui::InputText("Voice identity", identityBuf,
+                             sizeof(identityBuf))) {
+            profile.voiceIdentity = identityBuf;
+            changed = true;
+        }
+        if (ImGui::InputText("Language", langBuf, sizeof(langBuf))) {
+            profile.language = langBuf;
+            changed = true;
+        }
+        if (ImGui::InputText("Accent / regional pronunciation", accentBuf,
+                             sizeof(accentBuf))) {
+            profile.accent = accentBuf;
+            changed = true;
+        }
+        if (ImGui::InputText("Provider", providerBuf, sizeof(providerBuf))) {
+            profile.provider = providerBuf;
+            changed = true;
+        }
+        changed |= ImGui::SliderFloat("Base pitch (Hz)",
+                                      &profile.basePitchHz, 70.0f, 320.0f,
+                                      "%.0f Hz");
+        changed |= ImGui::SliderFloat("Pitch range (semitones)",
+                                      &profile.pitchRangeSemitones, 0.0f,
+                                      24.0f, "%.1f st");
+        changed |= ImGui::SliderFloat("Pitch variation",
+                                      &profile.pitchVariation, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Speaking rate",
+                                      &profile.speakingRate, 0.50f, 2.00f,
+                                      "%.2fx");
+        changed |= ImGui::SliderFloat("Resonance", &profile.resonance, 0.0f,
+                                      1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("Breathiness", &profile.breathiness,
+                                      0.0f, 1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("Roughness", &profile.roughness, 0.0f,
+                                      1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("Intensity", &profile.intensity, 0.0f,
+                                      1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("Expressiveness",
+                                      &profile.expressiveness, 0.0f, 1.0f,
+                                      "%.2f");
+        changed |= ImGui::SliderFloat("Pause duration (s)",
+                                      &profile.pauseDuration, 0.0f, 1.50f,
+                                      "%.2f s");
+        ImGui::Text("Pronunciation dictionary entries: %zu",
+                    profile.pronunciation.size());
+        ImGui::InputText("Word##pron", pronunciationWord_,
+                         sizeof(pronunciationWord_));
+        ImGui::InputText("Phonemes (e.g. HH AH L OW)##pron",
+                         pronunciationPhonemes_,
+                         sizeof(pronunciationPhonemes_));
+        if (ImGui::Button("Add pronunciation") &&
+            pronunciationWord_[0] != '\0' &&
+            pronunciationPhonemes_[0] != '\0') {
+            profile.pronunciation[pronunciationWord_] =
+                pronunciationPhonemes_;
+            pronunciationWord_[0] = '\0';
+            pronunciationPhonemes_[0] = '\0';
+            changed = true;
+        }
+        if (changed) {
+            profile.sanitize();
+            if (controller_->setSpeechVoiceProfile(
+                    static_cast<size_t>(selectedVoiceParticipant_),
+                    profile))
+                speechStatus_ = "Voice profile updated";
+            else
+                speechStatus_ = "Voice profile rejected";
+        }
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Speech synthesis and playback",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        const std::vector<std::string> providers =
+            controller_->speechProviderNames();
+        if (!providers.empty()) {
+            selectedSpeechProvider_ = std::clamp(
+                selectedSpeechProvider_, 0,
+                static_cast<int>(providers.size()) - 1);
+            if (ImGui::BeginCombo("Synthesis provider",
+                                  providers[static_cast<size_t>(
+                                      selectedSpeechProvider_)].c_str())) {
+                for (int i = 0; i < static_cast<int>(providers.size()); ++i) {
+                    if (ImGui::Selectable(providers[static_cast<size_t>(i)].c_str(),
+                                          i == selectedSpeechProvider_)) {
+                        selectedSpeechProvider_ = i;
+                        controller_->setSpeechProvider(
+                            providers[static_cast<size_t>(i)]);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        ImGui::InputText("Dialogue text", speechText_, sizeof(speechText_));
+        selectedVoiceExpression_ = std::clamp(
+            selectedVoiceExpression_, 0,
+            static_cast<int>(VoiceExpression::Count) - 1);
+        if (ImGui::BeginCombo(
+                "Vocal expression",
+                voiceExpressionDisplayName(
+                    static_cast<VoiceExpression>(selectedVoiceExpression_)))) {
+            for (int i = 0; i < static_cast<int>(VoiceExpression::Count); ++i) {
+                const auto e = static_cast<VoiceExpression>(i);
+                if (ImGui::Selectable(voiceExpressionDisplayName(e),
+                                      i == selectedVoiceExpression_))
+                    selectedVoiceExpression_ = i;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SliderFloat("Rate scale", &speechRate_, 0.25f, 2.0f, "%.2fx");
+        ImGui::SliderFloat("Pitch scale", &speechPitch_, 0.5f, 2.0f, "%.2fx");
+        ImGui::SliderFloat("Volume", &speechVolume_, 0.0f, 1.5f, "%.2f");
+        if (ImGui::Button("Generate & Play")) {
+            const uint64_t id = controller_->submitSpeech(
+                static_cast<size_t>(selectedVoiceParticipant_), speechText_,
+                static_cast<VoiceExpression>(selectedVoiceExpression_),
+                speechRate_, speechPitch_, speechVolume_);
+            speechStatus_ = id != 0u
+                ? "Speech submitted (utterance " + std::to_string(id) + ")"
+                : "Speech submission failed";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Synthesize Now")) {
+            std::string error;
+            if (controller_->synthesizePendingSpeech(&error))
+                speechStatus_ = "Synthesis complete";
+            else
+                speechStatus_ = "Synthesis failed: " + error;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Interrupt")) {
+            controller_->interruptSpeech(
+                static_cast<size_t>(selectedVoiceParticipant_), false);
+            speechStatus_ = "Speech interrupted";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Pause")) {
+            controller_->pauseSpeech(
+                static_cast<size_t>(selectedVoiceParticipant_));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Resume")) {
+            controller_->resumeSpeech(
+                static_cast<size_t>(selectedVoiceParticipant_));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop")) {
+            controller_->stopSpeech(
+                static_cast<size_t>(selectedVoiceParticipant_));
+        }
+        if (!speechStatus_.empty()) ImGui::TextDisabled("%s", speechStatus_.c_str());
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Lip synchronization and timeline",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        const CharacterSpeechSample& sample = controller_->speechSample(
+            static_cast<size_t>(selectedVoiceParticipant_));
+        ImGui::Text("Speaking %s  Listening %s  State %s  Utterance %llu",
+                    sample.speaking ? "yes" : "no",
+                    sample.listening ? "yes" : "no",
+                    speechPlaybackStateDisplayName(sample.playbackState),
+                    static_cast<unsigned long long>(sample.utteranceId));
+        ImGui::Text("Phoneme %s  Viseme %s  Word \"%s\"  Time %.2f / %.2f s",
+                    phonemeKey(sample.phoneme),
+                    visemeDisplayName(sample.viseme),
+                    sample.word.c_str(), sample.audioTime,
+                    sample.audioDuration);
+        ImGui::Text("Alignment %s (confidence %.2f)  Provider %s  Cache %s",
+                    speechAlignmentSourceDisplayName(sample.alignmentSource),
+                    sample.alignmentConfidence, sample.provider.c_str(),
+                    sample.cacheHit ? "hit" : "miss");
+        ImGui::Text("Jaw %.2f  Lip round %.2f  Spread %.2f  Contact %.2f  "
+                    "Labiodental %.2f",
+                    sample.articulation.jawOpen,
+                    sample.articulation.lipRound,
+                    sample.articulation.lipSpread,
+                    sample.articulation.lipContact,
+                    sample.articulation.labiodental);
+        ImGui::Text("Tongue height %.2f  tip %.2f  retract %.2f  "
+                    "extension %.2f  teeth %.2f",
+                    sample.articulation.tongueHeight,
+                    sample.articulation.tongueTip,
+                    sample.articulation.tongueRetract,
+                    sample.articulation.tongueExtension,
+                    sample.articulation.teethVisible);
+        ImGui::Text("Breath %.2f  Vocalization %s (%.2f)  Expression %s",
+                    sample.breath,
+                    vocalizationTypeDisplayName(sample.vocalization),
+                    sample.vocalizationBlend,
+                    voiceExpressionDisplayName(sample.expression));
+        const CharacterSpeechUtterance* active =
+            controller_->speechRuntime().activeUtterance(
+                static_cast<uint32_t>(selectedVoiceParticipant_));
+        const ImVec2 timelineSize(520.0f, 90.0f);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(origin,
+                            ImVec2(origin.x + timelineSize.x,
+                                   origin.y + timelineSize.y),
+                            IM_COL32(18, 22, 28, 255));
+        draw->AddRect(origin,
+                      ImVec2(origin.x + timelineSize.x,
+                             origin.y + timelineSize.y),
+                      IM_COL32(80, 90, 105, 255));
+        if (active && active->durationSeconds > 0.0) {
+            const float duration = static_cast<float>(active->durationSeconds);
+            for (const PhonemeEvent& pe : active->timing.phonemes) {
+                const float x0 = origin.x + static_cast<float>(pe.startTime) /
+                    duration * timelineSize.x;
+                const float x1 = origin.x + static_cast<float>(pe.startTime +
+                    pe.duration) / duration * timelineSize.x;
+                const Viseme v = VisemeMapper::visemeFor(pe.phoneme,
+                                                         active->language);
+                const ImU32 col = IM_COL32(80 + (static_cast<uint32_t>(v) * 37u) % 150u,
+                                           110 + (static_cast<uint32_t>(v) * 53u) % 120u,
+                                           150 + (static_cast<uint32_t>(v) * 29u) % 100u,
+                                           220);
+                draw->AddRectFilled(ImVec2(x0, origin.y + 8.0f),
+                                    ImVec2(std::max(x0 + 1.0f, x1),
+                                           origin.y + timelineSize.y - 8.0f),
+                                    col);
+            }
+            const float cursorX = origin.x +
+                static_cast<float>(sample.audioTime / duration) *
+                    timelineSize.x;
+            draw->AddLine(ImVec2(cursorX, origin.y + 2.0f),
+                          ImVec2(cursorX, origin.y + timelineSize.y - 2.0f),
+                          IM_COL32(255, 235, 120, 255), 2.0f);
+            draw->AddText(ImVec2(origin.x + 6.0f, origin.y + 4.0f),
+                          IM_COL32(230, 235, 240, 255),
+                          active->text.c_str());
+        } else {
+            draw->AddText(ImVec2(origin.x + 8.0f, origin.y + 34.0f),
+                          IM_COL32(150, 160, 175, 255),
+                          "No active utterance");
+        }
+        ImGui::Dummy(timelineSize);
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Breathing, vocalizations and conversation",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        selectedVocalization_ = std::clamp(
+            selectedVocalization_, 0,
+            static_cast<int>(VocalizationType::Count) - 1);
+        if (ImGui::BeginCombo(
+                "Vocalization",
+                vocalizationTypeDisplayName(
+                    static_cast<VocalizationType>(selectedVocalization_)))) {
+            for (int i = 0; i < static_cast<int>(VocalizationType::Count); ++i) {
+                const auto v = static_cast<VocalizationType>(i);
+                if (ImGui::Selectable(vocalizationTypeDisplayName(v),
+                                      i == selectedVocalization_))
+                    selectedVocalization_ = i;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Trigger Vocalization")) {
+            controller_->triggerVocalization(
+                static_cast<size_t>(selectedVoiceParticipant_),
+                static_cast<VocalizationType>(selectedVocalization_));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Trigger Surprised Reaction")) {
+            controller_->triggerVocalization(
+                static_cast<size_t>(selectedVoiceParticipant_),
+                VocalizationType::Surprised);
+        }
+        bool conversation = controller_->speechConversationEnabled();
+        if (ImGui::Checkbox("Conversation enabled", &conversation))
+            controller_->setSpeechConversationEnabled(conversation);
+        ImGui::SameLine();
+        bool overlap = controller_->speechRuntime().allowOverlap();
+        if (ImGui::Checkbox("Allow overlapping speech", &overlap))
+            controller_->setSpeechAllowOverlap(overlap);
+        ImGui::SameLine();
+        bool backchannel = controller_->speechRuntime().backchannelEnabled();
+        if (ImGui::Checkbox("Listener backchannels", &backchannel))
+            controller_->setSpeechBackchannelEnabled(backchannel);
+        ImGui::SliderFloat("Turn duration (s)", &speechTurnDuration_, 0.5f,
+                           15.0f, "%.2f");
+        controller_->setSpeechTurnDuration(speechTurnDuration_);
+        if (ImGui::Button("Start Conversation")) {
+            controller_->startSpeechConversation(
+                controller_->speechRuntime().participantId(
+                    static_cast<uint32_t>(selectedVoiceParticipant_)));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop Conversation"))
+            controller_->stopSpeechConversation();
+        ImGui::SameLine();
+        if (ImGui::Button("Submit Dialogue Line")) {
+            DialogueLine line;
+            line.speakerId = controller_->speechRuntime().participantId(
+                static_cast<uint32_t>(selectedVoiceParticipant_));
+            line.listenerId = controller_->speechRuntime().participantId(
+                static_cast<uint32_t>(selectedSpeechListener_));
+            line.text = speechText_;
+            line.expression =
+                static_cast<VoiceExpression>(selectedVoiceExpression_);
+            controller_->submitDialogueLine(line);
+        }
+        ImGui::Text("Speaking %u  Listening %u  Active speaker %u  "
+                    "Interruptions %u  Backchannels %u  Vocalizations %u",
+                    controller_->speechRuntime().speakingCount(),
+                    controller_->speechRuntime().listeningCount(),
+                    controller_->speechRuntime().activeSpeakerId(),
+                    controller_->speechRuntime().interruptionCount(),
+                    controller_->speechRuntime().backchannelCount(),
+                    controller_->speechRuntime().vocalizationCount());
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Speech input / recognition",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool mic = controller_->microphoneEnabled();
+        if (ImGui::Checkbox("Enable microphone input (explicit opt-in)",
+                            &mic))
+            controller_->setMicrophoneEnabled(mic);
+        const std::vector<std::string> providers =
+            controller_->speechRecognitionProviderNames();
+        if (!providers.empty()) {
+            selectedRecognitionProvider_ = std::clamp(
+                selectedRecognitionProvider_, 0,
+                static_cast<int>(providers.size()) - 1);
+            if (ImGui::BeginCombo(
+                    "Recognition provider",
+                    providers[static_cast<size_t>(
+                        selectedRecognitionProvider_)].c_str())) {
+                for (int i = 0; i < static_cast<int>(providers.size()); ++i) {
+                    if (ImGui::Selectable(
+                            providers[static_cast<size_t>(i)].c_str(),
+                            i == selectedRecognitionProvider_)) {
+                        selectedRecognitionProvider_ = i;
+                        controller_->setSpeechRecognitionProvider(
+                            providers[static_cast<size_t>(i)]);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (ImGui::Button("Start Listening")) {
+            std::string error;
+            if (!controller_->startSpeechListening("en", &error))
+                speechStatus_ = "Listening failed: " + error;
+            else
+                speechStatus_ = "Listening started";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop Listening"))
+            controller_->stopSpeechListening();
+        ImGui::SameLine();
+        if (ImGui::Button("Feed Test Audio")) {
+            std::vector<float> pcm(4800, 0.0f);
+            for (size_t i = 0; i < pcm.size(); ++i)
+                pcm[i] = 0.2f * std::sin(2.0f * 3.14159265f * 220.0f *
+                                         static_cast<float>(i) / 48000.0f);
+            std::string error;
+            if (!controller_->feedSpeechRecognitionAudio(
+                    pcm.data(), pcm.size(), 48000, &error))
+                speechStatus_ = "Recognition feed failed: " + error;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Poll Recognition")) {
+            SpeechRecognitionResult result;
+            if (controller_->pollSpeechRecognition(result)) {
+                speechTranscript_ = result.text;
+                if (result.isFinal)
+                    controller_->submitRecognitionResult(result);
+                speechStatus_ = result.isFinal
+                    ? "Final transcript submitted to dialogue"
+                    : "Partial transcript received";
+            }
+        }
+        ImGui::Text("Microphone %s  Capture backend %s  Capturing %s  "
+                    "Listening %s  Partials %u  Finals %u",
+                    controller_->microphoneEnabled() ? "enabled" : "disabled",
+                    controller_->speechMicrophoneCaptureAvailable()
+                        ? "available" : "unavailable",
+                    controller_->speechMicrophoneCapturing() ? "yes" : "no",
+                    controller_->speechRecognition().listening() ? "yes" : "no",
+                    controller_->speechRecognition().partialCount(),
+                    controller_->speechRecognition().finalCount());
+        if (!speechTranscript_.empty())
+            ImGui::Text("Transcript: %s", speechTranscript_.c_str());
+    }
 }
 
 void HumanCharacterStudioWidget::renderAnatomyExplorer() {

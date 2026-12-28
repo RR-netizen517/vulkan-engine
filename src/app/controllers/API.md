@@ -79,3 +79,39 @@ Public header contracts for this module. Include the owning header directly.
 ## Social interaction controller API
 
 `HumanCharacterStudioController` social additions: `socialRuntime()` (const/mutable), `socialConfigured()`, `socialEnabled()`, `setSocialEnabled(bool)`, `socialPaused()`, `setSocialPaused(bool)`, `resetSocial()`, `seekSocial(timeSeconds)`, `socialParticipantCount()`, `socialCharacter(index)` (const/mutable; index 0 is the primary character), `socialProfile(index)`, `socialSample(index)`, `socialState(index)`, `socialConfig()`, `setSocialConfig(config)`, `setSocialParticipantProfile(index, profile)`, `triggerSocialAction(participantIndex, action, targetId=0, objectId=0)`, `triggerSocialGesture(participantIndex, gesture)`, `triggerSocialGreeting(participantIndex, targetId, style)`, `setSocialParticipantAttention(participantIndex, target, targetId=0)`, `setSocialParticipantExpression(participantIndex, expression)`, `setSocialConversationEnabled(bool)`, `startSocialConversation(speakerId=0)`, `stopSocialConversation()`, `buildSocialDebugOverlay(out)`, `socialCharacterActive(index)`, `setSocialCharacterActive(index, active)`, `addSocialParticipant(config)`, `removeLastSocialParticipant()`. `CharacterDiagnostics` adds `socialEnabled`, `socialParticipantCount`, `socialActiveContactCount`, `socialMaxHandPenetration`, `socialMaxBodyOverlap`, `socialMinPersonalSpace`, `socialActiveGazeCount`, `socialEventCount`, `socialPhase`, `socialExpression`, `socialGesture`, `socialAttentionTarget`, `socialEyeContact` and `socialPersonalSpaceDistance`. Animation channels: `Character.Social.Enabled/Paused/Active/Phase/Expression/Gesture/AttentionTarget/GazeTarget/EyeContact/ContactActive/PersonalSpaceDistance` for the primary participant and `Character.Social.Participant.<n>.Active/Root.Position/Root.Rotation/Pelvis.VerticalOffset/<Bone>.Rotation/Face.Action.*/Face.Gaze.Yaw/Pitch/Face.LeftEye.Blink/Face.RightEye.Blink/Face.Jaw.Open/Phase/Expression/Gesture/AttentionTarget/GazeTarget/EyeContact/ContactActive/PersonalSpaceDistance` for additional participants.
+
+## Voice/speech controller API
+
+`HumanCharacterStudioController` speech additions: `speechRuntime()`,
+`speechRecognition()`, `speechConfigured()`, `speechEnabled()`,
+`setSpeechEnabled`, `speechPaused()`, `setSpeechPaused`, `resetSpeech`,
+`seekSpeech`, `setSpeechAudioBackend/speechAudioBackend`,
+`setSpeechCacheDirectory/speechCacheDirectory`, `setSpeechProvider/speechProvider/speechProviderNames`,
+`setSpeechListener`, `speechParticipantCount`, `speechVoiceProfile(index)`,
+`setSpeechVoiceProfile(index,profile)`, `speechSample/State(index)`,
+`speechUtterance/Utterances`, `submitSpeech(index,text,expression,rateScale,pitchScale,volume,startTime,interrupt,events)`,
+`submitDialogueLine/Text`, `submitRecognitionResult`,
+`waitForSpeechSynthesis`, `synthesizePendingSpeech`, `interruptSpeech`,
+`pauseSpeech`, `resumeSpeech`, `stopSpeech`, `setSpeechExpression`,
+`triggerVocalization`, `triggerSpeechEvent`, `setSpeechConversationEnabled`,
+`setSpeechAllowOverlap`, `setSpeechBackchannelEnabled`,
+`setSpeechTurnDuration`, `startSpeechConversation`, `stopSpeechConversation`,
+`setMicrophoneEnabled/microphoneEnabled`, `setSpeechMicrophoneCapture`,
+`speechMicrophoneCaptureAvailable/Capturing`, `pollSpeechCapture`,
+`startSpeechListening`, `stopSpeechListening`, `feedSpeechRecognitionAudio`,
+`pollSpeechRecognition`, `setSpeechRecognitionProvider`,
+`speechRecognitionProvider/Names`. `CharacterDiagnostics` adds speech
+enabled/participant/speaking/listening/active speaker/utterance, phoneme,
+viseme, expression, playback state, alignment source/confidence, breath,
+vocalization, synthesis/playback latency, cache counters, pending synthesis,
+interruptions/backchannels/vocalizations/events, lip contact, tongue
+height/tip/extension and microphone/recognition counters.
+
+`MiniaudioSpeechAudioBackend` implements `SpeechAudioBackend` (lazy miniaudio
+engine, 16 voices, 3D attenuation/listener, pause/resume/stop, failure
+states); `MiniaudioMicrophoneCapture` implements `SpeechMicrophoneCapture`
+(opt-in lazy miniaudio capture).
+
+`AnimationStudioController` speech additions: `generateSpeechClip`,
+`regenerateSpeechClip`, `previewSpeechClip`, `stopSpeechPreview`,
+`bakeSpeechClipToActiveSequence`, `speechClipCount`, `speechClip`.
