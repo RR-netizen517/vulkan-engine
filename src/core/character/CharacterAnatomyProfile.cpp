@@ -256,6 +256,7 @@ void CharacterAnatomyProfile::sanitize() {
     biomechanics.sanitize();
     movement.sanitize();
     interaction.sanitize();
+    social.sanitize();
     auto clampFinite = [](float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     };
@@ -345,6 +346,10 @@ bool CharacterAnatomyProfile::validate(std::string* error) const {
     }
     if (!interaction.valid()) {
         if (error) *error = "interaction parameters out of range";
+        return false;
+    }
+    if (!social.valid()) {
+        if (error) *error = "social parameters out of range";
         return false;
     }
     if (copy.muscleVolumeOverrides != muscleVolumeOverrides ||
@@ -653,6 +658,28 @@ geojson::Value CharacterAnatomyProfile::toJson() const {
          interaction.releaseSmoothing);
     documentJsonSetMember(out, "interaction", std::move(interactionJson));
 
+    geojson::Value socialJson = object();
+    setN(socialJson, "gazeFrequency", social.gazeFrequency);
+    setN(socialJson, "gestureFrequency", social.gestureFrequency);
+    setN(socialJson, "conversationalDistance",
+         social.conversationalDistance);
+    setN(socialJson, "personalSpace", social.personalSpace);
+    setN(socialJson, "headMovement", social.headMovement);
+    setN(socialJson, "posturalVariation", social.posturalVariation);
+    setN(socialJson, "expressionIntensity", social.expressionIntensity);
+    setN(socialJson, "responseTime", social.responseTime);
+    setN(socialJson, "greetingEnthusiasm", social.greetingEnthusiasm);
+    setN(socialJson, "eyeContactPreference", social.eyeContactPreference);
+    setN(socialJson, "blinkRate", social.blinkRate);
+    setN(socialJson, "approachSpeedScale", social.approachSpeedScale);
+    setN(socialJson, "interruptionSensitivity",
+         social.interruptionSensitivity);
+    setN(socialJson, "variationSeed",
+         static_cast<float>(social.variationSeed));
+    setS(socialJson, "greetingStyle",
+         characterSocialGreetingStyleKey(social.greetingStyle));
+    documentJsonSetMember(out, "social", std::move(socialJson));
+
     geojson::Value po = object();
     setN(po, "forwardHeadDeg", posture.forwardHeadDeg);
     setN(po, "roundedShouldersDeg", posture.roundedShouldersDeg);
@@ -946,6 +973,35 @@ bool CharacterAnatomyProfile::fromJson(const geojson::Value& node,
         readN(*inter, "contactMargin", in.contactMargin);
         readN(*inter, "surfaceFriction", in.surfaceFriction);
         readN(*inter, "releaseSmoothing", in.releaseSmoothing);
+    }
+    if (const geojson::Value* soc = documentJsonMember(node, "social");
+        soc && soc->isObject()) {
+        auto& s = loaded.social;
+        readN(*soc, "gazeFrequency", s.gazeFrequency);
+        readN(*soc, "gestureFrequency", s.gestureFrequency);
+        readN(*soc, "conversationalDistance", s.conversationalDistance);
+        readN(*soc, "personalSpace", s.personalSpace);
+        readN(*soc, "headMovement", s.headMovement);
+        readN(*soc, "posturalVariation", s.posturalVariation);
+        readN(*soc, "expressionIntensity", s.expressionIntensity);
+        readN(*soc, "responseTime", s.responseTime);
+        readN(*soc, "greetingEnthusiasm", s.greetingEnthusiasm);
+        readN(*soc, "eyeContactPreference", s.eyeContactPreference);
+        readN(*soc, "blinkRate", s.blinkRate);
+        readN(*soc, "approachSpeedScale", s.approachSpeedScale);
+        readN(*soc, "interruptionSensitivity", s.interruptionSensitivity);
+        double seed = static_cast<double>(s.variationSeed);
+        if (documentJsonReadNumber(*soc, "variationSeed", seed)) {
+            const double rounded = std::round(seed);
+            if (std::isfinite(rounded) && rounded >= 0.0 &&
+                rounded <= 4294967295.0)
+                s.variationSeed = static_cast<uint32_t>(rounded);
+        }
+        std::string styleKey;
+        CharacterSocialGreetingStyle style;
+        if (readS(*soc, "greetingStyle", styleKey) &&
+            characterSocialGreetingStyleFromKey(styleKey.c_str(), style))
+            s.greetingStyle = style;
     }
     if (const geojson::Value* po = documentJsonMember(node, "posture");
         po && po->isObject()) {

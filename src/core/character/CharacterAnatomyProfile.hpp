@@ -10,6 +10,7 @@
 #include "src/core/character/CharacterInteractionProfile.hpp"
 #include "src/core/character/CharacterMorphologyProfile.hpp"
 #include "src/core/character/CharacterMovementProfile.hpp"
+#include "src/core/character/CharacterSocialProfile.hpp"
 #include "src/core/character/CharacterVisualizationMode.hpp"
 #include "src/core/character/FacialParameters.hpp"
 #include "src/core/character/FatDistribution.hpp"
@@ -62,6 +63,7 @@ public:
     uint32_t visibleLayerMask = kAllAnatomicalLayersMask;
 
     CharacterInteractionProfile interaction;
+    CharacterSocialProfile social;
 
     CharacterAnatomyProfile();
 
