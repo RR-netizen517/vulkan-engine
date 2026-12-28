@@ -93,7 +93,16 @@ float rmIndirectGeoField(uint node, int material, vec3 p,
     return f;
 }
 
-vec3 rmIndirectGeoNormal(uint node, int material, vec3 p, float eps) {
+// Adaptive six-tap central-difference normal of the compact combined field.
+// The taps are evaluated by the caller's single rmIndirectGeoField() site.
+struct RmIndirectNormalTaps {
+    vec3 fallback;
+    vec3 grad;
+    float h;
+};
+
+RmIndirectNormalTaps rmIndirectNormalInit(uint node, vec3 p, float eps) {
+    RmIndirectNormalTaps taps;
     const vec3 mn = rmNodeMin(node);
     const vec3 cellMax = mn + vec3(rmNodeSize(node));
     const vec3 dFace = min(p - mn, cellMax - p);
@@ -101,30 +110,27 @@ vec3 rmIndirectGeoNormal(uint node, int material, vec3 p, float eps) {
     const float cellSize = max(rmNodeSize(node), 1.0e-5);
     const float precFloor = max(1.0e-5 * max(1.0, length(p)), 1.0e-6);
     const float faceLimit = max(faceDist * 0.45, 1.0e-6);
-    float h = clamp(max(eps, cellSize * 2.0e-4), precFloor, faceLimit);
+    taps.h = clamp(max(eps, cellSize * 2.0e-4), precFloor, faceLimit);
     vec3 fb = rmNodeNormal(node, p);
     if (dot(fb, fb) <= 1.0e-12) fb = vec3(0.0, 1.0, 0.0);
-    fb = normalize(fb);
-    vec3 sampleField[6];
-    for (int i = 0; i < 6; ++i) {
-        vec3 o = vec3(0.0);
-        if (i == 0) o = vec3(h, 0.0, 0.0);
-        else if (i == 1) o = vec3(-h, 0.0, 0.0);
-        else if (i == 2) o = vec3(0.0, h, 0.0);
-        else if (i == 3) o = vec3(0.0, -h, 0.0);
-        else if (i == 4) o = vec3(0.0, 0.0, h);
-        else o = vec3(0.0, 0.0, -h);
-        float lipDummy, clearDummy;
-        float fi = rmIndirectGeoField(node, material, p + o,
-                                      lipDummy, clearDummy);
-        if (!rmIsFinite(fi)) return fb;
-        sampleField[i] = vec3(fi);
-    }
-    vec3 grad = vec3(sampleField[0].x - sampleField[1].x,
-                     sampleField[2].x - sampleField[3].x,
-                     sampleField[4].x - sampleField[5].x) / (2.0 * h);
+    taps.fallback = normalize(fb);
+    taps.grad = vec3(0.0);
+    return taps;
+}
+
+// Taps run +x, -x, +y, -y, +z, -z.
+vec3 rmIndirectTapOffset(RmIndirectNormalTaps taps, int tap) {
+    vec3 o = vec3(0.0);
+    o[tap >> 1] = (tap & 1) == 0 ? taps.h : -taps.h;
+    return o;
+}
+
+// Central difference (f+ - f-) / (2.0 * h) per axis, or the node normal when the
+// gradient is degenerate.
+vec3 rmIndirectGeoNormal(RmIndirectNormalTaps taps) {
+    const vec3 grad = taps.grad / (2.0 * taps.h);
     const float gl = dot(grad, grad);
-    if (!(gl > 1.0e-14) || isnan(gl) || isinf(gl)) return fb;
+    if (!(gl > 1.0e-14) || isnan(gl) || isinf(gl)) return taps.fallback;
     return normalize(grad);
 }
 
@@ -236,16 +242,45 @@ bool rmMarchIndirectRay(vec3 ro, vec3 rd, float maxDistance, int steps,
             const int material = rmCachedBrush(node);
             const bool geoAware = !waterRoot && rmIndirectGeometryAware(material);
             float indirectLip = 1.0;
-            float d;
+            float d = 1.0;
             float geoLip = 1.0;
             float geoClearance = 0.0;
             float nudge = 1.0e-7 * max(1.0, abs(t));
+            vec3 geoNormal = vec3(0.0);
             if (geoAware) {
-                d = rmIndirectGeoField(node, material, p, geoLip, geoClearance);
-                if (isnan(d)) {
-                    d = 1.0;
-                    geoLip = 1.0;
-                    geoClearance = 0.0;
+                // One static rmIndirectGeoField() call site covers the march
+                // sample (tap -1) and, once that sample is an accepted hit,
+                // the six central-difference taps of its normal: the NIR
+                // inliner clones the canonical evaluator per static site.
+                RmIndirectNormalTaps taps;
+                for (int tap = -1; tap < 6; ++tap) {
+                    const vec3 q = tap < 0 ? p : p + rmIndirectTapOffset(taps, tap);
+                    float tapLip, tapClearance;
+                    float f = rmIndirectGeoField(node, material, q,
+                                                 tapLip, tapClearance);
+                    if (tap < 0) {
+                        d = f;
+                        geoLip = tapLip;
+                        geoClearance = tapClearance;
+                        if (isnan(d)) {
+                            d = 1.0;
+                            geoLip = 1.0;
+                            geoClearance = 0.0;
+                        }
+                        const float tapCell = max(rmNodeSize(node), 1.0e-4);
+                        if (!(d <= max(tapCell * 2.0e-3, 1.0e-4) && outside))
+                            break;
+                        taps = rmIndirectNormalInit(
+                            node, p, clamp(rmPixelWorldSize(t) * 0.5,
+                                           tapCell * 2.0e-4, tapCell * 0.05));
+                        geoNormal = taps.fallback;
+                    } else {
+                        if (!rmIsFinite(f)) break;
+                        const int axis = tap >> 1;
+                        if ((tap & 1) == 0) taps.grad[axis] = f;
+                        else taps.grad[axis] -= f;
+                        if (tap == 5) geoNormal = rmIndirectGeoNormal(taps);
+                    }
                 }
             } else {
                 d = rmIndirectDistance(node, p, indirectLip);
@@ -272,9 +307,7 @@ bool rmMarchIndirectRay(vec3 ro, vec3 rd, float maxDistance, int steps,
                     } else if (geoAware) {
                         // Front crossing is accepted here by definition; use
                         // the compact combined-field gradient directly.
-                        float normalEps = clamp(rmPixelWorldSize(t) * 0.5,
-                                               cell * 2.0e-4, cell * 0.05);
-                        n = rmIndirectGeoNormal(node, material, p, normalEps);
+                        n = geoNormal;
                     }
                     if (accept) {
                         hitPos = p;
