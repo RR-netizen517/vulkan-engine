@@ -129,3 +129,8 @@ Run `VULKAN_ANIMATION_AUTOTEST=football_stadium VULKAN_ANIMATION_OUTPUT=<absolut
 
 | `test_weather_water.sh` | CPU + Maximum GPU acceptance for thunderstorms, GPU rain, lightning and dynamic surface water (`tests/weather_water_test.cpp`, **260 checks**, headless captures under `logs/surface-water-weather/`). |
 | `bench_weather_water.sh` | Performance matrix over surface-water/rain conditions and cell sizes under `logs/surface-water-weather/bench/` using `VULKAN_BENCH_REPORT=1` per-pass GPU timings. |
+
+## Human social interaction runners
+
+- `scripts/test_human_social.sh` — CPU contract tests for the multi-character social interaction, nonverbal communication, gaze, gesture, facial expression, conversation, group, physical greeting, event reaction and deterministic replay upgrade (`tests/human_social_test.cpp` 320 checks + `tests/human_social_studio_test.cpp` 73 checks); logs under `logs/human-social-interaction-upgrade/tests/`.
+- `scripts/bench_human_social.sh` — 9-run CPU benchmark for 2/4/8/16 participants, 60 Hz advance, authoring refresh, seek, handshake step, contact/penetration metrics, deterministic counts and RSS; writes `logs/human-social-interaction-upgrade/measurement/benchmark.{json,log}`.

@@ -90,3 +90,12 @@ explicit authored anatomy profile, and the same `anatomyValidation` 68-view/pose
 metadata. `VULKAN_ANIMATION_AUTOTEST=human_anatomy_validation` renders clean PNG stills
 (one frame per view) into `VULKAN_ANIMATION_OUTPUT`; see
 `docs/specs/human-anatomy-validation.md`.
+
+`human-social-interaction-validation.vkscene` (`sceneType`
+`human-social-interaction-validation`, `human-character` builder) is the
+dedicated multi-character social interaction validation scene: four explicitly
+configured participants (Avery, Blake, Casey, Devon) with behavioural variation,
+a discussion plinth topic object, group conversation configuration,
+relationships and speech cues. It is used by
+`HumanSocialInteractionValidationProject` (12 demos × 4 views = 48 sequences)
+and the live Human Character Studio Social Interaction section.

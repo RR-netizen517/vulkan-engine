@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# CPU contract tests for the multi-character human social interaction,
+# nonverbal communication, gaze, gesture, facial expression, conversation,
+# group, physical greeting, event reaction and deterministic replay upgrade.
+# No Vulkan device or window.
+#
+# Usage: scripts/test_human_social.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mkdir -p logs/human-social-interaction-upgrade/tests
+BUILD_DIR="${TMPDIR:-/tmp}/human_social_test_build"
+FLAGS="-std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -I. -Ithird_party"
+mkdir -p "$BUILD_DIR"
+
+if [ ! -f "$BUILD_DIR/flags.txt" ] || [ "$(cat "$BUILD_DIR/flags.txt")" != "$FLAGS" ]; then
+    rm -rf "$BUILD_DIR"
+    mkdir -p "$BUILD_DIR/obj"
+    printf '%s\n' "$FLAGS" > "$BUILD_DIR/flags.txt"
+fi
+
+CORE_ANIM_SRCS=(
+    src/core/animation/AnimationClock.cpp
+    src/core/animation/AnimationValue.cpp
+    src/core/animation/AnimationModifier.cpp
+    src/core/animation/AnimationTrack.cpp
+    src/core/animation/AnimationPropertyRegistry.cpp
+    src/core/animation/AnimationSequence.cpp
+    src/core/animation/OverlayLayer.cpp
+    src/core/animation/OverlayLayerType.cpp
+    src/core/animation/CameraPresetFactory.cpp
+    src/core/animation/AnimationProject.cpp
+    src/core/animation/AnimationJson.cpp
+    src/core/animation/AnimationCommandStatus.cpp
+    src/core/animation/AnimationRecordingMode.cpp
+    src/core/animation/AnimationExtrapolationMode.cpp
+    src/core/animation/AnimationCommand.cpp
+    src/core/animation/AnimationAsset.cpp
+    src/core/animation/AnimationAssetManifest.cpp
+    src/core/animation/AnimationSceneRecipe.cpp
+    src/core/animation/AnimationSimulationConfig.cpp
+    src/core/animation/AnimationSimulationState.cpp
+    src/core/animation/AnimationSimulationRuntime.cpp
+    src/core/animation/AnimationCommandLog.cpp
+    src/core/animation/AnimationCommandRegistry.cpp
+    src/core/animation/AnimationCpuSceneHost.cpp
+    src/core/animation/AnimationLogicalCheckpoint.cpp
+    src/core/animation/AnimationCommandRuntime.cpp
+)
+WORLD_CHARACTER_SRCS=(
+    src/world/characters/CharacterInstance.cpp
+    src/world/characters/CharacterContactPhase.cpp
+    src/world/characters/CharacterContactRegion.cpp
+    src/world/characters/CharacterFootContactState.cpp
+    src/world/characters/CharacterGaitPhase.cpp
+    src/world/characters/CharacterGraspFamily.cpp
+    src/world/characters/CharacterGroundSurface.cpp
+    src/world/characters/CharacterInteractionAction.cpp
+    src/world/characters/CharacterInteractionAffordance.cpp
+    src/world/characters/CharacterInteractionController.cpp
+    src/world/characters/CharacterInteractionEnvironment.cpp
+    src/world/characters/CharacterInteractionIntent.cpp
+    src/world/characters/CharacterInteractionObject.cpp
+    src/world/characters/CharacterInteractionObjectRole.cpp
+    src/world/characters/CharacterInteractionRuntime.cpp
+    src/world/characters/CharacterLocomotionController.cpp
+    src/world/characters/CharacterLocomotionRuntime.cpp
+    src/world/characters/CharacterLocomotionIk.cpp
+    src/world/characters/CharacterLocomotionIntent.cpp
+    src/world/characters/CharacterLocomotionMode.cpp
+    src/world/characters/CharacterPropertyChannels.cpp
+    src/world/characters/CharacterUpperBodyGesture.cpp
+    src/world/characters/HumanEnvironmentInteractionValidationProject.cpp
+    src/world/characters/HumanSocialInteractionValidationProject.cpp
+)
+MAPFILE="$BUILD_DIR/sources.txt"
+{
+    ls src/core/character/*.cpp
+    ls src/geometry/character/*.cpp
+    ls src/geometry/physics/SdfLocalGeometry.cpp
+    ls src/geometry/physics/SdfGeometryLibrary.cpp
+    ls src/geometry/physics/SdfCollisionDetector.cpp
+    ls src/geometry/physics/SdfRigidBody.cpp
+    ls src/geometry/physics/SdfBroadPhase.cpp
+    ls src/geometry/physics/SdfContactSolver.cpp
+    ls src/geometry/physics/SdfBrickWallSdf.cpp
+    printf '%s\n' "${WORLD_CHARACTER_SRCS[@]}"
+    ls src/world/characters/CharacterSocial*.cpp
+    printf '%s\n' "${CORE_ANIM_SRCS[@]}"
+    ls src/core/settings/document/*.cpp
+    printf '%s\n' \
+        src/world/weather/VolumetricSunlightSettings.cpp \
+        src/core/settings/SdfWallDestructionSettings.cpp \
+        src/core/settings/SdfMasonryWallDestructionSettings.cpp \
+        src/core/settings/MatrixSphereSettings.cpp \
+        src/core/io/DocumentJson.cpp \
+        src/core/io/GeoJsonValue.cpp \
+        src/core/io/JsonWriter.cpp \
+        src/app/controllers/HumanCharacterStudioController.cpp \
+        src/world/scenes/document/SceneDocument.cpp \
+        src/world/scenes/document/SceneDocumentCamera.cpp \
+        src/world/scenes/document/SceneDocumentLight.cpp \
+        src/world/scenes/document/SceneDocumentLayer.cpp \
+        src/world/scenes/document/SceneDocumentLibrary.cpp \
+        src/world/scenes/document/GeoReferenceDocument.cpp \
+        src/world/weather/WeatherSystem.cpp \
+        src/world/weather/WaterProfiles.cpp \
+        src/world/weather/PrecipitationKind.cpp \
+        src/world/weather/PrecipitationSettings.cpp \
+        src/world/weather/SurfaceWaterSettings.cpp \
+        src/world/weather/WeatherSimulation.cpp \
+        src/world/weather/SolarCalculator.cpp \
+        src/world/weather/WeatherState.cpp \
+        src/world/weather/WeatherPreset.cpp \
+        src/world/weather/WeatherSeason.cpp \
+        src/world/weather/WeatherTimeOfDay.cpp \
+        src/world/weather/SnowSettings.cpp \
+        src/world/weather/DustSettings.cpp \
+        src/world/weather/StarSettings.cpp \
+        src/world/weather/NightSettings.cpp \
+        src/world/weather/MoonSettings.cpp \
+        src/world/weather/AuroraSettings.cpp \
+        src/world/scenes/OpenWorldTerrainSettings.cpp \
+        src/world/scenes/OpenWorldTerrainConfig.cpp \
+        src/world/terrain/FibonacciTerrainParameters.cpp
+    ls src/world/weather/document/*.cpp
+    ls src/world/lighting/*.cpp
+} | sort -u > "$MAPFILE"
+
+compile_one() {
+    local src="$1"
+    local obj="$BUILD_DIR/obj/$(printf '%s' "$src" | tr '/' '_').o"
+    if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
+        g++ $FLAGS -c "$src" -o "$obj"
+    fi
+}
+export BUILD_DIR FLAGS
+export -f compile_one
+JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+xargs -P "$JOBS" -n 1 -d '\n' bash -c 'compile_one "$1"' _ < "$MAPFILE"
+
+OBJS=()
+while IFS= read -r src; do
+    OBJS+=("$BUILD_DIR/obj/$(printf '%s' "$src" | tr '/' '_').o")
+done < "$MAPFILE"
+ar rcs "$BUILD_DIR/libsocial_test.a" "${OBJS[@]}"
+
+g++ $FLAGS tests/human_social_test.cpp "$BUILD_DIR/libsocial_test.a" \
+    -o "$BUILD_DIR/human_social_test"
+"$BUILD_DIR/human_social_test" | tee logs/human-social-interaction-upgrade/tests/human_social_test.log
+
+g++ $FLAGS tests/human_social_studio_test.cpp "$BUILD_DIR/libsocial_test.a" \
+    -o "$BUILD_DIR/human_social_studio_test"
+"$BUILD_DIR/human_social_studio_test" | tee logs/human-social-interaction-upgrade/tests/human_social_studio_test.log
