@@ -773,7 +773,7 @@ keeps static octree bounce rays while skipping combined character self-bounce.
 \code{CharacterAnatomyDeformer} caches deformed primitives per granular region
 with incremental dirty-region rebuilds, pose, contraction, breathing,
 heartbeat, sway, facial/digit/jaw motion and measured diagnostics; the studio
-widget keeps 22 non-tabbed sections (including Surface \& Morphology, Biomechanics \& Movement, Human Interaction and Social Interaction), with
+widget keeps 23 non-tabbed sections (including Surface \& Morphology, Biomechanics \& Movement, Human Interaction, Social Interaction and Voice \& Speech), with
 the Skin Editor extended in place with grouped global sliders for the new
 detail controls, regional thickness and detail-multiplier sliders, an
 inspection-mode combo (Shaded Skin plus the seven skin modes) and a channel
@@ -1047,7 +1047,7 @@ fixed step; attention updates at 20\,Hz with cached neighbor lists. The
 validation project bakes 12 demonstrations in four views (48 sequences) with
 primary \code{Character.*} and additional
 \code{Character.Social.Participant.<n>.*} tracks and constant/step keyframe
-reduction. Studio gains a 22nd \emph{Social Interaction} section, parses
+reduction. Studio gains a 22nd \emph{Social Interaction} section and a 23rd \emph{Voice \& Speech} section, parses
 \code{sceneConfiguration.social}, packs up to four character fields into the
 shared word buffer and exposes optional top-down debug visualization. CPU
 coverage: \fpath{tests/human_social_test.cpp} (320 checks) and
@@ -1058,6 +1058,50 @@ Maximum-mode stills and a complete 120-frame sequence under
 deterministic analytic approximation (no FEM, general rigid-body constraint
 solver, speech synthesis/language model or scientifically validated emotion
 inference).
+
+\paragraph{Human voice, speech, lip-synchronization and vocal expression.}
+The opt-in voice layer (report \fpath{docs/human_voice_and_speech_upgrade.tex})
+sits under \fpath{src/core/voice/} as a provider-independent tier-0 module and
+integrates with the existing anatomy, facial action rig, social runtime,
+Animation Studio and audio stack. \code{CharacterVoiceProfile} persists
+explicit per-character voice identity/language/accent/pitch range/speaking
+rate/resonance/breathiness/roughness/intensity/expressiveness/pause,
+pronunciation dictionary and provider under \code{CharacterDefinition::voice}
+(never inferred from appearance). \code{TextNormalizer},
+\code{PronunciationDictionary} and \code{PhonemeMapper} implement English and
+European Portuguese normalization, number/abbreviation expansion, lexicons,
+rule-based grapheme-to-phoneme fallback and timed phoneme/word output.
+\code{BuiltinFormantSpeechProvider} generates actual 48\,kHz formant speech
+offline from phoneme timing; \code{MockSpeechSynthesisProvider} provides a
+deterministic test provider and \code{ExternalCommandSpeechProvider} an
+optional command-template adapter (credentials via environment only, never
+source). \code{SpeechSynthesisService} caches WAV+timing metadata and runs
+asynchronous jobs. \code{VisemeMapper}/\code{VisemeTimeline} map 43 phonemes
+to 13 language-aware visemes with anticipation/release coarticulation.
+\code{CharacterSpeechRuntime} drives lip/jaw/tongue articulation through seven
+new default-zero \code{FacialParameters} speech controls consumed by the
+existing mouth/tongue geometry (bilabial contact closes the lip gap,
+labiodental raises the lower lip toward upper teeth, tongue sweep
+raises/retracts/extends/tips, teeth visibility retracts lips), without new SDF
+layouts. It also coordinates vocal delivery states (13 expressions), breathing
+and nonverbal vocalizations (inhale/exhale/sigh/laugh/chuckle/cough/throat
+clear/surprised/effort/backchannel), conversation turn-taking, interruptions,
+listener backchannels, dialogue events and social-runtime speech cues/events.
+\code{MiniaudioSpeechAudioBackend} supplies 16-voice 3D playback with
+attenuation/listener pose; \code{MiniaudioMicrophoneCapture} and speech
+recognition providers (\code{Mock}/\code{File}) are opt-in. Audio-driven
+facial fallback via \code{AudioFacialAnalyzer} is explicitly marked
+\code{EstimatedAudio} with low confidence and never claims phoneme timing.
+Studio gains a 23rd \emph{Voice \& Speech} section; Animation Studio stores
+persistent \code{SpeechClip}/\code{SpeechTrack} timing/audio/event metadata
+and can synthesize, preview and bake synchronized facial tracks. The
+validation project bakes 12 demonstrations in four close-up/medium views
+(48 sequences); CPU coverage is 244 \code{human_voice_test} plus 79
+\code{human_voice_studio_test} checks, with 9-run benchmark medians under
+\fpath{logs/human-voice-and-speech-upgrade/measurement/} and Maximum-mode
+stills/audio under \fpath{logs/human-voice-and-speech-upgrade/}. The layer
+remains a deterministic analytic approximation (no FEM/physical oral cavity,
+no hardcoded LLM, no neural TTS or validated emotion inference).
 
 \label{sec:animation-studio-offline}
 

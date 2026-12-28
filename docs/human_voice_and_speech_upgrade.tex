@@ -1,0 +1,408 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{amsmath}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,frame=single,backgroundcolor=\color{gray!6}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\fpath}[1]{\texttt{\small #1}}
+
+\title{\textbf{Vulkan Engine --- Procedural Human Voice, Speech,\\Lip-Synchronization and Vocal Expression Upgrade}}
+\author{Henrique Lopes Rocha\\[2pt]
+\small\url{https://hdlopesrocha.github.io/}}
+\date{28 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Objective, preserved architecture and scope}
+This report documents the implementation of a complete procedural voice and
+speech system for the engine's procedural human characters. The feature set
+covers provider-independent speech synthesis, per-character voice profiles,
+offline and optional external synthesis, asynchronous synthesis with audio
+caching, 3D audio playback, phoneme-to-viseme lip synchronization with
+coarticulation, anatomical articulation of lips/jaw/tongue, vocal expression,
+procedural breathing and nonverbal vocalizations, conversation coordination
+with the social runtime, optional speech recognition and microphone capture,
+dialogue integration, Animation Studio speech authoring, deterministic
+recording/playback, automated CPU contracts, and Maximum-quality audio/visual
+validation.
+
+The implementation preserves the existing analytic SDF architecture and
+contracts: the 192-byte \code{DynamicSdfBodyGpu} record, 112-byte character
+primitives, the 212-word skin sidecar, the frozen water SPIR-V SHA-256
+\code{41437efa2de121f5f05e36ffebe989d5b8742427fa33f77dbd812cf0b540eac1},
+the 150-track \code{HumanWalkAnimation}, and the anatomy, facial, locomotion,
+interaction and social validation suites. No FEM, separate physics engine,
+mesh reconstruction, unrelated skinning renderer, hardcoded language model,
+cloud/API-key dependency or scientifically validated emotion inference was
+introduced. Speech synthesis is actual audio synthesis (built-in offline
+formant synthesis, deterministic mock provider and optional external command
+provider), not prerecorded audio and not amplitude-driven mouth opening.
+
+\section{Audio and speech architecture}
+The voice layer lives under \fpath{src/core/voice/} as a tier-0,
+provider-independent module. It is separated into explicit responsibilities:
+\begin{itemize}
+\item \textbf{Text normalization}: \fpath{TextNormalizer} expands English and
+European Portuguese abbreviations and numbers, segments sentences/words and
+assigns punctuation-aware pauses.
+\item \textbf{Pronunciation}: \fpath{PronunciationDictionary} maps words to
+explicit phoneme sequences; built-in English/Portuguese lexicons and
+rule-based grapheme-to-phoneme fallbacks supply default pronunciations.
+\item \textbf{Phoneme representation and timing}: \fpath{PhonemeMapper}
+produces timed \code{PhonemeEvent}, \code{WordTiming} and
+\code{VisemeEvent} data; \code{SpeechTiming} records the duration, language,
+alignment provenance and confidence.
+\item \textbf{Speech synthesis}: \code{SpeechSynthesisProvider} is the
+provider contract; \code{SpeechSynthesisService} owns provider registration,
+on-disk WAV/metadata caching and an asynchronous job queue.
+\item \textbf{Audio playback}: \code{SpeechAudioBackend} is implemented by
+\code{MiniaudioSpeechAudioBackend} in the application and by
+\code{MockSpeechAudioBackend} for deterministic tests.
+\item \textbf{Facial synchronization}: \code{VisemeTimeline} samples smooth
+articulation targets from timed visemes and feeds
+\code{CharacterSpeechRuntime}, which writes facial actions, lip-contact,
+labiodental, tongue and breathing parameters into the existing
+\code{FacialParameters} and \code{CharacterAnatomyBuilder} geometry.
+\item \textbf{Vocal expression, breathing, conversation and input}:
+\code{VoiceExpression}, \code{VocalizationType},
+\code{VocalizationSynthesizer}, \code{ScriptedDialogueController},
+\code{SpeechRecognitionService}, \code{SpeechMicrophoneCapture} and
+\code{AudioFacialAnalyzer} provide the remaining responsibilities.
+\end{itemize}
+\fpath{CharacterSpeechRuntime} is the deterministic fixed-step multi-character
+orchestrator. Synthesis is asynchronous and never blocks the render/simulation
+thread; the runtime consumes the resulting timing/audio asset. The runtime
+supports up to 16 participants, cached utterances, interruption/pause/resume,
+multiple simultaneous speakers, conversation turn-taking, listener
+backchannels, breathing/vocalization scheduling and social-runtime cue/event
+integration.
+
+\section{Voice profiles and character voice configuration}
+\code{CharacterVoiceProfile} (\fpath{src/core/voice/CharacterVoiceProfile.*})
+stores explicit, reusable per-character voice configuration:
+identity, language, accent/regional pronunciation, base pitch, pitch range in
+semitones, pitch variation, speaking rate, resonance, breathiness, roughness,
+intensity, expressiveness, pause duration, provider and a pronunciation
+dictionary. Profiles validate and sanitize deterministically, serialize to
+JSON (\code{.vkvoice}), and can be saved/loaded individually or through
+\code{VoiceProfileLibrary}. A profile is embedded in
+\code{CharacterDefinition::voice} and participates in its content hash; older
+character documents without a \code{voice} block load with defaults. Voice
+characteristics are never inferred from body appearance or identity: the four
+validation participants receive explicit distinct profiles (including English
+and European Portuguese voices and a pronunciation override for
+``schedule'' in tests).
+
+\section{Speech synthesis providers}
+Three providers are registered by default:
+\begin{itemize}
+\item \textbf{Builtin offline formant provider}
+(\code{BuiltinFormantSpeechProvider}): deterministic Klatt-style source-filter
+synthesis at 48 kHz. Each phoneme selects voiced/noise source, three formant
+targets, closure/burst envelope for plosives, frication for fricatives, nasal
+murmur, and smooth formant transitions; profile/expression controls modulate
+pitch contour, declination, jitter, tremor, breath noise, roughness,
+resonance and intensity. It requires no network, binary, API key or external
+asset and preserves phoneme timing.
+\item \textbf{Deterministic mock provider}
+(\code{MockSpeechSynthesisProvider}): tone/noise synthesis with exact phoneme
+timing for automated tests and CI, independent of any speech API.
+\item \textbf{Optional external command provider}
+(\code{ExternalCommandSpeechProvider}): configured through the constructor or
+\code{VULKAN\_TTS\_COMMAND} (never credentials in source). Placeholders
+\code{\{text\}}, \code{\{output\}}, \code{\{language\}}, \code{\{voice\}},
+\code{\{rate\}} and \code{\{pitch\}} are substituted with shell-escaped
+values. If the external engine does not return timing, the phoneme sequence
+is aligned proportionally to the returned audio and marked
+\code{EstimatedAudio} with low confidence; it never claims provider
+phoneme timing. The default engine remains fully functional offline.
+\end{itemize}
+\code{SpeechSynthesisService::synthesizeSync} caches generated WAV files and
+timing metadata keyed by provider, text, voice profile hash, expression,
+rate/pitch/volume and optional cache tag. Identical reassembly is a cache hit
+(the benchmark measures 0.26\,ms versus 11.2\,ms for a short fresh
+synthesis). \code{submit/poll/wait/cancel} expose asynchronous jobs; missing
+providers fail gracefully with descriptive errors.
+
+\section{Real-time audio playback}
+\code{MiniaudioSpeechAudioBackend} lazily initializes miniaudio and exposes up
+to 16 simultaneous character voices with 3D positioning, inverse-distance
+attenuation, listener position/orientation, per-voice volume/pitch, looping,
+pause/resume, stop/interruption and cleanup. \code{CharacterSpeechRuntime}
+drives the backend per participant and stops voices on interruption, finish,
+participant deactivation or reset. The mock backend provides deterministic
+state/cursor/position/failure testing for CPU contracts. Audio-device loss or
+play failure transitions the voice to \code{SpeechPlaybackState::Error}
+without crashing; \code{VULKAN\_NO\_AUDIO} disables device access for
+headless renders. \code{CharacterSpeechRuntime} records synthesis latency and
+playback-start latency and exposes them through diagnostics. A desktop
+listener is updated from the application camera each frame.
+
+\section{Phoneme representation and viseme mapping}
+\code{Phoneme} defines 43 symbols (ARPAbet-like vowels/consonants plus
+Portuguese \code{NH}/\code{LH}) with stable keys and linguistic predicates.
+\code{PhonemeEvent} carries start time, duration, stress and language;
+\code{WordTiming} links words to phoneme ranges. \code{Viseme} defines 13
+reusable mouth-shape classes: silence, closed lips, bilabial contact,
+labiodental, dental, alveolar, postalveolar, velar, open, rounded, wide,
+neutral and tongue-visible.
+
+\code{VisemeMapper} is language-aware: for example English \code{R} maps to
+postalveolar while European Portuguese \code{R} maps to velar, Portuguese
+\code{NH}/\code{LH} map to postalveolar/alveolar, and vowel classes select
+open/rounded/wide targets. \code{VisemeTarget} is a continuous 17-field
+articulation vector (jaw, lip round/protrude/spread/compress/contact,
+labiodental, upper/lower lip, tongue height/tip/retraction/extension,
+teeth visibility, cheek and nasolabial contributions, intensity).
+\code{VisemeTimeline} blends adjacent viseme events with a compact-support
+smooth kernel, anticipation before the event and release after it, weighted
+by each event's coarticulation; this avoids abrupt mouth snapping and lets
+adjacent consonants/vowels transition naturally. Plosives use tighter
+coarticulation than vowels.
+
+\section{Anatomical facial articulation and tongue integration}
+The existing facial action rig is reused through \code{FacialAction} plus
+seven new speech articulation fields added to \code{FacialParameters}:
+\code{speechLipContact}, \code{speechLabiodental},
+\code{speechTongueHeight}, \code{speechTongueTip},
+\code{speechTongueRetract}, \code{speechTongueExtension} and
+\code{speechTeethVisible}. They default to zero, serialize in the anatomy
+profile and are included in \code{FacialParameters::sanitize/valid} and the
+face hash used for incremental rebuilds.
+
+\code{CharacterAnatomyBuilder} consumes these controls in the existing mouth
+block: bilabial/contact targets reduce the lip gap by up to 94\%, compress and
+bring the lips together; labiodental targets raise the lower lip toward the
+upper teeth and retract the lip slightly; upper/lower lip retraction exposes
+teeth; the tongue sweep is raised, retracted, extended and tip-shifted within
+bounds that keep it inside the oral cavity and behind the teeth. Perioral
+muscle activation (orbicularis oris, depressor labii inferioris) is coupled.
+No new primitive count or SDF layout was added for speech. The controller
+applies speech after the social/expression overlay, preserving expression
+actions via max composition and only overriding jaw closure when bilabial
+contact requires it. Injecting baked channels resets expression and speech
+fields in deterministic order so recorded playback is exact.
+
+\section{Vocal expression, breathing and nonverbal vocalizations}
+\code{VoiceExpression} provides 13 explicit delivery states: neutral, happy,
+excited, sad, angry, concerned, curious, calm, whispering, shouting, tired,
+laughing and crying. Each maps to a parameter set adjusting pitch, pitch
+range, rate, intensity, breathiness, roughness, resonance, jitter, tremor,
+whisper/shout mix, laugh/cry modulation and articulation scale; pitch alone is
+not treated as sufficient. The same state blends facial actions (smile,
+brows, eyelids, jaw, cheek, lip compression, squint) and can be triggered at
+specific utterance times by dialogue events.
+
+\code{VocalizationType} supports inhale, exhale, sigh, laugh, chuckle, cough,
+throat clearing, surprised reaction, effort and backchannel acknowledgement.
+\code{VocalizationSynthesizer} generates deterministic non-speech audio
+warmed by the same voice profile/expression parameters; the runtime writes
+cached WAVs and plays them through the audio backend while driving facial
+actions (e.g.\ laugh smile/squint/jaw, cough compression/chin tension,
+surprise brows/eyes/jaw). Breathing uses a resting phase, pre-speech inhale,
+speech-phase modulation, post-speech exhalation and infrequent deterministic
+sighs, feeding the existing torso/chest/shoulder breathing geometry path and
+the character speech sample.
+
+\section{Conversational timing, dialogue and social integration}
+\code{CharacterSpeechRuntime} accepts scripted dialogue lines, externally
+generated text, recognition results and Animation Studio clips through
+\code{DialogueController}/\code{ScriptedDialogueController}. It supports
+speaking turns, listening, pauses, interruptions, responses, backchannel
+acknowledgements, intentional overlapping speech, conversation termination
+and speaker changes. Listeners react through backchannel vocalizations and
+social events while another character speaks. \code{CharacterSpeechRuntime}
+builds \code{CharacterSocialSpeechCue}s from its utterances and synchronizes
+them to \code{CharacterSocialRuntime}, and dialogue events at utterance times
+trigger social gestures, expressions, attention targets, breathing and
+vocalizations. Gaze, facial expression, gestures and body language therefore
+follow the actual speech timeline rather than a generic talking loop.
+
+Speech recognition is provider-independent (\code{SpeechRecognitionProvider}):
+\code{MockSpeechRecognitionProvider} emits partial/final results with
+confidence, language and speaker assignment for tests;
+\code{FileSpeechRecognitionProvider} consumes an externally supplied
+transcript for external audio streams; an optional
+\code{ExternalCommandSpeechRecognitionProvider} (\code{VULKAN\_STT\_COMMAND})
+can run a local external recognizer without claiming partial results; \code{SpeechRecognitionService} keeps
+microphone access disabled by default and requires explicit opt-in.
+\code{SpeechMicrophoneCapture} abstracts capture; \code{MiniaudioMicrophoneCapture}
+provides an optional lazy miniaudio capture backend and the controller only
+starts it after the user enables microphone input and presses Start
+Listening. Recognized final text is delivered to the configured dialogue
+controller; no LLM or cloud service is required.
+
+\section{Audio-driven facial animation fallback}
+For externally supplied audio without phoneme timing,
+\code{AudioFacialAnalyzer} computes frame energy, speech activity, spectral
+centroid, and coarse openness/rounding envelopes, emitting estimated viseme
+events at 20\,ms resolution. The result is explicitly marked
+\code{SpeechAlignmentSource::EstimatedAudio} with confidence 0.25, never
+\code{PhonemeTiming}; the report and diagnostics distinguish energy, speech
+activity, estimated articulation and actual phoneme timing.
+\code{AudioFacialAnalyzer::manualAlignment} builds a verified
+\code{Manual} timing from supplied phoneme events.
+
+\section{Animation Studio and Human Character Studio integration}
+The Human Character Studio gains a 23rd \emph{Voice \& Speech} section:
+speech runtime enable/pause/reset/seek, synthesis provider selection, voice
+profile selection/editing (identity, language, accent, pitch, rate,
+resonance, breathiness, roughness, intensity, expressiveness, pause and
+pronunciation dictionary), vocal expression, dialogue input, rate/pitch/volume,
+Generate \& Play, Synthesize Now, interrupt/pause/resume/stop, lip-sync
+preview (phoneme/viseme/word, articulation values, timeline with cursor),
+breathing/vocalization controls, conversation controls and speech-input
+controls with explicit microphone opt-in and transcript readback. Multiple
+characters can be configured independently and tested together.
+
+Animation Studio gains a \emph{Speech \& Dialogue} section and persistent
+\code{SpeechTrack}/\code{SpeechClip} data in \code{.vkanim}: dialogue text,
+voice profile reference, audio asset reference, start time/duration,
+expression, complete phoneme/viseme/word timing, dialogue events and viseme
+intensity. \code{AnimationStudioController} can synthesize a clip into the
+asset cache, attach the audio to the project audio track/waveform, preview
+through the live speech runtime, regenerate edited dialogue, apply manual
+phoneme timing offsets, add gesture/expression/attention/breath/vocalization
+events, and bake facial action/speech/head tracks into the active sequence
+for deterministic export. The validation project stores speech clips and
+audio asset references for all 12 demonstrations.
+
+\section{Validation scene, project and visual/audio evidence}
+The dedicated scene
+\fpath{assets/scenes/human-voice-speech-validation.vkscene}
+(\code{sceneType} \code{human-voice-speech-validation}) contains four
+explicitly voiced participants (Avery/English, Blake/English-british,
+Casey/European Portuguese, Devon/English), pronunciation entries, dialogue
+lines and synchronized gesture/expression/attention/breath/vocalization
+events. \code{HumanVoiceSpeechValidationProject} builds 12 demonstrations
+$\times$ 4 views = 48 sequences (close-up front, close-up three-quarter,
+medium front, medium three-quarter):
+short sentence; vowel articulation; bilabial/labiodental consonants; longer
+sentence with natural pauses; speaking with gesture; emotional delivery;
+listener reacting; two-character conversation; multiple speakers in
+sequence (including Portuguese); laughing and returning to speech; speaking
+while moving; and recorded speech playback. Each sequence is simulated at
+120\,Hz with both speech and social runtimes and baked to 30\,FPS tracks.
+Audio assets, waveform/spectrogram analysis, Maximum-quality stills and
+contact sheets are stored under
+\fpath{logs/human-voice-and-speech-upgrade/}.
+
+\section{Performance and tests}
+The CPU benchmark (\fpath{scripts/bench_human_voice.sh}, 9 runs, 240
+steps/run) measured on the RADV test host:
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Metric & Median \\
+\midrule
+Builtin synthesis, short sentence & 11.18\,ms \\
+Builtin synthesis, long sentence & 36.65\,ms \\
+Cache-hit synthesis & 0.265\,ms \\
+Fixed step, 2/4/8/16 participants & 0.0119 / 0.0230 / 0.0478 / 0.0959\,ms \\
+60\,Hz advance, 2/4/8/16 participants & 0.0007 / 0.00135 / 0.00267 / 0.00549\,ms \\
+Apply speech profile + pose (4 participants) & 0.00055\,ms \\
+Playback start (mock backend) & 1.46\,ms \\
+Deterministic replay max difference & 0 \\
+Process RSS & 29.1\,MB \\
+\bottomrule
+\end{tabular}
+\end{center}
+Synthesis is asynchronous and cache hits are cheap; fixed-step facial/body
+animation costs are well below a millisecond even at 16 participants.
+
+Automated CPU contracts: \fpath{scripts/test_human_voice.sh} runs
+\code{human_voice_test} (\textbf{246 checks, 0 failures}) and
+\code{human_voice_studio_test} (\textbf{79 checks, 0 failures}), covering
+voice profile serialization/library, text normalization, pronunciation
+dictionary, English/Portuguese phoneme mapping, viseme mapping,
+interpolation/coarticulation, provider integration, WAV round-trip, cache
+hits/misses, async synthesis, audio playback states and failure handling,
+lip closure/jaw/tongue articulation, facial expression/vocalization blending,
+interruption, multiple simultaneous speakers, conversation/social
+synchronization, breathing, audio fallback vs phoneme timing, manual
+alignment, recognition providers/microphone opt-in/capture, deterministic
+replay/seek, validation project 48 sequences/round-trip and Animation Studio
+speech track serialization. Existing regressions remain green: human character
+1,738; anatomy 1,884; anatomy validation 819; locomotion 205; environment
+interaction 251 + 26 Studio; social 320 + 73 Studio; scene documents 426
+(37 built-in scenes); weather documents 895; Animation Studio CPU suite.
+\code{make -j8 debug} builds with zero warnings.
+
+\section{Known limitations}
+\begin{itemize}
+\item The built-in formant synthesizer produces real, intelligible-style
+speech from phoneme rules/formants but is robotic compared with neural TTS;
+external providers can be attached for higher naturalness without changing
+facial animation.
+\item Cross-platform audio determinism is not bit-exact: the deterministic
+fixed-step runtime and recorded timing/tracks are deterministic, while device
+mixers, resampling, latency and 3D attenuation vary by platform/backend. The
+recorded audio asset is the reference for playback.
+\item The audio fallback (energy/spectral centroid) is intentionally
+coarse and never claims phoneme accuracy.
+\item Procedural lip/tongue articulation is an analytic SDF deformation of
+the existing anatomy; it is not a physically simulated oral cavity or a
+trained audio-to-viseme model.
+\item The optional external TTS/STT command adapters and miniaudio capture
+depend on host configuration; no API keys, cloud service or specific
+microphone hardware are required or bundled.
+\end{itemize}
+
+\section{Files changed}
+Core voice: \fpath{src/core/voice/*} (profiles, enums, normalization,
+phoneme/viseme mapping, timeline, providers, synthesis service/cache, WAV
+codec, dialogue, recognition, microphone capture, vocalization synthesizer,
+audio fallback, timing JSON). Character: \fpath{CharacterDefinition.*},
+\fpath{FacialParameters.*}, \fpath{CharacterAnatomyProfile.*},
+\fpath{CharacterAnatomyBuilder.cpp}. Runtime: \fpath{CharacterSpeechRuntime.*},
+\fpath{CharacterSpeech*.hpp}, \fpath{HumanVoiceSpeechValidationProject.*},
+\fpath{CharacterDiagnostics.hpp}. Application/UI: \fpath{HumanCharacterStudioController.*},
+\fpath{HumanCharacterStudioWidget.*}, \fpath{AnimationStudioController.*},
+\fpath{AnimationStudioWidget.*}, \fpath{AnimationStudioUiHost.hpp},
+\fpath{MyApp.*}, \fpath{MiniaudioSpeechAudioBackend.*},
+\fpath{MiniaudioMicrophoneCapture.*}. Animation: \fpath{SpeechClip.hpp},
+\fpath{SpeechTrack.hpp}, \fpath{AnimationProject.*}. Validation:
+\fpath{assets/scenes/human-voice-speech-validation.vkscene}. Tests/scripts:
+\fpath{tests/human_voice_test.cpp},
+\fpath{tests/human_voice_studio_test.cpp},
+\fpath{tests/human_voice_benchmark.cpp},
+\fpath{scripts/test_human_voice.sh},
+\fpath{scripts/bench_human_voice.sh}. Documentation: this report,
+\fpath{docs/specs/human-voice-and-speech.md}, folder README/API files and
+handbook chapters/appendices/decision register (ADR-47).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{all_48_summary.png}
+\caption{All 48 Maximum-quality validation stills (12 demonstrations $\times$
+four views) rendered at 1280$\times$720.}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.48\linewidth]{vowels.png}\hfill
+\includegraphics[width=0.48\linewidth]{bilabial.png}
+\caption{Close-up vowel and bilabial/labiodental articulation captures.}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.48\linewidth]{conversation.png}\hfill
+\includegraphics[width=0.48\linewidth]{spectrogram.png}
+\caption{Two-character conversation capture and spectrogram of the generated
+short-sentence audio showing harmonic formant structure and consonant bursts.}
+\end{figure}
+
+\end{document}
