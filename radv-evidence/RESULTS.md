@@ -4,8 +4,9 @@ Stock driver for every accept/reject number: Mesa 25.2.8-0ubuntu0.24.04.5, `Null
 Base commit dc7d8171. Series: the six commits of branch `radv-compile-cost`.
 
 ## Read this first
-- With the six patches SP compiles at dc7d8171, but it still segfaults on upstream 8629b0ef (1 run, `up_v2`).
-- WP segfaults in both cases. Its SPIR-V is byte-identical on the two commits, so it was run at dc7d8171 only.
+- On Mesa 25.2.8, with the six patches SP compiles at dc7d8171, but it still segfaults on upstream 8629b0ef (1 run, `up_v2`).
+- On Mesa 25.2.8 WP segfaults in both cases. Its SPIR-V is byte-identical on the two commits, so it was run at dc7d8171 only.
+- Stock Mesa 26.2.4 compiles SP without any shader change. See "Stock Mesa 26.2.4" below.
 - No image was rendered and no frame time was measured. All results are compile-only on a device without a GPU.
 - Instructions, latency and inverse throughput are static estimates, not frame rate.
 
@@ -42,6 +43,73 @@ change and the instrumentation are in `mesa-25.2.8-diagnostic.patch`.
 - Loop rewrites C1, C2, C4, C6: old and new functions from git on a synthetic octree, 131,072 rays each,
   hashing the ordered field samples and all outputs: 0 differences; seeded mutations are detected.
 - These cover the changed functions, not full images.
+
+## Stock Mesa 26.2.4
+Upstream master 3444bef0. Raw data: `mesa-26.2.4/part2_results_mesa26.csv`.
+- A: stock 25.2.8, unpatched. B: stock 26.2.4, unpatched. C: stock 26.2.4, six patches.
+- 26.2.4 is unmodified source, RADV only, release build, with libdrm 2.4.134. 26.x has no `RADV_FORCE_FAMILY`, so B and C
+  use Mesa's AMDGPU drm-shim set to `rembrandt`. TF on 25.2.8 gave identical code statistics in both modes.
+- Interleaved runs, 3 each, 2 where both failed the same way. Times of failed runs are the time until the failure.
+
+| Variant | Config | Outcome | Median s (range) | Peak RSS MB | Instructions | Inv. throughput | Spilled SGPR / VGPR |
+|---|---|---|---|---|---|---|---|
+| TF | A | OK 3/3 | 17.2 (15.9-19.9) | 1,563 | 97,037 | 330,541 | 1,113 / 1,444 |
+| TF | B | OK 3/3 | 21.7 (20.7-31.4) | 1,204 | 124,695 | 216,021 | 411 / 898 |
+| TF | C | OK 3/3 | 16.5 (16.3-18.8) | 1,003 | 113,693 | 218,053 | 367 / 908 |
+| TP | A | OK 3/3 | 32.8 (32.7-38.5) | 2,799 | 172,913 | 637,951 | 8,271 / 7,463 |
+| TP | B | OK 3/3 | 41.3 (39.4-47.6) | 1,978 | 209,719 | 460,437 | 5,965 / 7,659 |
+| TP | C | OK 3/3 | 32.4 (32.1-32.8) | 1,728 | 194,712 | 457,338 | 5,685 / 6,924 |
+| WF | A | OK 3/3 | 109.9 (90.6-130.8) | 8,671 | 289,542 | 312,490 | 1,333 / 4,299 |
+| WF | B | OK 3/3 | 106.7 (103.8-121.6) | 8,731 | 352,914 | 283,713 | 1,282 / 4,145 |
+| WF | C | OK 3/3 | 67.9 (67.5-73.7) | 6,762 | 268,505 | 222,057 | 1,015 / 3,217 |
+| SF | A | OK 3/3 | 127.9 (113.1-171.4) | 7,753 | 450,097 | 311,141 | 1,334 / 15,804 |
+| SF | B | OK 3/3 | 135.1 (121.9-157.1) | 4,571 | 496,866 | 235,528 | 1,208 / 16,551 |
+| SF | C | OK 3/3 | 81.7 (79.1-92.9) | 3,622 | 377,638 | 210,201 | 981 / 5,433 |
+| SP | A | SEGFAULT 2/2 | 135.1 (126.3-143.9) | 8,984 | - | - | - |
+| SP | B | OK 3/3 | 182.7 (173.6-190.8) | 8,997 | 682,778 | 262,468 | 6,080 / 33,819 |
+| SP | C | OK 3/3 | 134.0 (122.4-139.3) | 6,688 | 576,077 | 235,774 | 5,830 / 25,113 |
+| WP | A | SEGFAULT 2/2 | 130.3 (126.7-133.9) | 13,233 | - | - | - |
+| WP | B | MEMKILL 2/2 | 185.8 (183.1-188.6) | 13,684 | - | - | - |
+| WP | C | OK 3/3 | 118.9 (118.4-139.5) | 10,485 | 418,883 | 274,748 | 8,100 / 8,243 |
+
+- `MEMKILL` is the harness limit (85% of 16 GB RAM, about 13.7 GB), not a driver crash.
+- Compare inverse throughput only within one driver version. Times come from a noisy VM.
+- On 26.2.4 the patches raise TF inverse throughput by 0.9% and TF VGPR spills by 10.
+
+### ADR-29 workaround
+`rmIndirectGeometryAware()` returning false in the procedural solid shade variant is no longer needed to avoid the
+crash on 26.2.4. This was tested on the unpatched shaders. Tag in the CSV: `B_noadr29`.
+
+| Variant | Config | Outcome | Median s (range) | Peak RSS MB | Instructions | Inv. throughput | Spilled SGPR / VGPR |
+|---|---|---|---|---|---|---|---|
+| SP | B, workaround kept | OK 3/3 | 182.7 (173.6-190.8) | 8,997 | 682,778 | 262,468 | 6,080 / 33,819 |
+| SP | B, workaround removed | OK 3/3 | 253.2 (243.7-335.1) | 12,138 | 836,879 | 480,166 | 10,293 / 41,915 |
+
+Removing it changes what GI and transparent continuation render, so its cost must be judged by frame time.
+
+### First fixed version
+Mesa 25.3.4 (2026-01-23): its release notes list "aco: use size_t for monotonic_buffer_resource". The entry is also in
+26.0.0 and in no other 25.x release notes. The change was confirmed in source for 26.0.3 and 26.2.4 only.
+26.0.0 also lists "aco: reduce memory usage of live_var_analysis", which the 25.3.x notes do not.
+
+### Install for one application on Ubuntu 24.04
+The script installs build packages with `sudo`, then builds libdrm 2.4.134 and Mesa 26.2.4 into `~/mesa-26.2.4`.
+The system driver is not replaced.
+```bash
+bash mesa-26.2.4/part2_install_mesa_26.2.4.sh
+```
+Start the application from the engine's `bin/` folder with the new driver:
+```bash
+VK_ICD_FILENAMES=$HOME/mesa-26.2.4/share/vulkan/icd.d/radeon_icd.x86_64.json ./app
+```
+Undo: delete the folder `~/mesa-26.2.4`. The installed build packages stay.
+
+### Untested
+- The engine itself, a real window and a real Radeon 680M with 26.2.4. No image, no frame time.
+- Whether unpatched WP completes on 26.2.4 with more memory.
+- Mesa 25.3.4 itself. It was not built.
+- drm-shim equivalence for variants other than TF.
+- The `sudo` prefix in the install script. The same steps were run as root.
 
 ## Layout
 The harness scripts expect SPIR-V in `../spv/<tag>/<variant>.spv` next to `harness/`; `build_spv.sh` creates it.
